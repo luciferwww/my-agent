@@ -122,6 +122,5 @@ This ADR does not itself classify every file, delete production code, set one un
 | Governance | [Development Workflow](../governance/development-workflow.md), [Architecture Principles](../governance/architecture-principles.md) |
 | Foundation provenance | [Archived Architecture Foundation Plan](../changes/archive/architecture-foundation/plan.md), [archived Target Architecture](../changes/archive/architecture-foundation/target-architecture.md) |
 | Archived closeout evidence | [Slice 6 inventory](../changes/archive/slice-6-closeout/legacy-migration-inventory.md), [Slice 6 disposition manifest](../changes/archive/slice-6-closeout/document-disposition-manifest.json) |
-| Foundation evidence | [AF-05 evidence](../evidence/spikes/af-05-provider-model-resolution.md), [AF-06 evidence](../evidence/spikes/af-06-extension-framework.md), [AF-07 closeout](../evidence/foundation/af-07-decision-closeout.md) |
 
 Slice 6 closeout and the clean-room audit apply this policy; they do not supersede it.

@@ -10,7 +10,7 @@
 > - **Design:** [Accepted Specification（Change内）](specification.md)
 > - **Decision:** [Accepted ADR（Change内）](proposed-adr.md)
 > - **Formal contracts:** [ADR-029](../../../decisions/adr-029-layered-exec-smart-approval.md)、[审批主契约](../../../specifications/approval-lifecycle.md#smart-exec-authorization)、[异步边界](../../../specifications/tools-and-hooks.md#tool-authorization-evaluation)、[Child授权上下文](../../../specifications/subagent.md#smart-authorization-context)及[Channel交互](../../../specifications/channel.md)拥有当前契约；已实现，有限验证与owner试用已接受
-> - **Evidence:** [有限交付验收证据](../../../evidence/approval-modernization-2026-11-30/README.md)及[实验演进与决策影响汇总](../../../research/smart-approval-model-evaluation-conclusion-2026-11-26.md#10-spike演进与选型依据)
+> - **Evidence:** [最终交付验收](../../../evidence/approval/README.md)；早期评估的Results与Git归属见[历史评估Plan](../smart-approval-evaluation/plan.md#6-closeout-and-evidence-ownership)
 > - **Parser Spike:** [已接受的有限验证范围](parser-spike-specification.md)，owner另批会话目录固定包/12样本/最多28次parse，不授权产品依赖或实现
 > - **Parser evidence:** [Results](parser-spike-results.md)，初测12契约通过，追加观测/对照后累计25次parse；PowerShell-only峰2069.35MiB后回落，owner接受可回落短峰，不将根因未明单列为阻塞
 > - **Fast-path Spike:** [已接受的三类快捷形态范围](fast-path-spike-specification.md)，另批18契约/最多32次parse，仅临时会话代码与离线分流，不授权产品实现
@@ -34,17 +34,12 @@
 真实Reviewer及owner试用分别执行并接受，验证范围和限制在下文单列。
 既有实验仍保存在[评估Change](../smart-approval-evaluation/plan.md)，不重复运行或改写其结果。
 
-### 既有research如何承接
+### 历史资料归属
 
-五份已有research全部保留，不另起一份平行研究，也不整篇复制到新设计。
-
-| 既有文档 | 新Change承接什么 | 保留的历史边界 |
-| --- | --- | --- |
-| [原始后果风险与Sandbox调研](../../../research/smart-approval-and-cross-platform-sandbox-research-2026-11-23.md) | 风险分析、调用审批与资源隔离分开；任务相关性不是安全证明 | “尚无OS隔离”等属于当时快照，已由稳定Sandbox契约更新 |
-| [Node CPU候选调研](../../../research/smart-approval-node-cpu-model-research-2026-11-25.md) | 候选来源、部署/许可与少依赖约束的考察过程 | 最初候选排序和接口限制不是最新实测/产品结论 |
-| [模型评估结论](../../../research/smart-approval-model-evaluation-conclusion-2026-11-26.md) | 各次假设、结果、失败、限制与选型影响，原始Results定位 | 成为证据汇总，不覆盖正式ADR/Spec；原阶段数字不重算 |
-| [历史design draft](../../../research/smart-approval-design-draft.md) | 模式/资源边界、已有授权优先与生命周期讨论 | 产品设计已转入本Change；旧的合并分支/CPU建议保留但不再维护 |
-| [跨平台parser调研](../../../research/smart-approval-cross-platform-parser-research-2026-11-26.md) | Tree-sitter/portable scanner的源码证据、候选体积/支持范围 | 原文静态调研不是运行证明；本Change已另有Node Spike，产品平台验收仍未完成 |
+已接受设计由[本Change快照](specification.md)、ADR-029及稳定契约承接。
+2026-12-01按owner选择，研究原稿、跨主题来源合集和早期原始评估数据退出当前文档树，
+历史全文留在Git；阶段性方法和Results仍在[评估归档](../smart-approval-evaluation/plan.md)。
+当前Evidence只保留最终交付验收，不再维护另一份研究或选型汇总。
 
 ## 2. 设计接受时的基线与目标
 
@@ -261,11 +256,11 @@ AP-5据此Completed，Plan仍为Accepted，稳定Spec保留Implemented及明确�
 不再平行维护Change内契约正文。正式权威只维护当前接受的决策/契约及实施状态，
 历史快照、审批与实验记录留在本Change/研究/Git；不以契约接受冒充产品实现。
 本Change的六例shadow冻结输入/参数/结果与四份最小owner核对快照，
-已于2026-12-01按原始字节复制到[长期Evidence](../../../evidence/approval-modernization-2026-11-30/README.md)，
+已于2026-12-01按原始字节复制并整理到[最终验收Evidence](../../../evidence/approval/README.md)，
 十份JSON的SHA-256与冻结链已核验，原会话材料保留不删。
 快照中的捕获时状态不回填为最终接受；有限接受范围、旧未放行及未验证项保持原记录。
-在任何评估Change清理前，将值得保留的汇总/原始结果和复现证据
-按Development Workflow转入长期Evidence位置并核验链接/hash。
+同日owner后续选择当前Evidence只保留最终交付验收数据；
+早期选型数据留在Git，不再将所有历史汇总或原始结果搬入Evidence。
 本次只物理归档当前交付Change，不迁移/归档历史评估Change，
 不复制真实配置、凭据、Session转录/日志、模型权重、parser包或运行缓存。
 稳定Spec/ADR不得反向依赖可清理Change或研究草稿才能解释自身契约。

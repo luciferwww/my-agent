@@ -3,7 +3,7 @@
 > Status: Implemented, validated and archived
 > Date: 2026-10-08
 > Owner: Project owner
-> Related: [Plan](plan.md), [Validation](validation.md), [Research source](../../../research/thinking-generation-and-display-controls-design-draft.md)
+> Related: [Plan](plan.md), [Validation](validation.md)
 
 ## 1. Purpose, scope and non-goals
 

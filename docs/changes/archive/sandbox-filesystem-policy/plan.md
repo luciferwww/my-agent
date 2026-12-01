@@ -22,9 +22,10 @@ Sharing the explicit read baseline with host file tools is implemented and
 validated within the recorded scope. It does not copy OS ACLs,
 Linux baseline mounts or per-Exec temporary grants into host access.
 
-The [design draft](../../../research/sandbox-filesystem-baseline-design-draft.md)
-records discussion and independent-review corrections, not implementation
-authority. The [Specification](specification.md) defines this approved slice.
+The historical design draft and its old local baseline comparison are retained
+only in Git history, not as implementation authority or grounds to remove
+the explicit System32 read grant.
+The [Specification](specification.md) defines this approved slice.
 Scoped contract amendments were accepted with the Plan; the owner reported
 successful Windows manual verification on 2026-11-25.
 

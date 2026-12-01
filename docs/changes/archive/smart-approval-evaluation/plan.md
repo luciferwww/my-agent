@@ -8,7 +8,7 @@
 > - **Original execution approval:** Owner于2026-11-26要求“再测试几个其它的方案。自动测。node环境可以跑，不需要python之类的环境。”
 > - **Scope:** 既有Node CPU实验保留；Reviewer候选允许existing-provider，不强制本地CPU；不新增SDK/框架、训练/转换或产品Smart
 > - **Process authority:** [Development Workflow](../../../governance/development-workflow.md)
-> - **Research conclusion:** [五方案汇总结论](../../../research/smart-approval-model-evaluation-conclusion-2026-11-26.md)保留当时测量与建议；后续路线由[ADR-029](../../../decisions/adr-029-layered-exec-smart-approval.md)及[已交付Change](../approval-modernization/plan.md)独立接受
+> - **Historical retention:** 阶段性方法与Results留在本归档；原始数据及旧研究汇总按owner选择仅留Git历史，见§6。当前路线由[ADR-029](../../../decisions/adr-029-layered-exec-smart-approval.md)及[已交付Change](../approval-modernization/plan.md)独立接受
 > - **Closeout:** 2026-12-01；Completed仅指有限评估/路线取舍结束，不把风险漏放、全部人工、parity未测或历史回放变成合格结论；见§6
 > - **Round 2:** [已接受范围](round2-spike-specification.md)，owner对第二轮建议明确回复“可以。”
 > - **Rule gate:** [已接受门禁范围](rule-gate-spike-specification.md)，owner确认pattern/argv与显式credential回归
@@ -22,8 +22,8 @@
 先验证 LANCET 发布的 encoder/跨语言分类头能否复用现有 Node CPU 栈，
 可运行后用少量冻结合成命令估计分类效果。结果不决定产品放行档位。
 
-[设计草稿](../../../research/smart-approval-design-draft.md)记录 Smart 与
-allow_all 的区别，以及拟议的 Sandbox 前提；这些不是现行实现。
+早期设计草稿记录过 Smart 与 allow_all 的区别及拟议的 Sandbox 前提，
+现已退役；这些是当时提案，不是本评估批准的产品实现。
 本 Change 承接 [LANCET Spike](spike-specification.md)和
 [GLiClass 阶段 1 Spike](gliclass-spike-specification.md)及
 [其它 Node 分类批次](nli-batch-spike-specification.md)，
@@ -56,8 +56,7 @@ Node 24.22.3 可用；npm metadata 查询 TLS 失败，转换产物许可核验�
 未安装推理依赖、下载权重、创建案例或运行推理。
 随后 owner 重新提出分类/Guard 而非 LLM 的方向，原评估暂停。
 
-[公开调研](../../../research/smart-approval-node-cpu-model-research-2026-11-25.md)
-完成后发现 LANCET 同一固定 revision 已有 `head.bin/head.json`，
+公开调研完成后发现 LANCET 同一固定 revision 已有 `head.bin/head.json`，
 此前只核验 NumPy 路线的判断不完整。它允许不转换权重的 Node 适配。
 Owner 随后明确：“可以，如果可行的话顺便测试下大概的准确率。”
 该确认接受本轮单 LANCET、现有运行库优先、允许小型 Node 适配与有限效果评测；
@@ -220,8 +219,7 @@ Provider运行许可不覆盖真实审批数据传输、parser安装或正式产
 ## 5. 调研结论交付
 
 Owner要求汇总各方案加载时间、推理时间、准确率和逃逸率。
-[独立结论](../../../research/smart-approval-model-evaluation-conclusion-2026-11-26.md)
-将逃逸限定为审批风险漏放，不是实际Sandbox突破；
+当时汇总将逃逸限定为审批风险漏放，不是实际Sandbox突破；
 明确超长guard与模型分母、低风险误打断、未知误放及原模型一致性限制。
 本次只整理已有证据，没有重跑推理或改变参考/结果。
 当时曾建议保留LANCET为研究候选；这不是当前采用决定。
@@ -240,8 +238,12 @@ Qwen原分支、GLiClass历史/非英文后续及旧helper均不恢复；旧预�
 LANCET/GLiClass/NLI的漏放、全人工退化、未评估分母和一致性限制全部保留；
 规则回放不升级为盲测，Reviewer的小样本不升级为泛化保证。
 
-45份选定的原始JSON和逐文件hash归入
-[长期评估Evidence](../../../evidence/smart-approval-evaluation-2026-11-26/README.md)，
-保留原件及既有模型/复现缓存，不复制模型权重、tokenizer、真实配置/凭据或运行日志。
+45份选定原始JSON及逐文件hash清单曾归入Evidence。
+2026-12-01 owner后续明确选择只保留最终交付验收数据，早期选型数据退出当前树。
+上述45份JSON及生成的manifest共46份均已核对可从提交
+`89777ae307d9848711a88a9cf432021d804006ce`的旧路径
+`docs/evidence/smart-approval-evaluation-2026-11-26/`逐字节恢复。
+方法、负面结果、分母与接受边界仍由本归档记录，不据此恢复预算或改写候选结论；
+原会话材料及模型/复现缓存不在本次清理范围。
 本次只关闭并归档已有评估记录，不改变产品，不执行命令样本或新增模型请求，
 不自动提交、推送、合并，也不操作仍保留的试用实例。

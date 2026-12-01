@@ -8,7 +8,12 @@
 
 The historical v2 input explored same-Turn parallel execution of sibling `task` Tool Calls under bounded limits such as maximum concurrent Children and maximum sibling parallelism, while preserving blocking fan-in before the Parent Model continues.
 
-Any successor must define deterministic result ordering, failure/Abort aggregation, per-Child isolation, Parent generation/signal inheritance, Tool Result closure, lifecycle events, rate/concurrency limits, cleanup, and bounded Shutdown. It must reconcile the existing rule that Provider Tool Calls execute sequentially.
+Independent sibling `task` calls now execute concurrently under the existing
+Async Tool Execution Framework. This historical alternative does not request
+that capability again or reinstate sequential execution. A future explicit batch
+API or different resource policy would still need deterministic result ordering,
+failure/Abort aggregation, isolation, generation/signal inheritance, Tool Result
+closure, lifecycle events, limits, cleanup and bounded Shutdown.
 
 ## Explicit exclusions
 

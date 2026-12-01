@@ -5,7 +5,7 @@
 > - **Owner:** Project owner
 > - **Authorization:** Owner已明确接受本Spec并授权会话目录临时下载固定包、12样本及最多28次parse；不授权产品实现、样本命令执行或LLM调用
 > - **Decision unlocked:** [Plan AP-2](plan.md#4-计划项与gates)、[Spec R1](specification.md#remaining-readiness-items)
-> - **Related:** [Proposed ADR](proposed-adr.md)、[既有parser调研](../../../research/smart-approval-cross-platform-parser-research-2026-11-26.md)
+> - **Related:** [Proposed ADR](proposed-adr.md)、[实际parser验证](parser-spike-results.md)；固定发布字节和方法见本文Method
 > - **Results:** [实际结果](parser-spike-results.md)，初测14次parse/12契约通过，另批观测/对照后累计25次；无模型/样本执行，不等于产品Ready
 
 ## Decision question

@@ -37,7 +37,6 @@ Do not routinely read or search archived Changes, Evidence, Deferred inputs, Res
 
 - [Evidence](evidence/README.md) — dated observations and execution records; non-authoritative
 - [Deferred](deferred/README.md) — frozen future inputs; non-authorizing
-- [Research](research/README.md) — external and exploratory material; non-authoritative
 - [Templates](templates/README.md) — ADR, Module Specification, Spike Specification, and Spike Results starting points
 
 ## Authority order

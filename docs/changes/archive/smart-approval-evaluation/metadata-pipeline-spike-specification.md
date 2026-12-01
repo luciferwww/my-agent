@@ -26,10 +26,11 @@ Owner指出“PowerShell AST 这个只能windows下”后，停止依赖Windows�
 后续只借鉴AST/逐段检查/完整覆盖的机制，先核实可复用的Node实现及维护成本；
 不自动安装PowerShell7/tree-sitter、移植Rust或手写全语言parser。
 
-后续“继续”授权的[跨平台Node路线调研](../../../research/smart-approval-cross-platform-parser-research-2026-11-26.md)
-已核验微软 `@vscode/tree-sitter-wasm@0.3.1` 实际发布引擎与Bash/PowerShell grammar；
-一个包可作为Node内WASM候选，但当前尚未安装/运行。
-它不在已有依赖中，临时引入也需owner确认；不能按此Windows草稿直接执行新方案。
+后续“继续”授权的跨平台Node路线公开调研，
+核验了微软 `@vscode/tree-sitter-wasm@0.3.1` 实际发布引擎与Bash/PowerShell grammar；
+一个包可作为Node内WASM候选；调研当时尚未安装/运行或加入依赖。
+其后安装/[parser验证](../approval-modernization/parser-spike-results.md)及产品交付属于独立接受的范围，
+不能按此Windows草稿恢复helper或执行新方案。
 原24条case/冻结receipt保留，可供后续已接受的纯Node可行性验证使用。
 
 ## Decision question

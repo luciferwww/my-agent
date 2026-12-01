@@ -6,7 +6,7 @@
 > Type: Architecture Slice
 > Specification: [Session-addressed Subagent Observation Specification](specification.md)
 > Decision: [ADR-020: Session-addressed Presentation Subscription and Ephemeral Child Observation](../../../decisions/adr-020-session-addressed-presentation-subscription-and-ephemeral-child-observation.md)
-> Research input: [Ephemeral Single-Turn Agent Session Observation and Retention Research](../../../research/ephemeral-single-turn-agent-session-design-draft.md)
+> Research disposition: Full draft retired; accepted observation design is retained here. Unimplemented [Automation reuse](../../../deferred/README.md#automation) remains a separate frozen option, not delivered work.
 > Authorization: Plan, Specification, and ADR accepted by the project owner on 2026-10-13. The project owner authorized delivery through SSO-5 on 2026-10-13.
 > Closeout: Owner accepted completed Delivery and validation and authorized archive on 2026-10-14.
 

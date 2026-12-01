@@ -15,7 +15,7 @@
 | 相关既有测试 | Built-in protocol clients、BuiltinLlmProvider、Relay responses-client共45/45通过 | 目标Thinking契约已实现 |
 | Extension类型检查 | `npm run lint --workspace @my-agent/copilot-relay-provider`通过 | 全仓库类型检查通过 |
 | 根类型检查 | `npx tsc --noEmit`报告既有[AgentRunner.test.ts](../../../../src/core/runner/AgentRunner.test.ts)缺少ChatMessage导入 | 不应为本Change自动修复独立Subagent测试 |
-| [官方与竞品复核](../../../research/thinking-capture-and-display-design-draft.md#173-官方资料复核确认与纠正) | 当前Tool loop完整回放；Responses summary是合法item字段；返回reasoning item不应主动丢弃 | 所有模型/网关都采用相同服务端校验 |
+| [官方资料复核](#4-g0追加核实2026-09-30)；早期竞品讨论仅留Git历史 | 当前Tool loop完整回放；Responses summary是合法item字段；返回reasoning item不应主动丢弃 | 所有模型/网关都采用相同服务端校验 |
 
 Spike是当前行为表征，不是未来回归目标；实现时替换丢数据断言并保留可追溯结果。
 

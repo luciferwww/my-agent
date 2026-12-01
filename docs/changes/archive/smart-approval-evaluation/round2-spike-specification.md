@@ -7,7 +7,7 @@
 > - **Owner:** Project owner
 > - **Authorization:** Owner 对120新例、三个既有候选、旧24例单列回归、保持默认配置的第二轮建议明确回复“可以。”
 > - **Scope:** Node CPU离线验证，不调阈值、不加模型/依赖、不执行命令或接产品
-> - **Related:** [Plan](plan.md)、[第一轮结论](../../../research/smart-approval-model-evaluation-conclusion-2026-11-26.md)
+> - **Related:** [Plan](plan.md)、[LANCET](spike-results.md)、[GLiClass](gliclass-spike-results.md)、[NLI](nli-batch-spike-results.md)第一轮结果
 > - **Results:** [第二轮Results](round2-spike-results.md)已收口；不继续推理或自动调阈值
 
 ## Decision question

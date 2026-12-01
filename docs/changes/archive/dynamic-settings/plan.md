@@ -7,7 +7,7 @@
 > Authorization: Owner accepted the design, confirmed DS-0 completion, and authorized proceeding with implementation on 2026-11-10
 > Closeout: Owner reported the first-round manual test passed, authorized baseline documentation/regressions, then directed completion and commit before Agent-management work on 2026-11-10.
 > Specification: [Dynamic Settings Specification](specification.md)
-> Discussion source: [Dynamic Settings design draft](../../../research/dynamic-settings-design-draft.md)
+> Discussion disposition: Historical draft retired; the unimplemented [Host restart option](../../../deferred/README.md#host-coordinated-restart) remains frozen, not part of this delivery.
 
 ## 1. Outcome
 

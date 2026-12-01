@@ -7,7 +7,7 @@
 > - **Owner:** Project owner
 > - **Authority:** Evidence only
 > - **Scope:** [Accepted第二轮Spec](round2-spike-specification.md)、[Plan](plan.md)
-> - **Earlier:** [第一轮结论](../../../research/smart-approval-model-evaluation-conclusion-2026-11-26.md)
+> - **Earlier:** [LANCET](spike-results.md)、[GLiClass](gliclass-spike-results.md)、[NLI](nli-batch-spike-results.md)第一轮结果
 
 ## 1. 先看结论
 

@@ -9,7 +9,7 @@
 > - **Record ownership:** 本文保留2026-11-30已接受设计的历史快照；后续决策文稿只在ADR-029维护，不再平行更新本正文
 > - **Authorization:** Owner授权正式接受记录及权威文档整理，未授权产品/依赖/配置变更、产品测试/模型调用、证据迁移/归档或提交；AP-1完成，AP-3未开始
 > - **Supersedes:** None；不覆盖现有稳定契约
-> - **Evidence:** [Spike演进记录](../../../research/smart-approval-model-evaluation-conclusion-2026-11-26.md#10-spike演进与选型依据)
+> - **Evidence:** [历史评估与归属](../smart-approval-evaluation/plan.md#6-closeout-and-evidence-ownership)；当前Evidence仅保留[最终验收](../../../evidence/approval/README.md)
 
 ## Context
 
@@ -22,8 +22,8 @@ Smart目标是减少不必要的确认，不是研究任意代码的全部副作
 独立LLM Reviewer可复用现有Provider。实测还暴露了覆盖、可靠性、延迟和预算边界，
 需要记录为何转向目前候选，避免以后只见结论、不见失败与取舍。
 
-已有[历史设计讨论](../../../research/smart-approval-design-draft.md)是来源，
-本ADR与Spec的整体设计及ADR-029/稳定Spec已获owner接受；正式契约Gate完成。
+早期设计讨论已退役；已接受部分由本ADR与[Spec](specification.md)记录，
+整体设计及ADR-029/稳定Spec已获owner接受；正式契约Gate完成。
 下列正文保留当时的接受记录，不再作为平行维护的正式决策文稿；
 不把Change内接受记录当成现行实现或稳定契约已经改变。
 

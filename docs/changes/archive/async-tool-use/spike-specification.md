@@ -15,7 +15,7 @@
 > Host-notification follow-up: 项目所有者要求证明“提交调用返回 accepted+taskId；期间正常 steering；后台完成后宿主追加普通完成通知并主动续调模型”是否可用，或取得其他 Agent 同类完整链路。Relay gpt-5.4 Chat/Responses 各启动、steering、完成通知三次，共 6 次、60 秒/请求，无重试。通知明确标注 trusted host lifecycle source，不伪装为原 tool_result；另做公开源码端到端调研
 > Unified Messages follow-up: 项目所有者要求统一机制以避免 `runAttempt` 按协议分支；追加 SiliconFlow GLM-5.3 Messages 同形态验证，启动、accepted 后 steering、普通完成通知各一次，共 3 次、60 秒/请求，无重试。Messages wire 仅由适配器将 accepted tool_result 与当次 steering text 放在同一条合法 user message 中；Runner 候选契约仍是统一的 accepted/steering/completion 事件
 > State record: 本轮按上述有界授权建立 Accepted Spec 后进入 Executing；方案 A 取证后转向统一 accepted + Host completion，并取得跨协议有界证据。项目所有者确认已有可行方案并要求继续正式化，随后于 2026-10-02 接受该有界证据及最终 Delivery；原方案 A 未完成矩阵仍按 Results 记录，不补写为已验证
-> Decision unlocked: [统一 Async Tool Use 草稿](../../../research/async-tool-use-design-draft.md) D1 的上下文投影方案是否值得继续设计
+> Decision unlocked: 统一 Async Tool Use 的 D1 上下文投影方案是否值得继续设计；研究原稿已退役，结果与后续取舍保留在 [Spike Results](spike-results.md#decision-impact)
 
 ## Decision question
 

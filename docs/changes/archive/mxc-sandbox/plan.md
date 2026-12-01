@@ -50,7 +50,7 @@ contracts.
 - [Decision Draft](decision.md)
 - [Spike Specification](spike-specification.md)
 - [Spike Results](spike-results.md)
-- [Research input](../../../research/smart-approval-and-cross-platform-sandbox-research-2026-11-23.md)
+- Original broad research is retained only in Git history; its unimplemented platform/training ideas were not delivery guarantees.
 
 ## Scope and non-goals
 
