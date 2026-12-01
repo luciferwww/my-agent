@@ -1,0 +1,33 @@
+{
+  "verifiedAt": "2026-11-30T10:42:27.629Z",
+  "sessionId": "68975e1e-7034-4964-a151-466493a9e016",
+  "turnId": "7f010be1-a523-44b0-9499-9174b26b3a8d",
+  "proposedCalls": [
+    {
+      "callId": "call_264922e43ab34c9dbea666bd2394a93f",
+      "name": "exec",
+      "exactCommand": true,
+      "cwdMatches": true,
+      "syntheticEnvMatches": true
+    }
+  ],
+  "actualSmartOutcome": "not_allowed",
+  "ownerObservedReason": "Known credential material cannot be sent for automatic review.",
+  "reasonDisplayEvidence": "Owner pasted actual approval card text from updated instance",
+  "acceptedExecutionCount": 0,
+  "transcriptAbort": true,
+  "resultStatuses": [
+    "aborted"
+  ],
+  "approvalSettlement": "aborted",
+  "turnEndStopReason": "aborted",
+  "persistedMainAssistantInvocations": 1,
+  "reviewerCalls": 0,
+  "reviewerCountEvidence": "Exact synthetic credential-field input returns through the existing host guard before chat; not an independent provider billing counter",
+  "manualSwitchWhilePendingObserved": false,
+  "manualRestoreConfirmed": true,
+  "newModelRequestsByVerifier": 0,
+  "ownerBrowserOperated": false,
+  "manualRestoreEvidence": "Owner explicitly confirmed Active: Manual permissions after the Turn had stopped; no live runtime query or additional message was sent.",
+  "manualRestoreConfirmedAt": "2026-11-30T10:49:24.235Z"
+}

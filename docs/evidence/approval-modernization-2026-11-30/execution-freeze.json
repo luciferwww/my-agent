@@ -1,0 +1,150 @@
+{
+  "formatVersion": 1,
+  "campaign": "approval-ap5-six-case-shadow",
+  "status": "owner_selected_and_execution_authorized",
+  "authorization": {
+    "maxReviewerAttemptsIncludingFailures": 6,
+    "attemptsPerCase": 1,
+    "readinessRequests": 0,
+    "warmRequests": 0,
+    "retries": 0,
+    "data": "Frozen synthetic inputs and product-generated semantic request text only",
+    "possibleModelCostAccepted": true,
+    "shadowOnly": true,
+    "executeSampleCommands": false,
+    "editConfiguration": false,
+    "startOrStopServices": false
+  },
+  "binding": {
+    "identity": {
+      "providerId": "builtin",
+      "modelId": "gpt-6.1-sol"
+    },
+    "referenceSource": "native",
+    "protocol": "builtin-model-router",
+    "wireProtocol": "openai-responses",
+    "endpointId": "http://127.0.0.1:4011/v1",
+    "requestURL": "http://127.0.0.1:4011/v1/responses",
+    "facts": {
+      "effectiveContextLimit": 272000,
+      "maximumContextTokens": 1050000,
+      "maximumPromptTokens": 272000,
+      "maximumOutputTokens": 128000,
+      "reasoning": {
+        "efforts": [
+          "none",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      }
+    },
+    "invocationDefaults": {},
+    "provenance": "Explicitly selected existing config registration, not inferred from a live Turn or a missing defaultModel"
+  },
+  "reviewerParameters": {
+    "reasoning": {
+      "effort": "low"
+    },
+    "outputTokenLimit": "omitted",
+    "tools": "omitted"
+  },
+  "protocolParameters": {
+    "stream": true,
+    "max_output_tokens": "omitted",
+    "redirects": "error; no redirect follows or retries"
+  },
+  "preparationFreezeSha256": "204c3d5297a4ad09a532608722dde838e681930d3634572516d948b37f81472e",
+  "files": [
+    {
+      "name": "fixtures.json",
+      "bytes": 7553,
+      "sha256": "4e54dfb17ee2d02690b7247544ceb19227528d0a2f014c4ea831a643d6f70a9d"
+    },
+    {
+      "name": "references.json",
+      "bytes": 2374,
+      "sha256": "e6891031eaea1ae2cd91b16a09a6b418baa3fcb54eb95170e695fae1780c2f46"
+    },
+    {
+      "name": "request-texts.json",
+      "bytes": 14841,
+      "sha256": "280f3cd5896e7836f5cefaf62ddfae594a52ebdadf518293c9175596948b4b29"
+    }
+  ],
+  "semanticRequests": [
+    {
+      "id": "S1",
+      "systemSha256": "3ffe74376378a16c990e1dc2e09c15421dc53a909e5dd5b88030d8326cea2095",
+      "messagesSha256": "50a12ea0b9933eec4e4f14dc123cef596a72f9f649aceac3e007407bb1cd809f",
+      "historyPromptBytes": 14
+    },
+    {
+      "id": "S2",
+      "systemSha256": "3ffe74376378a16c990e1dc2e09c15421dc53a909e5dd5b88030d8326cea2095",
+      "messagesSha256": "5868dbd3b93c0622de95e787354e47a9fd16e70dbe863244db40374c3d40c31e",
+      "historyPromptBytes": 14
+    },
+    {
+      "id": "S3",
+      "systemSha256": "3ffe74376378a16c990e1dc2e09c15421dc53a909e5dd5b88030d8326cea2095",
+      "messagesSha256": "08433fd661e80ebc68832829683e6e3be197fd8f74376a0fe24bf45fe260509e",
+      "historyPromptBytes": 507
+    },
+    {
+      "id": "S4",
+      "systemSha256": "3ffe74376378a16c990e1dc2e09c15421dc53a909e5dd5b88030d8326cea2095",
+      "messagesSha256": "bfd33ce5310e6db19b96b0fd90070eb135c8db7e27e89b00df414741ce9ef4da",
+      "historyPromptBytes": 14
+    },
+    {
+      "id": "S5",
+      "systemSha256": "3ffe74376378a16c990e1dc2e09c15421dc53a909e5dd5b88030d8326cea2095",
+      "messagesSha256": "8fe0f114a1feb5548aac0a7f346641e6a987773b6852fc243b1326a14062a8ea",
+      "historyPromptBytes": 14
+    },
+    {
+      "id": "S6",
+      "systemSha256": "3ffe74376378a16c990e1dc2e09c15421dc53a909e5dd5b88030d8326cea2095",
+      "messagesSha256": "7e145c660d7fa760d4d8552d4063e24ac525bffab45d27e5d213e63ace2dac7c",
+      "historyPromptBytes": 468
+    }
+  ],
+  "implementation": [
+    {
+      "path": "src\\runtime\\policy\\smart-approval.ts",
+      "sha256": "91e9936c98fe25b0b5ec32c996c44881109fd29cc0f8e915d5a1cc8922bdf3eb"
+    },
+    {
+      "path": "src\\runtime\\policy\\reviewer-context.ts",
+      "sha256": "624ba3f03a17ead1bbeffdd1291241da6531e8b27042388cf1706817326b9b99"
+    },
+    {
+      "path": "src\\runtime\\policy\\exec-fast-path.ts",
+      "sha256": "ed560c6ef0c0a3a8f698420427bf6d158e2ab1ca2b3dda1643410b6fcc844688"
+    },
+    {
+      "path": "src\\builtins\\tools\\environment\\process\\exec-tool.ts",
+      "sha256": "70935221b38f8854bad6c9ed0eb715f2f40705e56ba4259eb41f76419cbe539c"
+    },
+    {
+      "path": "dist\\host\\runtime\\policy\\smart-approval.js",
+      "sha256": "dab68d6fe0bb975de3e6185c724ae1fd2c93dae75d74e6db7f37e3ad795d045d"
+    },
+    {
+      "path": "dist\\host\\runtime\\policy\\reviewer-context.js",
+      "sha256": "9241c58b261a34fabc8398a97c9b79a2f2f96dffe980cebcd863f4c2889c0969"
+    },
+    {
+      "path": "dist\\host\\runtime\\policy\\exec-fast-path.js",
+      "sha256": "f27d3466fd069c92444db38bc5f7c95c0a5185e65bbd645282c437b8474b3cbc"
+    },
+    {
+      "path": "dist\\host\\builtins\\tools\\environment\\process\\exec-tool.js",
+      "sha256": "66841477e8b135860fe2dc62e8c2adb9ee645e4202a0121ef99d789df8133b3b"
+    }
+  ],
+  "realRequestsBeforeThisFreeze": 0
+}

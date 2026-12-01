@@ -6,7 +6,7 @@
 > - **Authorization:** 仅汇总已完成证据；不授权继续推理、产品采用、commit/push 或 Change 归档
 > - **Evidence:** [LANCET](../changes/active/smart-approval-evaluation/spike-results.md)、[GLiClass](../changes/active/smart-approval-evaluation/gliclass-spike-results.md)、[三个 NLI](../changes/active/smart-approval-evaluation/nli-batch-spike-results.md)
 > - **Snapshot:** §§1–5为CPU第一轮，§6为三候选第二轮，§7为规则历史回放；§8为独立LLM Reviewer、§9为同模型延迟对照，不混淆输入与实验分母
-> - **Selection record:** [Proposed ADR](../changes/active/approval-modernization/proposed-adr.md)记录为什么提议分层Reviewer；本文§10记录实验演进，均不等于Accepted产品选型
+> - **Selection record:** [Proposed ADR](../changes/archive/approval-modernization/proposed-adr.md)记录为什么提议分层Reviewer；本文§10记录实验演进，均不等于Accepted产品选型
 
 ## 当前候选方向
 
@@ -16,8 +16,8 @@
 但输入事实更多、已见小样本、真实授权/隐私/绑定未测，不能直接推广。
 Tree-sitter是结构候选，尚未本地验证。
 
-[新Proposed Change](../changes/active/approval-modernization/plan.md)和
-[Draft设计](../changes/active/approval-modernization/specification.md)集中后续产品评审；
+[新Proposed Change](../changes/archive/approval-modernization/plan.md)和
+[Draft设计](../changes/archive/approval-modernization/specification.md)集中后续产品评审；
 以下原阶段结论保留为**当时的选择依据**，不把历史“优先LANCET”读成当前采用。
 
 ## 1. CPU首轮结论（历史快照）

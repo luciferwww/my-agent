@@ -6,9 +6,9 @@
 > - **Scope:** 审批模式、Sandbox 前提、通用工具风险评估和有限 shadow 验证
 > - **Basis:** [原始调研](smart-approval-and-cross-platform-sandbox-research-2026-11-23.md)、[Approval Lifecycle](../specifications/approval-lifecycle.md)、[Sandbox Execution](../specifications/sandbox-execution.md)
 
-**产品设计讨论已转入[新Proposed Change](../changes/active/approval-modernization/plan.md)、
-[Draft Specification](../changes/active/approval-modernization/specification.md)和
-[Proposed ADR](../changes/active/approval-modernization/proposed-adr.md)。**
+**产品设计讨论已转入[新Proposed Change](../changes/archive/approval-modernization/plan.md)、
+[Draft Specification](../changes/archive/approval-modernization/specification.md)和
+[Proposed ADR](../changes/archive/approval-modernization/proposed-adr.md)。**
 本文保留早期假设、流程图与来源，不再维护平行产品设计。
 例如下文旧图合并“解析/绑定/效果证据不足”的分支已在新Draft拆开，
 旧CPU候选和“副作用即需人工”的简化不能当最新拟议政策。

@@ -19,3 +19,7 @@ Evidence records what was observed under bounded conditions. It cannot override 
 - [AF-06 Extension Framework](spikes/af-06-extension-framework.md)
 - [Copilot Relay Responses](spikes/copilot-relay-responses.md)
 - [Extension Acquisition Readiness](spikes/extension-acquisition-readiness.md)
+
+## Delivery validation
+
+- [Smart Approval bounded delivery](approval-modernization-2026-11-30/README.md) - Frozen synthetic Reviewer inputs/results and minimal owner-verification snapshots, with explicit validation limits.
