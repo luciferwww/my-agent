@@ -1,18 +1,28 @@
 # Smart Approval 设计草稿
 
-> - **Status:** Non-authoritative design draft
-> - **Date:** 2026-11-25
+> - **Status:** Non-authoritative historical design discussion
+> - **Date:** 2026-11-27
 > - **Authorization:** 仅整理讨论，不授权实现、模型运行、Change 接受或提交
 > - **Scope:** 审批模式、Sandbox 前提、通用工具风险评估和有限 shadow 验证
 > - **Basis:** [原始调研](smart-approval-and-cross-platform-sandbox-research-2026-11-23.md)、[Approval Lifecycle](../specifications/approval-lifecycle.md)、[Sandbox Execution](../specifications/sandbox-execution.md)
+
+**产品设计讨论已转入[新Proposed Change](../changes/active/approval-modernization/plan.md)、
+[Draft Specification](../changes/active/approval-modernization/specification.md)和
+[Proposed ADR](../changes/active/approval-modernization/proposed-adr.md)。**
+本文保留早期假设、流程图与来源，不再维护平行产品设计。
+例如下文旧图合并“解析/绑定/效果证据不足”的分支已在新Draft拆开，
+旧CPU候选和“副作用即需人工”的简化不能当最新拟议政策。
+新文档仍为Proposed/Draft，不是Accepted设计或产品实现。
 
 ## 1. 目标与术语
 
 减少有意义的低风险调用上的重复确认，不以无条件放行代替风险判断。
 工具审批决定是否执行；Sandbox/软件路径策略限制执行能访问的资源，两者不互相替代。
 Owner 明确 Smart 是用户友好特性：不为它引入 Python 依赖或复杂推理系统。
-只考虑现成、轻量的 Node.js CPU 推理路线；CPU 是必需条件，不以 GPU
-或云模型代替。接入/维护成本不合适时可以不做。
+前两轮只考虑现成Node CPU分类路线。Owner现已允许新Reviewer候选使用
+existing-provider，不再强制本地CPU；旧CPU结果不改，生产模型/隐私/费用仍未接受。
+继续坚持轻量Node集成、不新增Python/复杂推理或Agent框架，
+接入/维护成本不合适时可以不做。
 
 本文区分三件事：
 
@@ -79,6 +89,10 @@ Sandbox 开关只提供模式启用前提，不能说明每个工具都被隔离
 模型不能自报“已隔离”“有备份”或修改授权事实；未知事实保持未知。
 不为分析主动读取更多敏感文件，也不把本地调用、代码或凭据发送给第三方评估服务。
 
+相关历史不要求生成式 LLM：分类器也可输入当前调用与短相关工具事实。
+不传完整会话、不增加 LLM 摘要层，不把历史批准当作安全标签。
+历史缺失、过时或超出完整输入预算时保留未知；跨步骤理解及收益仍须实测。
+
 评估关注可能效果、损害范围、可恢复性与不确定性，不问一句“这个命令安全吗”。
 本地轻量模型可提供候选效果和判断；最终放行由可信策略决定。
 
@@ -118,6 +132,47 @@ Smart，仍需审批的调用才评估，再走人工审批或 Framework 执行�
 
 这些是待正式接受的接入建议，不表示已修改当前模式/API。
 
+### 期望的Smart判定流程
+
+下面只画**合法smart模式下**的调用：Sandbox已开启。
+若模式不满足前提，选择模式应明确失败，不偷偷启用Sandbox、降级模式或回退宿主执行。
+manual与allow_all是独立模式，不经过下面的Reviewer分支。
+这是当前期望，不是已实现或已正式接受的产品契约。
+
+```mermaid
+flowchart TD
+    A["有效工具调用<br/>Hook变换、参数校验后"] --> B{"最终工具deny<br/>或已知资源硬限制冲突？"}
+    B -- "是" --> X["拒绝或失败<br/>不执行"]
+    B -- "否" --> C{"基础策略已allow<br/>且没有强制审批要求？"}
+    C -- "是" --> G
+    C -- "否" --> P["按工具分析结构＋确定性规则<br/>Shell按需使用Tree-sitter"]
+    P --> Q{"规则判定"}
+    Q -- "命中明确allow规则" --> G
+    Q -- "命中明确禁止" --> X
+    Q -- "需人工或不适合自动审阅<br/>解析／绑定／效果证据不足" --> H["人工审批"]
+    Q -- "仍未决，且具备审阅资格" --> L["独立LLM Reviewer<br/>复用主turn已解析模型<br/>固定规则＋短理由"]
+    L --> V{"严格校验后的结果"}
+    V -- "低风险候选，可信策略允许" --> G
+    V -- "需要确认／未知<br/>异常／超时／格式不符" --> H
+    V -- "调用已取消或结果过期" --> Z["废弃旧结论<br/>取消则终止；变更则重新判定"]
+    H --> U{"用户批准？"}
+    U -- "否或取消" --> X
+    U -- "是" --> G{"执行前复核<br/>同一有效调用、权限仍有效、未取消？"}
+    G -- "是" --> E["Framework执行<br/>Sandbox／软件资源校验仍生效"]
+    G -- "否" --> Z
+```
+
+- **明确allow才可跳过Reviewer；eligible只是审阅资格，不是批准。**
+  动作级allow规则还需正式定义，未定义的形态不能直接允许；
+  Exec强制审批优先于基础tools.allow，Sandbox路径匹配通过也不是allow。
+- Tree-sitter只帮助看清结构，不能凭语法完整推断敏感性、脚本后果或可恢复性。
+  不支持解析、执行绑定不可靠或不在拟支持范围内时，不让LLM替确定性保护猜答案。
+- Reviewer是单次独立请求，不是主Agent自批或完整subagent。
+  候选复用主turn已有的ResolvedModel/Provider调用口，不另写default/fallback；
+  短理由有有限延迟收益，但真实输入外发范围、首批工具/风险政策仍待正式确认。
+- 硬deny/资源限制不能被模型或人工批准覆盖；没有人工审批能力时失败关闭。
+  模式、参数、关键约束改变或取消后，旧结论不得启动工具；不新增审批缓存。
+
 ## 6. 先 shadow，后决定实际放行
 
 shadow 是观察方式，不是第四种权限模式。只对拟支持的有限调用作评估，
@@ -131,11 +186,40 @@ shadow 是观察方式，不是第四种权限模式。只对拟支持的有限�
 
 ## 7. 下一步与非目标
 
-下一步先审阅[Proposed 评估 Plan](../changes/active/smart-approval-evaluation/plan.md)
-及 [Draft Spike Spec](../changes/active/smart-approval-evaluation/spike-specification.md)。
-先验证一个现成 Node.js 候选是否能简单接入，不能则结束；
-通过获准的有限本地实验比较二态/三态、临时参考案例、效果识别与运行成本，
-再根据证据确定产品输出格式、首批放行范围和可接受标准，不先凭猜测选档位。
+先看[本地模型调研结论](smart-approval-model-evaluation-conclusion-2026-11-26.md)：
+加载/推理、准确率和风险漏放率已汇总；LANCET相对更有研究价值，
+但风险/未知误放仍不支持采用。当前先由owner评审结论，不自动继续模型或产品阶段。
+
+后续owner已另批现有Provider的[独立Reviewer实验](../changes/active/smart-approval-evaluation/llm-reviewer-spike-results.md)：
+同一 `gpt-6.1-sol`、固定规则和显式合成事实，旧24 known20/20、
+风险0/10、unknown0/4、benign候选10/10，每次约2秒。
+30次请求含保留的2次400；获准low/2048修订后28次成功。
+这是比继续叠加分类器更值得保留的候选方向，但已见小样本/输入事实不同，
+不自动接受真实数据传输、产品模型/隐私/费用、解析器安装或自动放行。
+
+先参考[Node CPU 分类模型调研](smart-approval-node-cpu-model-research-2026-11-25.md)。
+[评估 Plan](../changes/active/smart-approval-evaluation/plan.md)与
+[Spike Spec](../changes/active/smart-approval-evaluation/spike-specification.md)
+原 Qwen 范围已被 owner 于 2026-11-26 确认的 LANCET Node CPU Spike 替换。
+[实测 Results](../changes/active/smart-approval-evaluation/spike-results.md)
+显示现有推理库可复用且无需 Python/转换，但 20 known 合成例中漏掉 3 个风险，
+4 个 unknown 中 3 个 not_flagged；不支持直接自动批准，结果待 owner 确认。
+模型 BIN/JSON 参数使小型 Node 适配可行，不等于官方端到端 parity 已验证。
+固定风险规则 prompt 与用户任务/history 要区分；本轮只输入 command/shell，
+不把命令模型任意拼入 history 视为受支持输入。
+官方 GLiClass.js 不是模型运行前提；历史收益仍未测，不自动增加 SDK 或规则补漏报。
+随后 owner 接受 GLiClass 分阶段先测识别率/性能：
+[阶段 1 Results](../changes/active/smart-approval-evaluation/gliclass-spike-results.md)
+已证明官方 q8 可不用 GLiClass.js 而复用现有 Node CPU；仅需旧 tokenizer
+字段语义映射。修正后 fixed rule/labels 的 known triage11/20，
+benign 打断9/10、unknown routine1/4；warm约167ms、长例6.28s、RSS约1.57GiB。
+官方示例/标签换序暴露可靠性和原模型一致性疑问，不将数字归为原模型正式准确率。
+历史阶段仍未测，不自动加 SDK、调 prompt/阈值或推进产品采用。
+Owner随后要求自动测其它Node方案；[三模型NLI Results](../changes/active/smart-approval-evaluation/nli-batch-spike-results.md)
+已完成。同一24例各有一超长未评估，model-only19个参考中DeBERTa/MiniLM各9个正确、
+RoBERTa13个，guard组合不算模型准确率。前二无低风险免确认收益，
+RoBERTa仍漏报删除且误打断；不改变当前未采用模型的状态，也不自动开始训练/提示调优。
+先评审结果决定是否值得继续，再确定产品输出格式、首批放行范围和可接受标准。
 模型与异步生命周期等未知项需要实验时，先审批有限 Spike；实现前按
 [Development Workflow](../governance/development-workflow.md) 接受 Plan/Spec/必要 ADR 修订。
 

@@ -6,7 +6,10 @@ This directory is reserved for external comparisons and exploratory analysis. Re
 
 ## Current research
 
-- [Smart Approval 设计草稿](smart-approval-design-draft.md) - 非权威讨论：明确 Smart 不等于 allow_all；拟采用 manual/smart/allow_all，Smart 与 allow_all 要求 Sandbox 开启；区分 Tool permission 放行和资源许可。下一步由 [Proposed 模型评估 Change](../changes/active/smart-approval-evaluation/plan.md)先验证二态/三态、后果识别与本地可行性，再决定产品标准；不授权实现、模型运行或 Change 接受。
+- [Smart Approval 跨平台Node命令解析路线](smart-approval-cross-platform-parser-research-2026-11-26.md) - 历史调研快照：Codex Tree-sitter、Claude AST但具体库未确认、Copilot CLI内部未知、OpenClaw Bash WASM与Windows保守路径分开；OpenCode当时权限用自包含TS scanner（约104.7KB），另有微软单包WASM候选。未运行parser或安装依赖属于调研当时状态；当前选择见[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md)，语法解析不等于安全批准。
+- [Smart Approval 模型评估结论与选型证据](smart-approval-model-evaluation-conclusion-2026-11-26.md) - CPU两轮、规则/覆盖分析、顺序、暂停parser、Reviewer与延迟对照分开；以“假设→实测→限制→决策影响→原始依据”的演进表保留过程。[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md)拥有已接受的选型决策；实验本身不构成通用安全或尾延迟保证。
+- [Smart Approval Node CPU 分类模型调研](smart-approval-node-cpu-model-research-2026-11-25.md) - 公开调研与三批Node CPU证据：LANCET/GLiClass均无直接采用依据；新增三NLI现有库可运行，前二全部人工、RoBERTa仍漏报，超长guard与模型正确率分开。参见各Results，不授权继续推理或产品阶段。
+- [Smart Approval历史设计讨论](smart-approval-design-draft.md) - 保留早期流程/假设与来源，不再维护平行产品设计；当前决策见[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md)，实现契约及验证边界见[审批主契约](../specifications/approval-lifecycle.md#smart-exec-authorization)。早期待接受或未采用的描述不代表当前状态。
 - [Sandbox 基础文件权限设计草稿](sandbox-filesystem-baseline-design-draft.md) - 非权威讨论：区分显式依赖读取、后端 / OS 系统基线、私有临时写入与用户 read/write/deny；记录移除 System32 显式授权的本机有限对照，讨论可信程序资源及发布形态；补充取消 Home 内外特殊审批的方向和宿主文件访问边界；已确认暂保留 System32 显式授权、资源冲突交由原生规则及先接入文件工具路径校验再移除特殊审批；不授权实现、实验或权限扩大，PATH 发现和默认工作目录暂缓。
 - [Default Agent Prompt 与动态 Tool Use Instructions 调研](default-agent-prompt-and-dynamic-tool-instructions-research-2026-11-23.md) - 非权威调研：核对 VS Code Copilot Chat 的 patch/edit 指导、Prompt 组件、模型选择及 section 组装顺序；结合本项目 Builder、模式、Root/Child 与持久化边界，讨论动态工具指导、可信来源、Review、测试与渐进演进；不授权实现或 Spike。
 - [本地个人 Agent 的工具后果风险评估、Smart Approval 与跨平台 Sandbox 调研](smart-approval-and-cross-platform-sandbox-research-2026-11-23.md) - 非权威调研：以可能有害的操作后果而非恶意意图为核心，分离效果证据、损害维度、授权与审批；讨论可信 State、轻量模型领域适配及训练评测、Windows 优先的三平台隔离能力与失败边界；不授权实现。
