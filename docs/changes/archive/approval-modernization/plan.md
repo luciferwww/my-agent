@@ -32,7 +32,7 @@
 本Change的整体设计和有限交付结果已由owner接受。Spike仅是选型依据，
 不以有限验证赋予模型通用生产自动放行背书。首版依赖和产品代码已接入，
 真实Reviewer及owner试用分别执行并接受，验证范围和限制在下文单列。
-既有实验仍保存在[评估Change](../../active/smart-approval-evaluation/plan.md)，不重复运行或改写其结果。
+既有实验仍保存在[评估Change](../smart-approval-evaluation/plan.md)，不重复运行或改写其结果。
 
 ### 既有research如何承接
 

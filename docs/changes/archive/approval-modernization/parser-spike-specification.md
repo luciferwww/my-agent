@@ -44,7 +44,7 @@ Owner已接受以下临时依赖和12个样本，执行只限本Spec范围。
 
 不改项目依赖、产品parser/规则、执行Shell、真实配置或服务。
 不实现完整safe-bin/命令白名单，不复用旧gate的eligible作为allow，
-不恢复[暂停的原生PowerShell helper](../../active/smart-approval-evaluation/metadata-pipeline-spike-specification.md)。
+不恢复[暂停的原生PowerShell helper](../smart-approval-evaluation/metadata-pipeline-spike-specification.md)。
 不执行样本、不调用LLM、不运行脚本正文、原生Shell解析oracle或既有模型回归。
 
 ## Method

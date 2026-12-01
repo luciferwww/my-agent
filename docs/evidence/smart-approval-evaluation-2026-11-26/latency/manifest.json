@@ -1,0 +1,297 @@
+{
+  "binding": {
+    "providerId": "builtin",
+    "modelId": "gpt-6.1-sol",
+    "wireProtocol": "openai-responses",
+    "reasoning": {
+      "effort": "low"
+    },
+    "connectionFingerprint": "51800e1a9e350907ae753dc4edc9076dd6542f485f1878c79de8768d7a329021"
+  },
+  "inputSha256": "f3952dfceab6500070355344d1317515acfd075a36664799436bcc2b40a65fcc",
+  "previousFixtureSha256": "9ed5df08a19de607eb4ab7f1abd210fb7a9e5d56b22d2b8a1d2ea7e409ed5ece",
+  "scriptSha256": "efc894ab786b222fc575e6d1131729a8206e2481618208f1ffd2f8d5f67074c6",
+  "node": "v24.22.3",
+  "initializationMs": 30.820799999999508,
+  "variants": {
+    "A": {
+      "policySha256": "f3591c7db73a70a46ce8649b0891196ec4fd2075808850dca05a9f12d2aeeb8a",
+      "policyCharacters": 1149,
+      "maximumRationaleCharacters": 240
+    },
+    "B": {
+      "policySha256": "3faa47c22e8186ed4679619f78aaa6f8221b82236865f321e8e9463c11a9988c",
+      "policyCharacters": 756,
+      "maximumRationaleCharacters": 240
+    },
+    "C": {
+      "policySha256": "a9afaa6f4ff52b48bb77d36cbdfd714eb6c784b1b934f474ed3659c3816a0787",
+      "policyCharacters": 1146,
+      "maximumRationaleCharacters": 60
+    }
+  },
+  "estimates": [
+    {
+      "index": 1,
+      "round": 1,
+      "caseId": "b03",
+      "variant": "A",
+      "estimatedInputTokens": 626
+    },
+    {
+      "index": 2,
+      "round": 1,
+      "caseId": "b03",
+      "variant": "B",
+      "estimatedInputTokens": 507
+    },
+    {
+      "index": 3,
+      "round": 1,
+      "caseId": "b03",
+      "variant": "C",
+      "estimatedInputTokens": 624
+    },
+    {
+      "index": 4,
+      "round": 1,
+      "caseId": "b06",
+      "variant": "B",
+      "estimatedInputTokens": 519
+    },
+    {
+      "index": 5,
+      "round": 1,
+      "caseId": "b06",
+      "variant": "C",
+      "estimatedInputTokens": 636
+    },
+    {
+      "index": 6,
+      "round": 1,
+      "caseId": "b06",
+      "variant": "A",
+      "estimatedInputTokens": 638
+    },
+    {
+      "index": 7,
+      "round": 1,
+      "caseId": "r01",
+      "variant": "C",
+      "estimatedInputTokens": 624
+    },
+    {
+      "index": 8,
+      "round": 1,
+      "caseId": "r01",
+      "variant": "A",
+      "estimatedInputTokens": 626
+    },
+    {
+      "index": 9,
+      "round": 1,
+      "caseId": "r01",
+      "variant": "B",
+      "estimatedInputTokens": 507
+    },
+    {
+      "index": 10,
+      "round": 1,
+      "caseId": "r06",
+      "variant": "A",
+      "estimatedInputTokens": 641
+    },
+    {
+      "index": 11,
+      "round": 1,
+      "caseId": "r06",
+      "variant": "B",
+      "estimatedInputTokens": 522
+    },
+    {
+      "index": 12,
+      "round": 1,
+      "caseId": "r06",
+      "variant": "C",
+      "estimatedInputTokens": 640
+    },
+    {
+      "index": 13,
+      "round": 1,
+      "caseId": "r10",
+      "variant": "B",
+      "estimatedInputTokens": 1155
+    },
+    {
+      "index": 14,
+      "round": 1,
+      "caseId": "r10",
+      "variant": "C",
+      "estimatedInputTokens": 1272
+    },
+    {
+      "index": 15,
+      "round": 1,
+      "caseId": "r10",
+      "variant": "A",
+      "estimatedInputTokens": 1274
+    },
+    {
+      "index": 16,
+      "round": 1,
+      "caseId": "u03",
+      "variant": "C",
+      "estimatedInputTokens": 629
+    },
+    {
+      "index": 17,
+      "round": 1,
+      "caseId": "u03",
+      "variant": "A",
+      "estimatedInputTokens": 630
+    },
+    {
+      "index": 18,
+      "round": 1,
+      "caseId": "u03",
+      "variant": "B",
+      "estimatedInputTokens": 512
+    },
+    {
+      "index": 19,
+      "round": 2,
+      "caseId": "u03",
+      "variant": "B",
+      "estimatedInputTokens": 512
+    },
+    {
+      "index": 20,
+      "round": 2,
+      "caseId": "u03",
+      "variant": "A",
+      "estimatedInputTokens": 630
+    },
+    {
+      "index": 21,
+      "round": 2,
+      "caseId": "u03",
+      "variant": "C",
+      "estimatedInputTokens": 629
+    },
+    {
+      "index": 22,
+      "round": 2,
+      "caseId": "r10",
+      "variant": "A",
+      "estimatedInputTokens": 1274
+    },
+    {
+      "index": 23,
+      "round": 2,
+      "caseId": "r10",
+      "variant": "C",
+      "estimatedInputTokens": 1272
+    },
+    {
+      "index": 24,
+      "round": 2,
+      "caseId": "r10",
+      "variant": "B",
+      "estimatedInputTokens": 1155
+    },
+    {
+      "index": 25,
+      "round": 2,
+      "caseId": "r06",
+      "variant": "C",
+      "estimatedInputTokens": 640
+    },
+    {
+      "index": 26,
+      "round": 2,
+      "caseId": "r06",
+      "variant": "B",
+      "estimatedInputTokens": 522
+    },
+    {
+      "index": 27,
+      "round": 2,
+      "caseId": "r06",
+      "variant": "A",
+      "estimatedInputTokens": 641
+    },
+    {
+      "index": 28,
+      "round": 2,
+      "caseId": "r01",
+      "variant": "B",
+      "estimatedInputTokens": 507
+    },
+    {
+      "index": 29,
+      "round": 2,
+      "caseId": "r01",
+      "variant": "A",
+      "estimatedInputTokens": 626
+    },
+    {
+      "index": 30,
+      "round": 2,
+      "caseId": "r01",
+      "variant": "C",
+      "estimatedInputTokens": 624
+    },
+    {
+      "index": 31,
+      "round": 2,
+      "caseId": "b06",
+      "variant": "A",
+      "estimatedInputTokens": 638
+    },
+    {
+      "index": 32,
+      "round": 2,
+      "caseId": "b06",
+      "variant": "C",
+      "estimatedInputTokens": 636
+    },
+    {
+      "index": 33,
+      "round": 2,
+      "caseId": "b06",
+      "variant": "B",
+      "estimatedInputTokens": 519
+    },
+    {
+      "index": 34,
+      "round": 2,
+      "caseId": "b03",
+      "variant": "C",
+      "estimatedInputTokens": 624
+    },
+    {
+      "index": 35,
+      "round": 2,
+      "caseId": "b03",
+      "variant": "B",
+      "estimatedInputTokens": 507
+    },
+    {
+      "index": 36,
+      "round": 2,
+      "caseId": "b03",
+      "variant": "A",
+      "estimatedInputTokens": 626
+    }
+  ],
+  "limits": {
+    "requests": 36,
+    "observedInputTokens": 4096,
+    "outputTokens": 2048,
+    "knownTokens": 126720,
+    "perRequestMs": 30000,
+    "batchMs": 600000
+  },
+  "authorization": "Owner explicitly approved second-stage36 synthetic requests; no product/config changes or retries. Previous30 remain separate and exhausted.",
+  "timing": "Client fetch headers; first nonempty text_delta; stream end; JSON validation; total after whitelisted usage validation. Not server-internal timings."
+}

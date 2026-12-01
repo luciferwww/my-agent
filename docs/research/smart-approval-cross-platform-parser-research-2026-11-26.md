@@ -3,7 +3,7 @@
 > - **Status:** Non-authoritative primary-source research
 > - **Date:** 2026-11-26
 > - **Authorization:** 核验可复用路线；尚未安装/运行新parser，不授权产品依赖或权限改变
-> - **Related:** [暂停的原生Parser方案](../changes/active/smart-approval-evaluation/metadata-pipeline-spike-specification.md)、[规则优先结果](../changes/active/smart-approval-evaluation/rules-first-spike-results.md)
+> - **Related:** [暂停的原生Parser方案](../changes/archive/smart-approval-evaluation/metadata-pipeline-spike-specification.md)、[规则优先结果](../changes/archive/smart-approval-evaluation/rules-first-spike-results.md)
 
 ## 1. 结论
 

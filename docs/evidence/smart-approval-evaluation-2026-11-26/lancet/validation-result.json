@@ -1,0 +1,11 @@
+{
+  "matchedParameters": 1182722,
+  "normEpsExact": true,
+  "tokenizerRoundTrips": 9,
+  "windowBoundaries": 7,
+  "independentHeadCases": 3,
+  "maxHeadDifference": 0,
+  "invalidInputs": 7,
+  "invalidInputForwards": 0,
+  "officialPythonEndToEndParity": "not-tested"
+}

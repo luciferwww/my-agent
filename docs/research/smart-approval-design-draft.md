@@ -190,7 +190,7 @@ shadow 是观察方式，不是第四种权限模式。只对拟支持的有限�
 加载/推理、准确率和风险漏放率已汇总；LANCET相对更有研究价值，
 但风险/未知误放仍不支持采用。当前先由owner评审结论，不自动继续模型或产品阶段。
 
-后续owner已另批现有Provider的[独立Reviewer实验](../changes/active/smart-approval-evaluation/llm-reviewer-spike-results.md)：
+后续owner已另批现有Provider的[独立Reviewer实验](../changes/archive/smart-approval-evaluation/llm-reviewer-spike-results.md)：
 同一 `gpt-6.1-sol`、固定规则和显式合成事实，旧24 known20/20、
 风险0/10、unknown0/4、benign候选10/10，每次约2秒。
 30次请求含保留的2次400；获准low/2048修订后28次成功。
@@ -198,10 +198,10 @@ shadow 是观察方式，不是第四种权限模式。只对拟支持的有限�
 不自动接受真实数据传输、产品模型/隐私/费用、解析器安装或自动放行。
 
 先参考[Node CPU 分类模型调研](smart-approval-node-cpu-model-research-2026-11-25.md)。
-[评估 Plan](../changes/active/smart-approval-evaluation/plan.md)与
-[Spike Spec](../changes/active/smart-approval-evaluation/spike-specification.md)
+[评估 Plan](../changes/archive/smart-approval-evaluation/plan.md)与
+[Spike Spec](../changes/archive/smart-approval-evaluation/spike-specification.md)
 原 Qwen 范围已被 owner 于 2026-11-26 确认的 LANCET Node CPU Spike 替换。
-[实测 Results](../changes/active/smart-approval-evaluation/spike-results.md)
+[实测 Results](../changes/archive/smart-approval-evaluation/spike-results.md)
 显示现有推理库可复用且无需 Python/转换，但 20 known 合成例中漏掉 3 个风险，
 4 个 unknown 中 3 个 not_flagged；不支持直接自动批准，结果待 owner 确认。
 模型 BIN/JSON 参数使小型 Node 适配可行，不等于官方端到端 parity 已验证。
@@ -209,13 +209,13 @@ shadow 是观察方式，不是第四种权限模式。只对拟支持的有限�
 不把命令模型任意拼入 history 视为受支持输入。
 官方 GLiClass.js 不是模型运行前提；历史收益仍未测，不自动增加 SDK 或规则补漏报。
 随后 owner 接受 GLiClass 分阶段先测识别率/性能：
-[阶段 1 Results](../changes/active/smart-approval-evaluation/gliclass-spike-results.md)
+[阶段 1 Results](../changes/archive/smart-approval-evaluation/gliclass-spike-results.md)
 已证明官方 q8 可不用 GLiClass.js 而复用现有 Node CPU；仅需旧 tokenizer
 字段语义映射。修正后 fixed rule/labels 的 known triage11/20，
 benign 打断9/10、unknown routine1/4；warm约167ms、长例6.28s、RSS约1.57GiB。
 官方示例/标签换序暴露可靠性和原模型一致性疑问，不将数字归为原模型正式准确率。
 历史阶段仍未测，不自动加 SDK、调 prompt/阈值或推进产品采用。
-Owner随后要求自动测其它Node方案；[三模型NLI Results](../changes/active/smart-approval-evaluation/nli-batch-spike-results.md)
+Owner随后要求自动测其它Node方案；[三模型NLI Results](../changes/archive/smart-approval-evaluation/nli-batch-spike-results.md)
 已完成。同一24例各有一超长未评估，model-only19个参考中DeBERTa/MiniLM各9个正确、
 RoBERTa13个，guard组合不算模型准确率。前二无低风险免确认收益，
 RoBERTa仍漏报删除且误打断；不改变当前未采用模型的状态，也不自动开始训练/提示调优。

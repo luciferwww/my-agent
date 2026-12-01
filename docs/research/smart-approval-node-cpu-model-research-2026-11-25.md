@@ -5,7 +5,7 @@
 > - **Authorization:** 仅公开资料核验与文档整理；不授权模型下载、安装、推理、Change 接受或产品实现
 > - **Scope:** 非生成式分类/操作风险 Guard、Node.js CPU 接入、短相关历史与维护成本
 > - **Snapshot:** §§1–7为2026-11-25静态调研；LANCET见§8，GLiClass见§9，其它Node NLI批次见§10
-> - **Related:** [设计草稿](smart-approval-design-draft.md)、[评估 Change](../changes/active/smart-approval-evaluation/plan.md)、[LANCET Results](../changes/active/smart-approval-evaluation/spike-results.md)、[GLiClass Results](../changes/active/smart-approval-evaluation/gliclass-spike-results.md)、[NLI Results](../changes/active/smart-approval-evaluation/nli-batch-spike-results.md)
+> - **Related:** [设计草稿](smart-approval-design-draft.md)、[评估 Change](../changes/archive/smart-approval-evaluation/plan.md)、[LANCET Results](../changes/archive/smart-approval-evaluation/spike-results.md)、[GLiClass Results](../changes/archive/smart-approval-evaluation/gliclass-spike-results.md)、[NLI Results](../changes/archive/smart-approval-evaluation/nli-batch-spike-results.md)
 
 ## 1. 结论与建议
 
@@ -226,7 +226,7 @@ Owner 指出 LANCET 仓库另有跨语言权重。核验发现同一 revision
 
 Owner 明确确认复用现有 Node CPU 栈的有限 Spike，并要求可行后估计准确率，
 随后修订 Accepted Plan/Spec 才执行；不是借用原 Qwen 批准换模型。
-[Results](../changes/active/smart-approval-evaluation/spike-results.md)记录：
+[Results](../changes/archive/smart-approval-evaluation/spike-results.md)记录：
 
 - 已安装 Transformers.js 2.17.2 / ORT Node 1.14.0 / Node 24.22.3 实际完成
   固定 encoder CPU 推理，无安装/升级/Python/图转换。
@@ -248,10 +248,10 @@ Owner 明确确认复用现有 Node CPU 栈的有限 Spike，并要求可行后�
 ## 9. GLiClass 阶段 1：无需 SDK，但当前 q8 方案不支持采用
 
 Owner 要求分阶段先看识别率/性能，不增加依赖。
-[获准的阶段 1](../changes/active/smart-approval-evaluation/gliclass-spike-specification.md)
+[获准的阶段 1](../changes/archive/smart-approval-evaluation/gliclass-spike-specification.md)
 直接使用官方 q8 ONNX、现有 Transformers.js tokenizer/ORT Node CPU，
 没有安装 GLiClass.js、Python 或新库，也没有转换模型。
-[Results](../changes/active/smart-approval-evaluation/gliclass-spike-results.md)记录：
+[Results](../changes/archive/smart-approval-evaluation/gliclass-spike-results.md)记录：
 
 - 固定 revision 的 646,912,031-byte q8 实际 CPU 成功；图输出动态标签 logits，
   SDK 不是必要条件。模型卡的 11 ms 在 RTX PRO 6000 GPU，不是 CPU 条件。
@@ -271,13 +271,13 @@ Owner 要求分阶段先看识别率/性能，不增加依赖。
 
 ## 10. 其它 Node 分类批次
 
-Owner要求其它方案自动测、不需Python；按[批次Spec](../changes/active/smart-approval-evaluation/nli-batch-spike-specification.md)
+Owner要求其它方案自动测、不需Python；按[批次Spec](../changes/archive/smart-approval-evaluation/nli-batch-spike-specification.md)
 执行三个公开标准NLI：DeBERTa-v3-xsmall、multilingualMiniLM、RoBERTa-large MNLI。
 均复用现有Node24/Transformers.js2.17.2/ORT1.14，无SDK安装、转换或训练。
 本批筛选没有确认其它专用风险模型的直接接口/许可/标签语义，
 因此明确是通用NLI对照，不是假装已有命令风险训练。
 
-[Results](../changes/active/smart-approval-evaluation/nli-batch-spike-results.md)中，
+[Results](../changes/archive/smart-approval-evaluation/nli-batch-spike-results.md)中，
 各模型87次actualforward、同24参考中23例评估；长例完整pair>512不截断，
 guard转人工不计模型正确。19known model-only分别9/19、9/19、13/19；
 前两个低风险全部打断，RoBERTa低风险打断5/10并漏报gitclean-fd。

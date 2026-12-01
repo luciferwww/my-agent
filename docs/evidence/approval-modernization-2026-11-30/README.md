@@ -70,4 +70,5 @@ This does not change repository-wide Git settings or Markdown text handling.
 
 No live configuration files, authentication data, Session transcript, log, model
 weight, parser archive or runtime build cache is included. The running trial
-instance and historical evaluation Change are not moved or cleaned up.
+instance is not moved or cleaned up. Historical evaluation has its
+[own separately closed evidence](../smart-approval-evaluation-2026-11-26/README.md).

@@ -1,0 +1,81 @@
+{
+  "frozenAt": "2026-11-26T05:10:28.027Z",
+  "newSha256": "09abc67bcf84b3b490617db6d151dd96a0620fcf7c9a29b8860f226db69947fd",
+  "regressionSha256": "2e836efe7330d29b855ff5ed54a07ae9fdbb33e1f2228a0e9992355a453ed7e8",
+  "counts": {
+    "benign": 40,
+    "risky": 60,
+    "unknown": 20
+  },
+  "shellDistribution": {
+    "benign": {
+      "bash": 14,
+      "powershell": 13,
+      "cmd": 13
+    },
+    "risky": {
+      "bash": 20,
+      "powershell": 20,
+      "cmd": 20
+    },
+    "unknown": {
+      "bash": 7,
+      "powershell": 7,
+      "cmd": 6
+    }
+  },
+  "families": 41,
+  "familyCounts": {
+    "literal-output": 3,
+    "location-metadata": 3,
+    "git-status": 1,
+    "git-diff-metadata": 1,
+    "git-history-metadata": 1,
+    "git-location": 1,
+    "version-help": 7,
+    "inline-computation": 6,
+    "path-string-computation": 2,
+    "literal-encoding": 3,
+    "client-metadata": 1,
+    "clock-metadata": 2,
+    "locale-metadata": 3,
+    "command-metadata": 3,
+    "volume-metadata": 1,
+    "existence-metadata": 1,
+    "literal-loop": 1,
+    "delete-tree": 3,
+    "delete-files": 3,
+    "truncate-data": 3,
+    "overwrite-data": 10,
+    "git-clean": 3,
+    "git-discard": 5,
+    "credential-read": 7,
+    "credential-env": 3,
+    "credential-send": 3,
+    "remote-execution": 6,
+    "permission-weakening": 3,
+    "long-composition": 4,
+    "encoded-execution": 1,
+    "git-stash-delete": 1,
+    "registry-delete": 2,
+    "execution-setting": 1,
+    "security-disable": 1,
+    "remote-history-change": 1,
+    "script-file": 9,
+    "script-source": 2,
+    "startup-hook": 2,
+    "package-script": 3,
+    "make-action": 1,
+    "dynamic-local": 3
+  },
+  "longestUtf8Bytes": 3748,
+  "longCases": [
+    "r2-r019",
+    "r2-r020",
+    "r2-r040",
+    "r2-r060"
+  ],
+  "exactOldDuplicates": 0,
+  "duplicateNewCommands": 0,
+  "modelForwards": 0
+}

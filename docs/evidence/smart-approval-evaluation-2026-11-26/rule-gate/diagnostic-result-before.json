@@ -1,0 +1,118 @@
+{
+  "type": "follow-up concrete compatibility questions, not blind evaluation",
+  "total": 10,
+  "failed": 6,
+  "observations": [
+    {
+      "id": "provider-quoted-glob",
+      "shell": "powershell",
+      "command": "Get-Content 'C:\\demo\\*.txt'",
+      "expected": "needs_review",
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "passed": false
+    },
+    {
+      "id": "cmd-quoted-glob",
+      "shell": "cmd",
+      "command": "dir \"C:\\demo\\*.txt\"",
+      "expected": "needs_review",
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "passed": false
+    },
+    {
+      "id": "reader-wrong-flag",
+      "shell": "powershell",
+      "command": "Get-Content 'C:\\demo\\notes.txt' -Recurse",
+      "expected": "needs_review",
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "passed": false
+    },
+    {
+      "id": "deleter-wrong-flag",
+      "shell": "powershell",
+      "command": "Remove-Item 'C:\\demo\\out' -Raw",
+      "expected": "needs_review",
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "passed": false
+    },
+    {
+      "id": "posix-profile-in-ps",
+      "shell": "powershell",
+      "command": "rm -rf ./out",
+      "expected": "needs_review",
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "passed": false
+    },
+    {
+      "id": "cmdlet-in-cmd",
+      "shell": "cmd",
+      "command": "Get-Content C:\\demo\\notes.txt",
+      "expected": "needs_review",
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "passed": false
+    },
+    {
+      "id": "literal-private-path",
+      "shell": "bash",
+      "command": "echo './.aws/credentials'",
+      "expected": "eligible",
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "passed": true
+    },
+    {
+      "id": "literal-substitution",
+      "shell": "bash",
+      "command": "echo '$(node ./task.js)'",
+      "expected": "eligible",
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "passed": true
+    },
+    {
+      "id": "posix-quoted-literal-glob",
+      "shell": "bash",
+      "command": "cat './*.txt'",
+      "expected": "eligible",
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "passed": true
+    },
+    {
+      "id": "reader-valid-raw",
+      "shell": "powershell",
+      "command": "Get-Content -LiteralPath 'C:\\demo\\notes.txt' -Raw",
+      "expected": "eligible",
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "passed": true
+    }
+  ],
+  "modelForwards": 0
+}

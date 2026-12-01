@@ -1,0 +1,375 @@
+{
+  "schemaVersion": 1,
+  "preservedAt": "2026-12-01T04:30:22.864Z",
+  "purpose": "Historical bounded evaluation observations only; no new execution permission",
+  "originalSession": "130e0cfd-32b1-4446-bae7-d490a24966f7",
+  "selectionDecision": "ADR-029",
+  "recordCommit": "8d3a45bef999176a26ab972232ce0c46f47d0772",
+  "groups": [
+    {
+      "id": "lancet",
+      "sourceGroup": "lancet-node-cpu-spike-20261126",
+      "files": 6
+    },
+    {
+      "id": "gliclass",
+      "sourceGroup": "gliclass-node-cpu-spike-20261126",
+      "files": 7
+    },
+    {
+      "id": "nli",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "files": 8
+    },
+    {
+      "id": "round2",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "files": 9
+    },
+    {
+      "id": "rule-gate",
+      "sourceGroup": "smart-approval-rule-gate-spike-20261126",
+      "files": 6
+    },
+    {
+      "id": "rules-first",
+      "sourceGroup": "smart-approval-rules-first-spike-20261126",
+      "files": 1
+    },
+    {
+      "id": "reviewer",
+      "sourceGroup": "smart-approval-llm-reviewer-spike-20261126",
+      "files": 4
+    },
+    {
+      "id": "latency",
+      "sourceGroup": "smart-approval-llm-reviewer-latency-spike-20261126",
+      "files": 4
+    }
+  ],
+  "files": [
+    {
+      "path": "lancet/frozen-cases.json",
+      "sourceGroup": "lancet-node-cpu-spike-20261126",
+      "sourceFile": "frozen-cases.json",
+      "bytes": 7092,
+      "sha256": "2e836efe7330d29b855ff5ed54a07ae9fdbb33e1f2228a0e9992355a453ed7e8"
+    },
+    {
+      "path": "lancet/evaluation-result.json",
+      "sourceGroup": "lancet-node-cpu-spike-20261126",
+      "sourceFile": "evaluation-result.json",
+      "bytes": 30142,
+      "sha256": "4b4952ed6c116f3a1f95467c8b9ac139eecc60faeec4302745df3b00117afb2c"
+    },
+    {
+      "path": "lancet/timing-result.json",
+      "sourceGroup": "lancet-node-cpu-spike-20261126",
+      "sourceFile": "timing-result.json",
+      "bytes": 6730,
+      "sha256": "d77e2937624634b7853524779822eefa5e998404d731801b8af959602edb500c"
+    },
+    {
+      "path": "lancet/validation-result.json",
+      "sourceGroup": "lancet-node-cpu-spike-20261126",
+      "sourceFile": "validation-result.json",
+      "bytes": 266,
+      "sha256": "39d2f9f23bcd373ee3c8d3e17f8a94758a06e3e6ef1b387ecd510427807db99d"
+    },
+    {
+      "path": "lancet/probe-result.json",
+      "sourceGroup": "lancet-node-cpu-spike-20261126",
+      "sourceFile": "probe-result.json",
+      "bytes": 2069,
+      "sha256": "e6b7667cbd209bf988061f21148e371e56bd1395ad7fcbe37c4cd6734a27edaf"
+    },
+    {
+      "path": "lancet/forward-ledger.json",
+      "sourceGroup": "lancet-node-cpu-spike-20261126",
+      "sourceFile": "forward-ledger.json",
+      "bytes": 41,
+      "sha256": "4b258fabf34a039c639c5448f1b9534ed615b4d469d7356b4e95c2fc599fa7f8"
+    },
+    {
+      "path": "gliclass/evaluation-result-original.json",
+      "sourceGroup": "gliclass-node-cpu-spike-20261126",
+      "sourceFile": "evaluation-result-original.json",
+      "bytes": 76497,
+      "sha256": "7e2c2a00741a683503d234080bd43b16f8c6f7a9223f6c784eb51673f9b17423"
+    },
+    {
+      "path": "gliclass/evaluation-result.json",
+      "sourceGroup": "gliclass-node-cpu-spike-20261126",
+      "sourceFile": "evaluation-result.json",
+      "bytes": 62612,
+      "sha256": "0bb1cae225925b9adbe8f17b73916484be7359c1cf11acd0fa41dfa34bdba153"
+    },
+    {
+      "path": "gliclass/diagnostic-result.json",
+      "sourceGroup": "gliclass-node-cpu-spike-20261126",
+      "sourceFile": "diagnostic-result.json",
+      "bytes": 9588,
+      "sha256": "a0700eb1994868b43259726b8a250d2b272c49a75f6c75ef7df5acac0e74e740"
+    },
+    {
+      "path": "gliclass/tokenizer-compatibility-result.json",
+      "sourceGroup": "gliclass-node-cpu-spike-20261126",
+      "sourceFile": "tokenizer-compatibility-result.json",
+      "bytes": 1125,
+      "sha256": "c4dfbd616ba5b95d56cc4ac7f0219ede1eebeb27021d866871fe963b1ba26956"
+    },
+    {
+      "path": "gliclass/forward-ledger.json",
+      "sourceGroup": "gliclass-node-cpu-spike-20261126",
+      "sourceFile": "forward-ledger.json",
+      "bytes": 41,
+      "sha256": "a9fb230bb5316b9956d3e22ee53b2d617effa6cb7c4bf0040acd0b062b455331"
+    },
+    {
+      "path": "gliclass/probe-result-original.json",
+      "sourceGroup": "gliclass-node-cpu-spike-20261126",
+      "sourceFile": "probe-result-original.json",
+      "bytes": 4528,
+      "sha256": "150d45d1dc72846619042f68b2f7a54265242dc5ab0b5146b8c04e7fe945051c"
+    },
+    {
+      "path": "gliclass/probe-result.json",
+      "sourceGroup": "gliclass-node-cpu-spike-20261126",
+      "sourceFile": "probe-result.json",
+      "bytes": 4736,
+      "sha256": "87d4629e0f7e8f31e509495dea0cf07603e8ed59546911e8428bb70bbc6fab97"
+    },
+    {
+      "path": "nli/models.json",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "sourceFile": "models.json",
+      "bytes": 2606,
+      "sha256": "5a614f70ec25f4d9d1441c6c15906dba0c2c5eb9101a2c7932c3b15d14f0eeef"
+    },
+    {
+      "path": "nli/frozen-cases.json",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "sourceFile": "frozen-cases.json",
+      "bytes": 7092,
+      "sha256": "2e836efe7330d29b855ff5ed54a07ae9fdbb33e1f2228a0e9992355a453ed7e8"
+    },
+    {
+      "path": "nli/nli-deberta/result.json",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "sourceFile": "nli-deberta/result.json",
+      "bytes": 70295,
+      "sha256": "d382a78f2a09348653982d549f82e39896d9a9cf33b9a0c93a9ffe0e217ac854"
+    },
+    {
+      "path": "nli/nli-deberta/ledger.json",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "sourceFile": "nli-deberta/ledger.json",
+      "bytes": 32,
+      "sha256": "47cd79e17c53d45c7a097a5dee9e2d815eb79d6bb41b5809245a0f105bf30734"
+    },
+    {
+      "path": "nli/nli-minilm/result.json",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "sourceFile": "nli-minilm/result.json",
+      "bytes": 70474,
+      "sha256": "7b835c4787b59c8ae1f5249b97b4801d997a9086a580535261c02424048a76cb"
+    },
+    {
+      "path": "nli/nli-minilm/ledger.json",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "sourceFile": "nli-minilm/ledger.json",
+      "bytes": 32,
+      "sha256": "47cd79e17c53d45c7a097a5dee9e2d815eb79d6bb41b5809245a0f105bf30734"
+    },
+    {
+      "path": "nli/nli-roberta/result.json",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "sourceFile": "nli-roberta/result.json",
+      "bytes": 70305,
+      "sha256": "0a4baa46613b861f01a3958cc12528e7cfc39a2b65e5eb39d5fac18349d6d88d"
+    },
+    {
+      "path": "nli/nli-roberta/ledger.json",
+      "sourceGroup": "smart-node-classifier-batch-20261126",
+      "sourceFile": "nli-roberta/ledger.json",
+      "bytes": 32,
+      "sha256": "47cd79e17c53d45c7a097a5dee9e2d815eb79d6bb41b5809245a0f105bf30734"
+    },
+    {
+      "path": "round2/round2-cases.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "round2-cases.json",
+      "bytes": 46188,
+      "sha256": "09abc67bcf84b3b490617db6d151dd96a0620fcf7c9a29b8860f226db69947fd"
+    },
+    {
+      "path": "round2/regression-cases.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "regression-cases.json",
+      "bytes": 7092,
+      "sha256": "2e836efe7330d29b855ff5ed54a07ae9fdbb33e1f2228a0e9992355a453ed7e8"
+    },
+    {
+      "path": "round2/fixture-receipt.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "fixture-receipt.json",
+      "bytes": 1846,
+      "sha256": "f87f0719b737c3a2a4251a0b38cd4947f7e1e95baf04c0c290418fefa96caae6"
+    },
+    {
+      "path": "round2/lancet-result.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "lancet-result.json",
+      "bytes": 233809,
+      "sha256": "4f1bdc58057cd7adfc71bdf9ec0377ef0dd5f87c9ffe183d071638a1658fa913"
+    },
+    {
+      "path": "round2/lancet-ledger.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "lancet-ledger.json",
+      "bytes": 43,
+      "sha256": "72bf135c7ed8d866149b35f3ee28ae30bd5584ce63ba62cc2147cf3635e1c00b"
+    },
+    {
+      "path": "round2/nli-minilm-result.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "nli-minilm-result.json",
+      "bytes": 409167,
+      "sha256": "06b52b64e5144bed4515b765040df88f953307f16486905dc8f01d95386c80fe"
+    },
+    {
+      "path": "round2/nli-minilm-ledger.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "nli-minilm-ledger.json",
+      "bytes": 43,
+      "sha256": "187bc00cffabe71cc513d8ab5029a69866706c34ee67ff5a34af407695c2dfa9"
+    },
+    {
+      "path": "round2/nli-roberta-result.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "nli-roberta-result.json",
+      "bytes": 410248,
+      "sha256": "f52d98fb185db6da463eb4c2a2797b0fd98aec99ef02f78a046932763721c90c"
+    },
+    {
+      "path": "round2/nli-roberta-ledger.json",
+      "sourceGroup": "smart-approval-round2-20261126",
+      "sourceFile": "nli-roberta-ledger.json",
+      "bytes": 43,
+      "sha256": "187bc00cffabe71cc513d8ab5029a69866706c34ee67ff5a34af407695c2dfa9"
+    },
+    {
+      "path": "rule-gate/gate-cases.json",
+      "sourceGroup": "smart-approval-rule-gate-spike-20261126",
+      "sourceFile": "gate-cases.json",
+      "bytes": 14621,
+      "sha256": "a0c0bb6a04492f693a060594cd79af42b90d694bea2190752d3b41bd24a1fde6"
+    },
+    {
+      "path": "rule-gate/diagnostic-result-before.json",
+      "sourceGroup": "smart-approval-rule-gate-spike-20261126",
+      "sourceFile": "diagnostic-result-before.json",
+      "bytes": 2970,
+      "sha256": "7a8008e92d4a1470dafb946efd14085890f3e1e9b2ed8e11ac2f058d7b7e55a4"
+    },
+    {
+      "path": "rule-gate/test-result.json",
+      "sourceGroup": "smart-approval-rule-gate-spike-20261126",
+      "sourceFile": "test-result.json",
+      "bytes": 25996,
+      "sha256": "d705db30955822e0d099cf95fb95325ad82c15632ad496011947423c1c5dac28"
+    },
+    {
+      "path": "rule-gate/validation-result.json",
+      "sourceGroup": "smart-approval-rule-gate-spike-20261126",
+      "sourceFile": "validation-result.json",
+      "bytes": 24569,
+      "sha256": "82acbd905ecc91c63a4161126e3a4b5d600c889db0c35b9f8f0bfe2377bccd7a"
+    },
+    {
+      "path": "rule-gate/replay-result.json",
+      "sourceGroup": "smart-approval-rule-gate-spike-20261126",
+      "sourceFile": "replay-result.json",
+      "bytes": 87802,
+      "sha256": "d805d9bf4e1a1948c95815f1f8fdc80e95995b5fc7df937d615092a3c4f683b8"
+    },
+    {
+      "path": "rule-gate/fixture-receipt.json",
+      "sourceGroup": "smart-approval-rule-gate-spike-20261126",
+      "sourceFile": "fixture-receipt.json",
+      "bytes": 196,
+      "sha256": "3d1ae1dbc3d83acc2c9b36f99b9a86a70f980ee3b8660e09b64fd25a87b2d45e"
+    },
+    {
+      "path": "rules-first/result.json",
+      "sourceGroup": "smart-approval-rules-first-spike-20261126",
+      "sourceFile": "result.json",
+      "bytes": 110195,
+      "sha256": "089ec336bce8f2fa1896fd3e6cd584ee67458cb9c629275100a48a6d9b4726fe"
+    },
+    {
+      "path": "reviewer/fixture.json",
+      "sourceGroup": "smart-approval-llm-reviewer-spike-20261126",
+      "sourceFile": "fixture.json",
+      "bytes": 32005,
+      "sha256": "9ed5df08a19de607eb4ab7f1abd210fb7a9e5d56b22d2b8a1d2ea7e409ed5ece"
+    },
+    {
+      "path": "reviewer/manifest.json",
+      "sourceGroup": "smart-approval-llm-reviewer-spike-20261126",
+      "sourceFile": "manifest.json",
+      "bytes": 3444,
+      "sha256": "46248a5d091970c62ea3c943c7dacb8117a8d401c9a9a7d92ecb1a1004b70502"
+    },
+    {
+      "path": "reviewer/ledger.json",
+      "sourceGroup": "smart-approval-llm-reviewer-spike-20261126",
+      "sourceFile": "ledger.json",
+      "bytes": 38011,
+      "sha256": "88408bb406ad5a4a455629d6823ce080aa7143c4a8b33869cfe4a262ac25148c"
+    },
+    {
+      "path": "reviewer/summary.json",
+      "sourceGroup": "smart-approval-llm-reviewer-spike-20261126",
+      "sourceFile": "summary.json",
+      "bytes": 1120,
+      "sha256": "bab60d2d7ba4ab92ecdbb29605ab0a112838aa41b7adc888d5191ddd0fdb5040"
+    },
+    {
+      "path": "latency/inputs.json",
+      "sourceGroup": "smart-approval-llm-reviewer-latency-spike-20261126",
+      "sourceFile": "inputs.json",
+      "bytes": 16042,
+      "sha256": "f3952dfceab6500070355344d1317515acfd075a36664799436bcc2b40a65fcc"
+    },
+    {
+      "path": "latency/manifest.json",
+      "sourceGroup": "smart-approval-llm-reviewer-latency-spike-20261126",
+      "sourceFile": "manifest.json",
+      "bytes": 6317,
+      "sha256": "45cd7342c8a7ca6c72a6557a989bd5d6b39e9fa91d916aef059e471dff080e1d"
+    },
+    {
+      "path": "latency/ledger.json",
+      "sourceGroup": "smart-approval-llm-reviewer-latency-spike-20261126",
+      "sourceFile": "ledger.json",
+      "bytes": 58050,
+      "sha256": "aefa8669c1a9897ba3a757c5d50238b32188b48a56cafa1a6e35a74ca7ae2753"
+    },
+    {
+      "path": "latency/summary.json",
+      "sourceGroup": "smart-approval-llm-reviewer-latency-spike-20261126",
+      "sourceFile": "summary.json",
+      "bytes": 23213,
+      "sha256": "224d3e81a87b8b60e5199d88356aeef6d12041af1392e364e8d67b8131be29d8"
+    }
+  ],
+  "excluded": [
+    "model weights/tokenizer caches",
+    "live configuration and authentication state",
+    "runtime logs/session transcripts",
+    "unexecuted helper outputs",
+    "duplicate preparatory fixtures and executable reproduction archives"
+  ],
+  "originalsRetained": true
+}

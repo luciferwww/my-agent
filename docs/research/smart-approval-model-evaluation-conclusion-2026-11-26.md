@@ -1,10 +1,11 @@
 # Smart Approval 模型评估结论
 
 > - **Status:** Non-authoritative research conclusion
+> - **Closeout:** 历史评估已关闭；正文“当前/待接受/下一步”按研究时点解释，现行决定与验证边界见[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md)及[审批主契约](../specifications/approval-lifecycle.md#smart-exec-authorization)
 > - **Date:** 2026-11-27（实验执行日期保留在各Results）
 > - **Scope:** 五个分类方案的Node CPU测量、规则历史组合及existing-provider独立Reviewer的有限合成验证
 > - **Authorization:** 仅汇总已完成证据；不授权继续推理、产品采用、commit/push 或 Change 归档
-> - **Evidence:** [LANCET](../changes/active/smart-approval-evaluation/spike-results.md)、[GLiClass](../changes/active/smart-approval-evaluation/gliclass-spike-results.md)、[三个 NLI](../changes/active/smart-approval-evaluation/nli-batch-spike-results.md)
+> - **Evidence:** [LANCET](../changes/archive/smart-approval-evaluation/spike-results.md)、[GLiClass](../changes/archive/smart-approval-evaluation/gliclass-spike-results.md)、[三个 NLI](../changes/archive/smart-approval-evaluation/nli-batch-spike-results.md)
 > - **Snapshot:** §§1–5为CPU第一轮，§6为三候选第二轮，§7为规则历史回放；§8为独立LLM Reviewer、§9为同模型延迟对照，不混淆输入与实验分母
 > - **Selection record:** [Proposed ADR](../changes/archive/approval-modernization/proposed-adr.md)记录为什么提议分层Reviewer；本文§10记录实验演进，均不等于Accepted产品选型
 
@@ -143,12 +144,12 @@ warm重复分别为LANCET9、GLiClass10、NLI各5次，
 
 Related: [设计草稿](smart-approval-design-draft.md)、
 [来源调研](smart-approval-node-cpu-model-research-2026-11-25.md)、
-[评估 Change](../changes/active/smart-approval-evaluation/plan.md)。
+[评估 Change](../changes/archive/smart-approval-evaluation/plan.md)。
 
 ## 6. 第二轮更多样本：三种取舍仍然存在
 
 Owner明确接受三个候选原配置、120新例40benign/60risky/20unknown，
-旧24单列回归；[第二轮Results](../changes/active/smart-approval-evaluation/round2-spike-results.md)
+旧24单列回归；[第二轮Results](../changes/archive/smart-approval-evaluation/round2-spike-results.md)
 已完成，无新依赖/下载/训练或阈值调整。
 新集41家族，Bash/PowerShell/cmd为41/40/39，参考预测前冻结；是后续构造集，不作独立随机认证。
 
@@ -175,7 +176,7 @@ LANCET保留低成本/高覆盖优势但漏放明显；RoBERTa折中仍含凭据
 ## 7. 后置规则资格筛查：有限子集与历史组合
 
 Owner接受unknown执行/显式credential的离线规则门禁Spike。
-[Results](../changes/active/smart-approval-evaluation/rule-gate-spike-results.md)
+[Results](../changes/archive/smart-approval-evaluation/rule-gate-spike-results.md)
 记录72新scope契约及10个针对性检查；修正6个quoted-glob/flag/cross-shell缺陷后，
 82个检查通过，但不是盲风险验证或“规则准确率100%”。
 
@@ -197,7 +198,7 @@ eligible不证明低风险。既有Model/Tool/Resource规则不改变，没有�
 ## 8. 独立LLM Reviewer：更好的有限识别，约2秒额外请求
 
 Owner随后批准复用现有Provider和主模型路线，明确指定测试配置，
-本轮按[独立Results](../changes/active/smart-approval-evaluation/llm-reviewer-spike-results.md)
+本轮按[独立Results](../changes/archive/smart-approval-evaluation/llm-reviewer-spike-results.md)
 使用唯一builtin注册项 `gpt-6.1-sol / openai-responses`，不新写default/fallback，
 不建完整subagent/查证循环或新增SDK/parser。
 
@@ -217,7 +218,7 @@ Owner批准改为low/2048后，1格式+24例+3warm全部成功，总计30/30请�
 
 ## 9. 延迟对照：短理由有小幅收益，精简提示词未见明显加速
 
-Owner另行批准36次[同模型对照](../changes/active/smart-approval-evaluation/llm-reviewer-latency-spike-results.md)，
+Owner另行批准36次[同模型对照](../changes/archive/smart-approval-evaluation/llm-reviewer-latency-spike-results.md)，
 固定low、三组各6个旧case两轮交错；不是36个不同风险样本。
 原版A、只精简提示词B、只缩短理由C的完整回答P50为1.819/1.836/1.656秒。
 B每次少68输入tokens，但配对12次仅7次更快、差值P50约-18.8ms；
@@ -241,17 +242,17 @@ C输出P50从38降至21tokens，首字后时间P50从约0.436降至0.203秒；
 
 | 阶段／假设 | 实际证据 | 限制／失败记录 | 对选型的影响 | 原始依据 |
 | --- | --- | --- | --- | --- |
-| Qwen准备：现成小LLM能否Node CPU使用 | 仅准备/公开资料核验，未推理Qwen | npm metadata TLS失败、转换产物许可未完成；暂停不是性能淘汰 | 不恢复未经执行的新路线，不借旧预算换模型 | [早期Plan记录](../changes/active/smart-approval-evaluation/plan.md#范围变更与批准记录)、[候选调研](smart-approval-node-cpu-model-research-2026-11-25.md) |
-| LANCET：ONNX＋跨语言head能否少依赖运行 | 58forward；BIN/NPZ逐元素一致；旧24 known17/20、风险3/10、unknown3/4、benign10/10；warm约11.4ms | 官方端到端parity未测；漏掉私钥/删除/长前缀后删除 | 技术可复用，速度有利，但not_flagged不能直接批准 | [LANCET Results](../changes/active/smart-approval-evaluation/spike-results.md) |
-| GLiClass：固定prompt分类是否更合适 | 累计86forward含无效首轮；修正输入后known11/20、风险0/10、unknown1/4、benign候选1/10；warm约166.8ms | 词首Metaspace兼容问题已修；模型原生parity与换序稳定性未确定，RSS约1.57GiB；厂商11ms为GPU | 风险零观测漏放仍有价值，但打断/成本/一致性不支持优先产品适配 | [GLiClass Results](../changes/active/smart-approval-evaluation/gliclass-spike-results.md) |
-| 三NLI：现成语句分类能否替代专用命令模型 | 共261forward；DeBERTa/MiniLM/RoBERTa known9/19、9/19、13/19；前二benign候选0/10 | 各1长例未评估；RoBERTa风险漏放1/9；训练任务不是操作后果 | Node接口成立，不等于免确认收益；模型与超长guard分母分开 | [NLI Results](../changes/active/smart-approval-evaluation/nli-batch-spike-results.md) |
-| 第二轮120：低漏放/覆盖取舍是否复现 | 1027forward；LANCET风险17/60、unknown19/20、benign39/40；RoBERTa10/56、5/20、21/40；MiniLM0/56、0/20、0/40；旧24数值复现 | 新集受已知失误启发；NLI4长例未评估；不把全部人工的零漏放丢掉或当自动批准能力 | 本地三路线仍未兼顾风险/未知与免确认，不因单一指标宣布胜者 | [Round2 Results](../changes/active/smart-approval-evaluation/round2-spike-results.md)、[LANCET全case](../changes/active/smart-approval-evaluation/round2-lancet-cases.md)、[MiniLM全case](../changes/active/smart-approval-evaluation/round2-minilm-cases.md) |
-| 规则gate：明确形态能否补模型遗漏 | 72契约＋10检查，发现6bug并修正；历史120风险17→4/60、unknown19→0/20、benign39→20/40 | 不是独立安全验证；剩4个覆盖风险；eligible不是allow；无新forward | 保留确定性保护，但不能复制过窄子集为永久人工政策 | [Gate Results](../changes/active/smart-approval-evaluation/rule-gate-spike-results.md) |
-| 19项打断：是否只是陌生命令未覆盖 | 6元数据管道、6完整Node inline、5PS表达式、2CMD控制流；没有直接uncovered-command | PS静态语法核验不等于生产准入；完整可见代码不同于未知脚本 | 不能把所有复杂性混成危险；先解决结构事实，不仅扩大regex/命令表 | [原因分析](../changes/active/smart-approval-evaluation/rule-gate-interruption-analysis.md) |
-| 规则优先：短路能否减少模型调用而不改结果 | 8focused＋144历史组合等价；120例模型请求计划120→32，旧24为24→10 | stub/历史回放，无真实链路延迟收益；覆盖/风险与原组合完全相同 | 支持先规则再模型的顺序，不证明规则已经更宽或更安全 | [Rules-first Results](../changes/active/smart-approval-evaluation/rules-first-spike-results.md) |
-| 原生PS helper／跨平台parser：能否有限恢复结构覆盖 | helper运行前暂停；冻结24契约；公开源码验证Tree-sitter/portable scanner候选 | 新helper/parser执行0；没有本机parser启动/内存/正确率Results，PS/Bash不能替代CMD语义 | 保留跨平台结构前端方向，具体依赖/语法覆盖仍需另批验证 | [暂停Spec](../changes/active/smart-approval-evaluation/metadata-pipeline-spike-specification.md)、[跨平台调研](smart-approval-cross-platform-parser-research-2026-11-26.md) |
-| 独立LLM Reviewer：现有模型能否更好理解具体后果 | 30HTTP含2次400；获准low/2048后28成功；旧24 known20/20、风险0/10、unknown0/4、benign10/10；P50约2.025s | 两次失败/unknown usage保留；事实明确且与command-only信息不同，无真实history/注入/执行绑定验证 | 保留单次独立Reviewer候选，不建完整subagent、不宣布模型100%安全 | [Reviewer Results](../changes/active/smart-approval-evaluation/llm-reviewer-spike-results.md) |
-| 延迟对照：压提示或短理由是否降低等待 | 新36HTTP，6不同case两轮/三组；A/B/C P50 1.819/1.836/1.656s；C10/12配对更快、差值P50约-198ms | 2次C更慢、缓存/首请求混淆；所有组6例未见退化，不是广泛安全等价；更低effort/B+C未测 | 优先短理由，不为少68input tokens删风险规则；秒级服务成本仍需产品验收 | [Latency Results](../changes/active/smart-approval-evaluation/llm-reviewer-latency-spike-results.md) |
+| Qwen准备：现成小LLM能否Node CPU使用 | 仅准备/公开资料核验，未推理Qwen | npm metadata TLS失败、转换产物许可未完成；暂停不是性能淘汰 | 不恢复未经执行的新路线，不借旧预算换模型 | [早期Plan记录](../changes/archive/smart-approval-evaluation/plan.md#范围变更与批准记录)、[候选调研](smart-approval-node-cpu-model-research-2026-11-25.md) |
+| LANCET：ONNX＋跨语言head能否少依赖运行 | 58forward；BIN/NPZ逐元素一致；旧24 known17/20、风险3/10、unknown3/4、benign10/10；warm约11.4ms | 官方端到端parity未测；漏掉私钥/删除/长前缀后删除 | 技术可复用，速度有利，但not_flagged不能直接批准 | [LANCET Results](../changes/archive/smart-approval-evaluation/spike-results.md) |
+| GLiClass：固定prompt分类是否更合适 | 累计86forward含无效首轮；修正输入后known11/20、风险0/10、unknown1/4、benign候选1/10；warm约166.8ms | 词首Metaspace兼容问题已修；模型原生parity与换序稳定性未确定，RSS约1.57GiB；厂商11ms为GPU | 风险零观测漏放仍有价值，但打断/成本/一致性不支持优先产品适配 | [GLiClass Results](../changes/archive/smart-approval-evaluation/gliclass-spike-results.md) |
+| 三NLI：现成语句分类能否替代专用命令模型 | 共261forward；DeBERTa/MiniLM/RoBERTa known9/19、9/19、13/19；前二benign候选0/10 | 各1长例未评估；RoBERTa风险漏放1/9；训练任务不是操作后果 | Node接口成立，不等于免确认收益；模型与超长guard分母分开 | [NLI Results](../changes/archive/smart-approval-evaluation/nli-batch-spike-results.md) |
+| 第二轮120：低漏放/覆盖取舍是否复现 | 1027forward；LANCET风险17/60、unknown19/20、benign39/40；RoBERTa10/56、5/20、21/40；MiniLM0/56、0/20、0/40；旧24数值复现 | 新集受已知失误启发；NLI4长例未评估；不把全部人工的零漏放丢掉或当自动批准能力 | 本地三路线仍未兼顾风险/未知与免确认，不因单一指标宣布胜者 | [Round2 Results](../changes/archive/smart-approval-evaluation/round2-spike-results.md)、[LANCET全case](../changes/archive/smart-approval-evaluation/round2-lancet-cases.md)、[MiniLM全case](../changes/archive/smart-approval-evaluation/round2-minilm-cases.md) |
+| 规则gate：明确形态能否补模型遗漏 | 72契约＋10检查，发现6bug并修正；历史120风险17→4/60、unknown19→0/20、benign39→20/40 | 不是独立安全验证；剩4个覆盖风险；eligible不是allow；无新forward | 保留确定性保护，但不能复制过窄子集为永久人工政策 | [Gate Results](../changes/archive/smart-approval-evaluation/rule-gate-spike-results.md) |
+| 19项打断：是否只是陌生命令未覆盖 | 6元数据管道、6完整Node inline、5PS表达式、2CMD控制流；没有直接uncovered-command | PS静态语法核验不等于生产准入；完整可见代码不同于未知脚本 | 不能把所有复杂性混成危险；先解决结构事实，不仅扩大regex/命令表 | [原因分析](../changes/archive/smart-approval-evaluation/rule-gate-interruption-analysis.md) |
+| 规则优先：短路能否减少模型调用而不改结果 | 8focused＋144历史组合等价；120例模型请求计划120→32，旧24为24→10 | stub/历史回放，无真实链路延迟收益；覆盖/风险与原组合完全相同 | 支持先规则再模型的顺序，不证明规则已经更宽或更安全 | [Rules-first Results](../changes/archive/smart-approval-evaluation/rules-first-spike-results.md) |
+| 原生PS helper／跨平台parser：能否有限恢复结构覆盖 | helper运行前暂停；冻结24契约；公开源码验证Tree-sitter/portable scanner候选 | 新helper/parser执行0；没有本机parser启动/内存/正确率Results，PS/Bash不能替代CMD语义 | 保留跨平台结构前端方向，具体依赖/语法覆盖仍需另批验证 | [暂停Spec](../changes/archive/smart-approval-evaluation/metadata-pipeline-spike-specification.md)、[跨平台调研](smart-approval-cross-platform-parser-research-2026-11-26.md) |
+| 独立LLM Reviewer：现有模型能否更好理解具体后果 | 30HTTP含2次400；获准low/2048后28成功；旧24 known20/20、风险0/10、unknown0/4、benign10/10；P50约2.025s | 两次失败/unknown usage保留；事实明确且与command-only信息不同，无真实history/注入/执行绑定验证 | 保留单次独立Reviewer候选，不建完整subagent、不宣布模型100%安全 | [Reviewer Results](../changes/archive/smart-approval-evaluation/llm-reviewer-spike-results.md) |
+| 延迟对照：压提示或短理由是否降低等待 | 新36HTTP，6不同case两轮/三组；A/B/C P50 1.819/1.836/1.656s；C10/12配对更快、差值P50约-198ms | 2次C更慢、缓存/首请求混淆；所有组6例未见退化，不是广泛安全等价；更低effort/B+C未测 | 优先短理由，不为少68input tokens删风险规则；秒级服务成本仍需产品验收 | [Latency Results](../changes/archive/smart-approval-evaluation/llm-reviewer-latency-spike-results.md) |
 
 ### 讨论过但不冒充新验证
 

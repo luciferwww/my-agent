@@ -19,6 +19,7 @@ Evidence records what was observed under bounded conditions. It cannot override 
 - [AF-06 Extension Framework](spikes/af-06-extension-framework.md)
 - [Copilot Relay Responses](spikes/copilot-relay-responses.md)
 - [Extension Acquisition Readiness](spikes/extension-acquisition-readiness.md)
+- [Smart Approval historical evaluation](smart-approval-evaluation-2026-11-26/README.md) - Original bounded classifier, replay and Reviewer observations; closed without qualifying rejected candidates or restoring unused experiment budgets.
 
 ## Delivery validation
 

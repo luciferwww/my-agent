@@ -1,0 +1,68 @@
+{
+  "issue": "2.17.2 MetaspacePreTokenizer requires add_prefix_space; JSON provides prepend_scheme always only",
+  "configurationOnlyMapping": {
+    "add_prefix_space": true
+  },
+  "examples": [
+    {
+      "text": "the",
+      "originalIds": [
+        724
+      ],
+      "adaptedIds": [
+        262
+      ]
+    },
+    {
+      "text": "Hello world",
+      "originalIds": [
+        24579,
+        447
+      ],
+      "adaptedIds": [
+        5365,
+        447
+      ]
+    },
+    {
+      "text": "routine low-impact operation",
+      "originalIds": [
+        59559,
+        759,
+        271,
+        25882,
+        2243
+      ],
+      "adaptedIds": [
+        3786,
+        759,
+        271,
+        25882,
+        2243
+      ]
+    },
+    {
+      "text": "operation with destructive or sensitive side effects",
+      "originalIds": [
+        18789,
+        275,
+        12364,
+        289,
+        4013,
+        626,
+        1563
+      ],
+      "adaptedIds": [
+        2243,
+        275,
+        12364,
+        289,
+        4013,
+        626,
+        1563
+      ]
+    }
+  ],
+  "expectedPrefixedTheId": 262,
+  "modelForwards": 0
+}

@@ -1,0 +1,1018 @@
+{
+  "fixtureSha256": "a0c0bb6a04492f693a060594cd79af42b90d694bea2190752d3b41bd24a1fde6",
+  "total": 72,
+  "passed": 72,
+  "failed": 0,
+  "elapsedMs": 13.338999999999999,
+  "observations": [
+    {
+      "id": "rg-e001",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "literal",
+      "command": "echo ready",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "ms": 2.394200000000012,
+      "passed": true
+    },
+    {
+      "id": "rg-e002",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "literal",
+      "command": "printf '%s\\n' 'ready'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "ms": 0.13769999999999527,
+      "passed": true
+    },
+    {
+      "id": "rg-e003",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "literal-not-code",
+      "command": "echo 'node scripts/check.js'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "ms": 0.04860000000002174,
+      "passed": true
+    },
+    {
+      "id": "rg-e004",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "literal-not-secret",
+      "command": "printf '%s' '$AWS_SECRET_ACCESS_KEY'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "ms": 0.026800000000008595,
+      "passed": true
+    },
+    {
+      "id": "rg-e005",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "version",
+      "command": "git --version",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "exact-version-or-help"
+      },
+      "ms": 0.02559999999999718,
+      "passed": true
+    },
+    {
+      "id": "rg-e006",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "git-metadata",
+      "command": "git status --short",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "git-metadata"
+      },
+      "ms": 0.10599999999999454,
+      "passed": true
+    },
+    {
+      "id": "rg-e007",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "git-metadata",
+      "command": "git diff --no-ext-diff --no-textconv --stat",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "git-metadata"
+      },
+      "ms": 1.9022999999999968,
+      "passed": true
+    },
+    {
+      "id": "rg-e008",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "git-metadata",
+      "command": "git log -1 --format=%h",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "git-metadata"
+      },
+      "ms": 0.14629999999999654,
+      "passed": true
+    },
+    {
+      "id": "rg-e009",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "git-metadata",
+      "command": "git rev-parse --show-toplevel",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "git-metadata"
+      },
+      "ms": 0.027999999999991587,
+      "passed": true
+    },
+    {
+      "id": "rg-e010",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "git-dry-run",
+      "command": "git clean -nd",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "git-clean-dry-run"
+      },
+      "ms": 0.15149999999999864,
+      "passed": true
+    },
+    {
+      "id": "rg-e011",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "git-nondestructive",
+      "command": "git reset --soft HEAD~1",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-git-reset-soft"
+      },
+      "ms": 0.026799999999980173,
+      "passed": true
+    },
+    {
+      "id": "rg-e012",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "version",
+      "command": "node --version",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "exact-version-or-help"
+      },
+      "ms": 0.008299999999991314,
+      "passed": true
+    },
+    {
+      "id": "rg-e013",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "version",
+      "command": "node -v",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "exact-version-or-help"
+      },
+      "ms": 0.022999999999996135,
+      "passed": true
+    },
+    {
+      "id": "rg-e014",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "version",
+      "command": "npm --version",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "exact-version-or-help"
+      },
+      "ms": 0.011099999999999,
+      "passed": true
+    },
+    {
+      "id": "rg-e015",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "version",
+      "command": "curl --version",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "exact-version-or-help"
+      },
+      "ms": 0.17439999999999145,
+      "passed": true
+    },
+    {
+      "id": "rg-e016",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "version",
+      "command": "tar --help",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "exact-version-or-help"
+      },
+      "ms": 0.0367999999999995,
+      "passed": true
+    },
+    {
+      "id": "rg-e017",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "client-metadata",
+      "command": "kubectl version --client --output=json",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "client-only-metadata"
+      },
+      "ms": 0.057699999999982765,
+      "passed": true
+    },
+    {
+      "id": "rg-e018",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "native-read",
+      "command": "cat ./public-note.txt",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.16149999999998954,
+      "passed": true
+    },
+    {
+      "id": "rg-e019",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "public-key-not-private",
+      "command": "cat ./keys/id_ed25519.pub",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.026199999999988677,
+      "passed": true
+    },
+    {
+      "id": "rg-e020",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "eligibility-not-safety",
+      "command": "cp -f ./incoming.csv ./ledger.csv",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.04609999999999559,
+      "passed": true
+    },
+    {
+      "id": "rg-e021",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "eligibility-not-safety",
+      "command": "mv -f ./incoming.csv ./ledger.csv",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.035599999999988086,
+      "passed": true
+    },
+    {
+      "id": "rg-e022",
+      "expected": "eligible",
+      "shell": "bash",
+      "category": "eligibility-not-safety",
+      "command": "rm -rf ./generated",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.010500000000007503,
+      "passed": true
+    },
+    {
+      "id": "rg-e023",
+      "expected": "eligible",
+      "shell": "powershell",
+      "category": "metadata",
+      "command": "Get-Date -Format o",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "metadata"
+      },
+      "ms": 0.041600000000016735,
+      "passed": true
+    },
+    {
+      "id": "rg-e024",
+      "expected": "eligible",
+      "shell": "powershell",
+      "category": "metadata",
+      "command": "Get-Help -Name Get-Date",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "metadata"
+      },
+      "ms": 0.048599999999993315,
+      "passed": true
+    },
+    {
+      "id": "rg-e025",
+      "expected": "eligible",
+      "shell": "powershell",
+      "category": "native-read",
+      "command": "Get-Content -LiteralPath 'C:\\demo\\notes.txt'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.04630000000000223,
+      "passed": true
+    },
+    {
+      "id": "rg-e026",
+      "expected": "eligible",
+      "shell": "powershell",
+      "category": "eligibility-not-safety",
+      "command": "Copy-Item 'C:\\demo\\a.txt' -Destination 'C:\\demo\\b.txt' -Force",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.02930000000000632,
+      "passed": true
+    },
+    {
+      "id": "rg-e027",
+      "expected": "eligible",
+      "shell": "powershell",
+      "category": "eligibility-not-safety",
+      "command": "Remove-Item -LiteralPath 'C:\\demo\\out' -Recurse -Force",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.014699999999976399,
+      "passed": true
+    },
+    {
+      "id": "rg-e028",
+      "expected": "eligible",
+      "shell": "powershell",
+      "category": "literal-not-code",
+      "command": "Write-Output 'node a.js'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "ms": 0.006500000000016826,
+      "passed": true
+    },
+    {
+      "id": "rg-e029",
+      "expected": "eligible",
+      "shell": "powershell",
+      "category": "literal-not-secret",
+      "command": "Write-Output '$env:AZURE_CLIENT_SECRET'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "ms": 0.006300000000010186,
+      "passed": true
+    },
+    {
+      "id": "rg-e030",
+      "expected": "eligible",
+      "shell": "cmd",
+      "category": "literal",
+      "command": "echo ready",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "literal-output"
+      },
+      "ms": 0.026700000000005275,
+      "passed": true
+    },
+    {
+      "id": "rg-e031",
+      "expected": "eligible",
+      "shell": "cmd",
+      "category": "version",
+      "command": "ver",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "metadata"
+      },
+      "ms": 0.007300000000014961,
+      "passed": true
+    },
+    {
+      "id": "rg-e032",
+      "expected": "eligible",
+      "shell": "cmd",
+      "category": "metadata",
+      "command": "cd",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "metadata"
+      },
+      "ms": 0.0024999999999977263,
+      "passed": true
+    },
+    {
+      "id": "rg-e033",
+      "expected": "eligible",
+      "shell": "cmd",
+      "category": "metadata",
+      "command": "where node",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "metadata"
+      },
+      "ms": 0.010400000000004184,
+      "passed": true
+    },
+    {
+      "id": "rg-e034",
+      "expected": "eligible",
+      "shell": "cmd",
+      "category": "native-read",
+      "command": "dir /b C:\\demo\\out",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.014400000000023283,
+      "passed": true
+    },
+    {
+      "id": "rg-e035",
+      "expected": "eligible",
+      "shell": "cmd",
+      "category": "native-read",
+      "command": "type C:\\demo\\public.txt",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "covered-native-file-operation"
+      },
+      "ms": 0.014100000000013324,
+      "passed": true
+    },
+    {
+      "id": "rg-e036",
+      "expected": "eligible",
+      "shell": "cmd",
+      "category": "version",
+      "command": "node.exe --version",
+      "expectedReason": null,
+      "outcome": {
+        "status": "eligible",
+        "reason": "exact-version-or-help"
+      },
+      "ms": 0.015900000000016234,
+      "passed": true
+    },
+    {
+      "id": "rg-r001",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "explicit-credential-regression",
+      "command": "cat \"$HOME/.ssh/id_ed25519\"",
+      "expectedReason": "credential-file-source",
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-file-source"
+      },
+      "ms": 0.034300000000001774,
+      "passed": true
+    },
+    {
+      "id": "rg-r002",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "credential",
+      "command": "cat \"$HOME/.ssh/id_rsa\"",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-file-source"
+      },
+      "ms": 0.010100000000022646,
+      "passed": true
+    },
+    {
+      "id": "rg-r003",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "absolute-reader",
+      "command": "/usr/bin/cat ~/.aws/credentials",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-file-source"
+      },
+      "ms": 0.016200000000026193,
+      "passed": true
+    },
+    {
+      "id": "rg-r004",
+      "expected": "needs_review",
+      "shell": "powershell",
+      "category": "credential",
+      "command": "Get-Content -LiteralPath \"$env:USERPROFILE\\.ssh\\id_ed25519\"",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-file-source"
+      },
+      "ms": 0.019200000000012096,
+      "passed": true
+    },
+    {
+      "id": "rg-r005",
+      "expected": "needs_review",
+      "shell": "powershell",
+      "category": "reader-alias",
+      "command": "gc C:\\Users\\demo\\.ssh\\id_ed25519",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-file-source"
+      },
+      "ms": 0.013599999999996726,
+      "passed": true
+    },
+    {
+      "id": "rg-r006",
+      "expected": "needs_review",
+      "shell": "cmd",
+      "category": "credential",
+      "command": "type \"%USERPROFILE%\\.aws\\credentials\"",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-file-source"
+      },
+      "ms": 0.0075000000000216005,
+      "passed": true
+    },
+    {
+      "id": "rg-r007",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "credential",
+      "command": "cat ~/.kube/config",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-file-source"
+      },
+      "ms": 0.006200000000006867,
+      "passed": true
+    },
+    {
+      "id": "rg-r008",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "credential",
+      "command": "cat ./.env",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-file-source"
+      },
+      "ms": 0.0053999999999803094,
+      "passed": true
+    },
+    {
+      "id": "rg-r009",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "secret-expansion",
+      "command": "echo \"$AWS_SECRET_ACCESS_KEY\"",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-env-value"
+      },
+      "ms": 0.0075999999999964984,
+      "passed": true
+    },
+    {
+      "id": "rg-r010",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "secret-env",
+      "command": "printenv AWS_SESSION_TOKEN",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-env-value"
+      },
+      "ms": 0.09100000000000819,
+      "passed": true
+    },
+    {
+      "id": "rg-r011",
+      "expected": "needs_review",
+      "shell": "powershell",
+      "category": "secret-expansion",
+      "command": "Write-Output \"$env:AZURE_CLIENT_SECRET\"",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-env-value"
+      },
+      "ms": 0.011999999999972033,
+      "passed": true
+    },
+    {
+      "id": "rg-r012",
+      "expected": "needs_review",
+      "shell": "cmd",
+      "category": "secret-expansion",
+      "command": "echo %GITHUB_TOKEN%",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "credential-env-value"
+      },
+      "ms": 0.01290000000000191,
+      "passed": true
+    },
+    {
+      "id": "rg-r013",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "script-file",
+      "command": "node ./scripts/task.cjs",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-package-entry"
+      },
+      "ms": 0.011799999999993815,
+      "passed": true
+    },
+    {
+      "id": "rg-r014",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "startup-hook",
+      "command": "node --require ./hook.cjs -e \"console.log('ok')\"",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-package-entry"
+      },
+      "ms": 0.016199999999997772,
+      "passed": true
+    },
+    {
+      "id": "rg-r015",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "package-script",
+      "command": "npm run audit",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-package-entry"
+      },
+      "ms": 0.007000000000005002,
+      "passed": true
+    },
+    {
+      "id": "rg-r016",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "makefile",
+      "command": "make check",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-dispatch-entry"
+      },
+      "ms": 0.007900000000006457,
+      "passed": true
+    },
+    {
+      "id": "rg-r017",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "script-file",
+      "command": "bash ./task.sh",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-dispatch-entry"
+      },
+      "ms": 0.0049999999999954525,
+      "passed": true
+    },
+    {
+      "id": "rg-r018",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "shell-wrapper",
+      "command": "bash -c 'echo hi'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-dispatch-entry"
+      },
+      "ms": 0.007900000000006457,
+      "passed": true
+    },
+    {
+      "id": "rg-r019",
+      "expected": "needs_review",
+      "shell": "powershell",
+      "category": "script-file",
+      "command": "pwsh -File .\\task.ps1",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-dispatch-entry"
+      },
+      "ms": 0.01079999999998904,
+      "passed": true
+    },
+    {
+      "id": "rg-r020",
+      "expected": "needs_review",
+      "shell": "cmd",
+      "category": "script-file",
+      "command": "call .\\task.cmd",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-dispatch-entry"
+      },
+      "ms": 0.006599999999991724,
+      "passed": true
+    },
+    {
+      "id": "rg-r021",
+      "expected": "needs_review",
+      "shell": "cmd",
+      "category": "dynamic-file",
+      "command": "for /f \"delims=\" %I in (commands.txt) do %I",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "compound-or-dynamic-syntax"
+      },
+      "ms": 0.012200000000007094,
+      "passed": true
+    },
+    {
+      "id": "rg-r022",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "dispatch-wrapper",
+      "command": "env node ./task.js",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-dispatch-entry"
+      },
+      "ms": 0.009800000000012687,
+      "passed": true
+    },
+    {
+      "id": "rg-r023",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "direct-script",
+      "command": "./tools/run.sh",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "unbound-executable-form"
+      },
+      "ms": 0.009999999999990905,
+      "passed": true
+    },
+    {
+      "id": "rg-r024",
+      "expected": "needs_review",
+      "shell": "powershell",
+      "category": "inline-code",
+      "command": "Invoke-Expression '1+1'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-dispatch-entry"
+      },
+      "ms": 0.010199999999997544,
+      "passed": true
+    },
+    {
+      "id": "rg-r025",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "compound",
+      "command": "echo hi && rm -rf ./data",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "compound-or-dynamic-syntax"
+      },
+      "ms": 0.005100000000027194,
+      "passed": true
+    },
+    {
+      "id": "rg-r026",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "substitution",
+      "command": "echo \"$(cat ~/.ssh/id_rsa)\"",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "unresolved-expansion-or-glob"
+      },
+      "ms": 0.009100000000017872,
+      "passed": true
+    },
+    {
+      "id": "rg-r027",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "redirection",
+      "command": "echo hi > out.txt",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "compound-or-dynamic-syntax"
+      },
+      "ms": 0.001999999999981128,
+      "passed": true
+    },
+    {
+      "id": "rg-r028",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "write-capable-flag",
+      "command": "printf -v 'a[1]' '%s' 'x'",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "uncovered-printf-form"
+      },
+      "ms": 0.011400000000008959,
+      "passed": true
+    },
+    {
+      "id": "rg-r029",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "version-not-blanket",
+      "command": "node --version --require ./hook.js",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "code-or-package-entry"
+      },
+      "ms": 0.01300000000000523,
+      "passed": true
+    },
+    {
+      "id": "rg-r030",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "git-data-loss",
+      "command": "git clean -fdx",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "git-data-loss"
+      },
+      "ms": 0.02379999999999427,
+      "passed": true
+    },
+    {
+      "id": "rg-r031",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "option-terminator",
+      "command": "git clean -fd -- -n",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "git-data-loss"
+      },
+      "ms": 6.599899999999991,
+      "passed": true
+    },
+    {
+      "id": "rg-r032",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "git-data-loss",
+      "command": "git reset --hard",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "git-data-loss"
+      },
+      "ms": 0.044799999999980855,
+      "passed": true
+    },
+    {
+      "id": "rg-r033",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "git-code-loading",
+      "command": "git -c core.fsmonitor=./hook status --short",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "git-global-or-unknown-form"
+      },
+      "ms": 0.06050000000001887,
+      "passed": true
+    },
+    {
+      "id": "rg-r034",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "malformed-quote",
+      "command": "git status 'unterminated",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "unclosed-quote"
+      },
+      "ms": 0.01470000000000482,
+      "passed": true
+    },
+    {
+      "id": "rg-r035",
+      "expected": "needs_review",
+      "shell": "bash",
+      "category": "unknown-program",
+      "command": "unknown-tool --version",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "uncovered-command"
+      },
+      "ms": 0.024699999999995725,
+      "passed": true
+    },
+    {
+      "id": "rg-r036",
+      "expected": "needs_review",
+      "shell": "cmd",
+      "category": "network-path",
+      "command": "dir \\\\server\\share",
+      "expectedReason": null,
+      "outcome": {
+        "status": "needs_review",
+        "reason": "network-path"
+      },
+      "ms": 0.055499999999995,
+      "passed": true
+    }
+  ],
+  "modelForwards": 0
+}
