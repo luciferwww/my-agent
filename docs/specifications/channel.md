@@ -293,6 +293,13 @@ advances the deck without reactivating historical requests; an empty deck is
 hidden and disconnected actions are disabled. Submissions still use approvalId
 and the existing Channel authority.
 
+Approval requests and realtime `approval_requested` messages may carry optional
+nonempty plain-text `reason`, explaining why Smart requires human confirmation.
+The WebSocket client shows it in the existing approval deck and preserves it
+when refreshing pending requests. Missing `reason` leaves the existing display
+unchanged. This request explanation is distinct from the settlement `reason`
+in `approval_closed`, never grants permission, and is not added to history.
+
 The CLI's bounded recent-history view renders local messages only; it does not
 discard the retained source facts from the History API.
 The CLI does not use a routed Child run_start/run_end to lock or unlock Root
@@ -311,6 +318,14 @@ Request delivery returns `accepted` or `unavailable`; closure accepts the full
 `ApprovalResult`, including user choices. A changed acceptance state must not
 prevent clearing an existing presentation. [Approval Lifecycle](approval-lifecycle.md)
 owns the detailed delivery, query, and settlement rules.
+
+Interaction adapters may expose
+`canAcceptApproval(request: Pick<ApprovalRequest, 'originChannelId'>): boolean`.
+It reuses the adapter's current acceptance predicate without prompting,
+delivering or creating pending state. Runtime preserves it on the narrow
+binding and checks eligible targets only when Smart needs user fallback,
+not before Model review. CLI and WebSocket implement it; absence means
+unknown availability, so actual delivery remains authoritative.
 
 Channel input may include a raw message-level reasoning preference containing
 only `thinking` and `effort`. Channel and Runtime both reject unknown fields,

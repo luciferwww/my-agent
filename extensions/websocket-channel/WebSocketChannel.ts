@@ -147,6 +147,7 @@ type OutboundMessage =
       callId: string;
       toolName: string;
       input: Record<string, unknown>;
+      reason?: string;
       originChannelId?: string;
       originClientId?: string;
     }
@@ -1315,6 +1316,7 @@ export class WebSocketChannel implements Channel {
 
   private makeInteractionAdapter(): ChannelInteractionAdapter {
     return {
+      canAcceptApproval: (request) => this.isAcceptableApproval(request),
       sendInteractionRequest: (request) => {
         if (request.kind !== 'approval') {
           throw new Error(`WebSocketChannel does not support interaction kind: ${request.kind}`);
@@ -1360,7 +1362,7 @@ export class WebSocketChannel implements Channel {
   private sendApprovalRequestMessage(
     request: Pick<
       ApprovalRequest,
-      'id' | 'sessionId' | 'turnId' | 'callId' | 'toolName' | 'input' | 'originClientId' | 'originChannelId'
+      'id' | 'sessionId' | 'turnId' | 'callId' | 'toolName' | 'input' | 'reason' | 'originClientId' | 'originChannelId'
     >,
   ): { status: 'accepted' } | { status: 'unavailable'; reason: 'delivery_failed' } {
     if (!this.isAcceptableApproval(request)) {
@@ -1376,6 +1378,7 @@ export class WebSocketChannel implements Channel {
         callId: request.callId,
         toolName: request.toolName,
         input: request.input,
+        ...(request.reason === undefined ? {} : { reason: request.reason }),
         ...(request.originChannelId === undefined ? {} : { originChannelId: request.originChannelId }),
         ...(request.originClientId === undefined ? {} : { originClientId: request.originClientId }),
       });
@@ -1688,8 +1691,8 @@ function readOptionalBoolean(value: unknown, field: string): boolean | undefined
 }
 
 function readPermissionMode(value: unknown, field: string): SessionPermissionMode {
-  if (value !== 'manual' && value !== 'allow_all') {
-    throw new ProtocolError('INVALID_MESSAGE', `${field} must be manual or allow_all.`);
+  if (value !== 'manual' && value !== 'smart' && value !== 'allow_all') {
+    throw new ProtocolError('INVALID_MESSAGE', `${field} must be manual, smart or allow_all.`);
   }
   return value;
 }

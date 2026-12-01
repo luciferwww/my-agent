@@ -1,10 +1,13 @@
 # Tools and Hooks Specification
 
 > Status: Stable Authority
-> Contract status: Implemented and Validated
-> Verified: 2026-10-01
+> Contract status: Implemented
+> Accepted: 2026-11-30
+> Validation status: Controlled engineering and bounded Windows/WebSocket Smart Root owner scope accepted; not full platform/Tool adoption certification
 > Authority: Stable Tool and Hook contract
-> Filesystem approval amendment: Implemented with recorded automated checks and owner-reported Windows manual verification on 2026-11-25
+
+This document owns the implemented Tool/Hook contract, including Runtime-bound
+asynchronous authorization and optional Host source projections.
 
 ## Scope
 
@@ -40,8 +43,8 @@ Hook kinds are `before_tool_call`, `after_tool_call`, `before_compaction`, and `
 1. Decode and resolve the Tool Call.
 2. Pair unknown/malformed calls without entering before hooks.
 3. Run each complete before-interceptor chain serially in Provider call order.
-4. After a call leaves that ordered stage, validate and apply deny, live Session permission mode, mandatory Manual-mode checks, then allow/approval policy independently of sibling calls.
-5. Request Approval when required; one pending Approval does not block an independently admitted sibling.
+4. After a call leaves that ordered stage, validate and apply final deny and the Runtime-composed asynchronous authorization evaluation using Root live mode, independently of sibling calls.
+5. Use a current automatic grant or request user Approval when required; Smart negative/failure without interaction returns the call unexecuted. One review/pending Approval does not block an independently admitted sibling.
 6. Submit an authorized call to the Async Tool Execution Framework. Accepted persistence and `executionId` precede implementation start.
 7. Let Framework-owned implementation Promises run and settle concurrently under fixed activity, total, and cancellation-grace deadlines.
 8. Persist one canonical terminal fact, run bounded after observers, and deliver one trusted Host completion. The original call ID receives no second Provider Tool Result.
@@ -51,7 +54,17 @@ A real terminal Tool result wins an Abort race. `signal.aborted` alone does not 
 
 ## Policy and visibility
 
-Explicit deny removes matching Provider-visible definitions and rejects stale/hallucinated calls at execution. Deny is final in both `manual` and `allow_all`. In `allow_all`, every other registered Tool is automatically authorized. In `manual`, Exec requires current-call approval even when statically allowed; other allowed Tools bypass approval regardless of Home-relative/external targets, while unmatched Tools request approval. Any required approval fails closed when the capability is absent. Independent execution-time resource checks are not bypassed by approval. Session permission does not grant Hook authority, provide filesystem or network confinement, or verify executable integrity.
+Explicit deny removes matching Provider-visible definitions and rejects
+stale/hallucinated calls at execution. Deny is final in all three modes.
+In legal Allow All, every other registered Tool is authorized.
+Manual requires current-call Exec approval even when statically allowed;
+other allowed Tools bypass approval regardless of Home-relative/external
+targets, while unmatched Tools request approval. Smart changes only Exec,
+using the [authorization contract](approval-lifecycle.md#smart-exec-authorization);
+non-Exec behavior remains manual. Missing interaction does not pre-disable
+Smart review. Required human approval fails closed through its existing
+classification. Resource checks are never bypassed. Session permission does
+not grant Hook authority, provide confinement or verify executable integrity.
 
 ## Observer settlement
 
@@ -60,6 +73,89 @@ For `after_tool_call`, `before_compaction`, and `after_compaction`, each handler
 ## Acceptance scenarios
 
 Cover portable-schema validation, deterministic contribution conflict/order, transformed-input validation, malformed/unknown pairing, visibility plus runtime deny, approval classifications, sequential interceptors, concurrent observers, timeout/Abort, late isolation, persistence before next invocation, controlled Abort closure, and unknown next-Turn repair.
+
+## Tool authorization evaluation
+
+The
+[Approval Lifecycle contract](approval-lifecycle.md#smart-exec-authorization)
+owns mode, finite rules, Reviewer input/result, disposition and Host metadata.
+This section owns the minimum Core/Runtime boundary and pipeline integration.
+It introduces no public Extension/resource-access API.
+
+Runtime composes a Turn-bound asynchronous evaluation capability. Core calls
+it after before-interceptors and schema validation, retaining the captured
+contribution/implementation. A minimum private request is:
+
+```ts
+interface ValidatedToolAuthorizationCall {
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly callId: string;
+  readonly toolName: string;
+  readonly unitId: string;
+  readonly input: Readonly<Record<string, unknown>>;
+}
+```
+
+The input is the complete effective invocation, not the original Provider
+arguments. Host supplies IDs/unit binding; payload strings cannot assign
+provenance. Core retains the captured executable implementation outside any
+Model prompt and submits the same validated input/binding.
+The active Turn signal is passed directly to asynchronous evaluation.
+
+The capability retains the execution Turn's actual Model binding, Root live
+mode/current user authorization, Child current task input, own-Session bounded
+history and concrete Shell/cwd/resource/trust facts in Runtime. Core neither
+resolves Models again nor imports concrete Provider/parser implementations.
+Runtime evaluates names/modes; Core does not infer arbitrary Tool parameters.
+Only eligible Smart Exec may call Reviewer; other Tools preserve manual
+semantics, and ordinary allowed/denied calls short-circuit.
+
+The minimum Host result categories are:
+
+| Category | Required information and disposition |
+| --- | --- |
+| allow | Host authorization source/reason; not directly executable until revalidated |
+| requires_approval | Existing manual-policy requirement; retain its normal lifecycle/classification |
+| not_allowed | Smart negative/insufficient-facts reason; user fallback or unexecuted result by interaction capability |
+| review_failed | Explicit service/protocol/parser/context failure, not a Model false; same interactive fallback policy |
+| blocked | Hard policy or required binding/constraint failure with denied/failed classification; no user/Model override |
+
+These are Host control results, not extra fields or a third decision in the
+Model's two-field JSON. Method/result tag spellings are private implementation
+details; category separation, information and behavior are the contract.
+Cancellation uses the existing Abort path, not review_failed or user refusal.
+An evaluator cannot invent user authorization; that source requires actual
+settlement by the existing human capability.
+
+Each assessment retains a Host-only way to recheck its captured call/mode/Root
+authorization binding, such as an ephemeral callback or binding reference.
+Core checks current validity after await and before using an automatic
+candidate or starting human fallback; obsolete review is discarded and
+re-evaluated under the new legal mode/context. Final user authorization
+continues through its existing lifecycle plus current call/policy/constraint/
+signal checks, not a cached Model decision. The validity mechanism is not
+serialized, persisted, self-reported or a new permission-token framework.
+
+Effective name deny, invalid input, Hook rejection or cancellation already
+known before evaluation starts neither Reviewer nor implementation.
+Cancellation after review begins still prevents implementation submission;
+it does not pretend the earlier Model attempt never happened. Missing user
+interaction cannot act as a hard-deny prefilter for Smart Exec. Preserve
+non-Exec/manual behavior; distinguish a named hard deny from unavailable
+interaction instead of allowing Model to override denial.
+
+After final authorization, carry the optional authorization metadata defined
+by Approval Lifecycle through existing tool_use, execution-accepted journal
+and required history projections. Framework does not assess risk or generate
+that source; existing record ownership, accepted-before-start, terminalization
+and crash repair remain unchanged. Optional fields do not by themselves prove
+compatibility; validate current consumers and leave old missing data unknown.
+
+This occupies admission steps 4-6 of the single pipeline, not a second Tool
+executor, Reviewer queue or pending registry. Real execution activity/total/
+grace and observer deadlines remain execution/observer concerns, not Reviewer
+timeouts or synthetic heartbeat permissions.
 
 ## Related authority
 

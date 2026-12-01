@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { appendFile, rename, unlink, writeFile } from 'fs/promises';
 import { isCanonicalSessionId, SessionDataError } from './store.js';
 import { withFileLock } from './lock.js';
+import { isToolAuthorizationMetadata } from '../approval/index.js';
 import type { CompactionRecord, TranscriptEntry, TranscriptState } from './types.js';
 import {
   normalizeReasoningPreference,
@@ -246,6 +247,9 @@ function assertTranscriptEntry(
         `accepted execution "${entry.id}" execution identity`,
       );
       assertNonEmptyString(entry.toolName, `accepted execution "${entry.id}" Tool name`);
+      if (entry.authorization !== undefined && !isToolAuthorizationMetadata(entry.authorization)) {
+        throw new SessionDataError(`Accepted execution "${entry.id}" has invalid authorization metadata.`);
+      }
       if ([...priorEntries.values()].some((record) => (
         record.type === 'tool_execution_accepted'
         && (
@@ -580,7 +584,8 @@ export function assertPresentationBody(
       for (const key of ['turnId', 'callId', 'executionId', 'toolName']) {
         assertNonEmptyString(value[key], `presentation ${key}`);
       }
-      if (Object.keys(value).some(key => !['type', 'turnId', 'callId', 'executionId', 'toolName'].includes(key))) throw invalid();
+      if (value.authorization !== undefined && !isToolAuthorizationMetadata(value.authorization)) throw invalid();
+      if (Object.keys(value).some(key => !['type', 'turnId', 'callId', 'executionId', 'toolName', 'authorization'].includes(key))) throw invalid();
       return;
     case 'tool_execution_terminal':
       assertNonEmptyString(value.executionId, 'presentation executionId');

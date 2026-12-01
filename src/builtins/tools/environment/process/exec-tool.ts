@@ -104,7 +104,7 @@ function mapForegroundStatusToToolResult(
   };
 }
 
-function normalizeExecRequest(params: Record<string, unknown>, defaultCwd: string):
+export function normalizeExecRequest(params: Readonly<Record<string, unknown>>, defaultCwd: string):
   | { request: NormalizedExecRequest }
   | { error: string } {
   const command = params.command;

@@ -8,9 +8,11 @@ import type {
 } from '../model-invocation/index.js';
 import type { ResolvedModel } from '../model-resolution/index.js';
 import type { CurrentCallApprovalCapability } from '../approval/index.js';
+import type { ToolAuthorizationMetadata } from '../approval/index.js';
 import type { SessionPermissionMode } from '../approval/index.js';
 import type { HookProjection, ToolProjection } from '../registry/index.js';
 import type { ApplicationToolPolicy, ToolResult } from '../tools/types.js';
+import type { ReviewerUsage, ToolAuthorizationEvaluationPort } from '../tools/authorization.js';
 import type { CompactionConfig } from './compaction-config.js';
 
 export type { ToolResult };
@@ -81,8 +83,11 @@ export interface RunParams {
   toolProjection: ToolProjection;
   hookProjection: HookProjection;
   toolPolicy: ApplicationToolPolicy;
+  toolAuthorization?: ToolAuthorizationEvaluationPort;
   /** Approval capability of this caller; requires-approval fails closed when absent. */
   approvalCapability?: CurrentCallApprovalCapability;
+  /** Known interaction availability, checked only after Smart review needs user fallback. */
+  canRequestToolApproval?: () => boolean;
   /** Live Runtime-owned permission mode reader, evaluated for every Tool call. */
   getSessionPermissionMode?: () => SessionPermissionMode;
   /** Maximum LLM calls for one run; omitted means no count limit. */
@@ -118,6 +123,8 @@ export interface RunResult {
   stopReason: string;
   /** Cumulative token usage across all LLM calls. */
   usage: TokenUsage;
+  /** Independent authorization requests, included in total usage but not maxLlmCalls. */
+  reviewer?: ReviewerUsage;
   /** Total tool-use rounds across all outer iterations. */
   toolRounds: number;
   /** Whether this run triggered compaction. */
@@ -221,6 +228,7 @@ export type AgentEvent =
       executionId: string;
       name: string;
       input: Record<string, unknown>;
+      authorization?: ToolAuthorizationMetadata;
     }
   | {
       type: 'tool_result';

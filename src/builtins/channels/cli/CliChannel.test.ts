@@ -706,11 +706,11 @@ describe('CliChannel model commands', () => {
   });
 
   it('shows permission mode, strongly confirms Allow All, and switches back to manual', async () => {
-    let mode: 'manual' | 'allow_all' = 'manual';
+    let mode: 'manual' | 'smart' | 'allow_all' = 'manual';
     const baseCapabilities = catalogCapabilities();
     const setPermissionMode = vi.fn(({ sessionId, mode: nextMode }: {
       sessionId: string;
-      mode: 'manual' | 'allow_all';
+      mode: 'manual' | 'smart' | 'allow_all';
     }) => {
       mode = nextMode;
       return { sessionId, mode, changedAt: 2 };
@@ -751,6 +751,11 @@ describe('CliChannel model commands', () => {
         mode: 'manual',
       }));
       expect(fixture.captured()).toContain('individual approvals required');
+      fixture.input.write('/permission smart\n');
+      await vi.waitFor(() => expect(setPermissionMode).toHaveBeenLastCalledWith({
+        sessionId: CLI_SESSION_ID, mode: 'smart',
+      }));
+      expect(fixture.captured()).toContain('review Exec; retain other Tool permissions');
     } finally {
       await fixture.close();
     }
@@ -1427,6 +1432,9 @@ describe('CliChannel approval lifecycle', () => {
   it('rejects other Origin Channels and disabled Approval without opening a prompt', () => {
     const enabled = approvalFixture();
     const disabled = approvalFixture(false);
+    expect(enabled.channel.interaction.canAcceptApproval?.({})).toBe(true);
+    expect(enabled.channel.interaction.canAcceptApproval?.({ originChannelId: 'websocket' })).toBe(false);
+    expect(disabled.channel.interaction.canAcceptApproval?.({})).toBe(false);
     expect(enabled.channel.interaction.sendInteractionRequest({
       ...enabled.request, originChannelId: 'websocket',
     })).toEqual({ status: 'unavailable', reason: 'delivery_failed' });

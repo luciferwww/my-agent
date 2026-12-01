@@ -2933,6 +2933,7 @@ describe('RuntimeApp', () => {
         callId: 'fanout-call',
         toolName: 'demo_tool',
         input: { nested: { value: 1 } },
+        reason: 'Original Smart reason',
         sessionId: params.sessionId,
         turnId: params.turnId,
       }, params.signal);
@@ -2957,7 +2958,10 @@ describe('RuntimeApp', () => {
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(outcome).toBeUndefined();
     expect(capabilities!.approvals.getPending()).toHaveLength(1);
-    expect(capabilities!.approvals.getPending('main')).toMatchObject([{ id: requests[0].id }]);
+    expect(capabilities!.approvals.getPending('main')).toMatchObject([{
+      id: requests[0].id, reason: 'Original Smart reason',
+    }]);
+    expect(requests[0].reason).toBe('Original Smart reason');
     expect(requests[0].originChannelId).toBeUndefined();
     expect(requests[0].originClientId).toBeUndefined();
     accepting.respond({
@@ -3781,6 +3785,72 @@ describe('RuntimeApp', () => {
       expect(Object.isFrozen(report.instanceStops.pendingInstanceIds)).toBe(true);
     });
 
+    it('queries actual Channel approval acceptance without creating a user request', async () => {
+      const approvalRequests: ApprovalRequest[] = [];
+      const testChannel = createApprovalTestChannel('not-interactive', { approvalRequests });
+      const accepts = vi.fn(() => false);
+      testChannel.channel.interaction.canAcceptApproval = accepts;
+      const run = vi.fn(async (params: RunParams): Promise<RunResult> => {
+        expect(params.canRequestToolApproval?.()).toBe(false);
+        return { text: 'ok', content: [], stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0 }, toolRounds: 0 };
+      });
+      const app = await RuntimeApp.create({
+        agentHome,
+        loadedUnits: [testChannel.unit],
+        applicationConfig: testApplicationConfig(),
+        dependencies: createTestDependencies({ createAgentRunner: () => ({ run }) as never }),
+      });
+      try {
+        await runRootTurnForTest(app, { sessionId: 'main', message: 'synthetic', promptMode: 'none' });
+        expect(accepts).toHaveBeenCalledTimes(1);
+        expect(approvalRequests).toEqual([]);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('rejects Smart and Allow All without applied Sandbox and preserves manual', async () => {
+      const app = await RuntimeApp.create({
+        agentHome,
+        applicationConfig: testApplicationConfig(),
+        dependencies: createTestDependencies(),
+      });
+      try {
+        const { sessionId } = await app.application.createSession();
+        for (const mode of ['smart', 'allow_all'] as const) {
+          expect(() => app.application.setSessionPermissionMode({ sessionId, mode }))
+            .toThrow('applied Sandbox');
+          expect(app.application.getSessionPermissionMode(sessionId).mode).toBe('manual');
+          await expect(app.application.createSession({ permissionMode: mode }))
+            .rejects.toThrow('applied Sandbox');
+        }
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('accepts Smart using applied Sandbox without changing configuration', async () => {
+      const configuration = testApplicationConfig();
+      const app = await RuntimeApp.create({
+        agentHome,
+        applicationConfig: {
+          ...configuration,
+          agents: {
+            ...configuration.agents,
+            sandbox: { enabled: true, network: 'none', read: [], write: [], deny: [] },
+          },
+        },
+        dependencies: createTestDependencies(),
+      });
+      try {
+        const { sessionId } = await app.application.createSession({ permissionMode: 'smart' });
+        expect(app.application.getSessionPermissionMode(sessionId).mode).toBe('smart');
+        expect(configuration.agents.sandbox).toBeUndefined();
+      } finally {
+        await app.close();
+      }
+    });
+
     // Channel activation receives unified Catalog, Abort, and Session capabilities.
     it('bindRuntimeCapabilities injects current Catalog, abort, and Session commands', async () => {
       let capturedCapabilities: ChannelRuntimeCapabilities | undefined;
@@ -3792,8 +3862,13 @@ describe('RuntimeApp', () => {
       const app = await RuntimeApp.create({
         agentHome: agentHome,
         loadedUnits: [testChannel.unit],
-        applicationConfig: testApplicationConfig(),
-
+        applicationConfig: {
+          ...testApplicationConfig(),
+          agents: {
+            ...testApplicationConfig().agents,
+            sandbox: { enabled: true, network: 'none', read: [], write: [], deny: [] },
+          },
+        },
         dependencies: createTestDependencies({ createMemoryManager: async () => null }),
       });
 

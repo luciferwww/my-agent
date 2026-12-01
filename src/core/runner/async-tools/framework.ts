@@ -96,6 +96,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         callId: call.callId,
         executionId,
         toolName: call.toolName,
+        ...(call.authorization === undefined ? {} : { authorization: call.authorization }),
       });
     } catch (error) {
       slot.release();

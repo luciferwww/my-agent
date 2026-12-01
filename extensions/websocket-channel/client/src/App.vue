@@ -541,7 +541,9 @@ function createClientId() {
           validApproval(request) {
             return ['id', 'sessionId', 'turnId', 'callId', 'toolName']
               .every(key => typeof request?.[key] === 'string' && request[key].length > 0)
-              && request.input !== null && typeof request.input === 'object';
+              && request.input !== null && typeof request.input === 'object'
+              && (request.reason === undefined
+                || (typeof request.reason === 'string' && request.reason.trim().length > 0));
           },
           syncApprovalCards() {
             syncConversationApprovalCards(this.sessionStates, this.pendingApprovals);
@@ -646,7 +648,7 @@ function createClientId() {
             });
           },
           changePermissionMode(mode) {
-            if (mode !== 'manual' && mode !== 'allow_all') return;
+            if (mode !== 'manual' && mode !== 'smart' && mode !== 'allow_all') return;
             if (mode === this.permissionMode) return;
             if (mode === 'allow_all' && !window.confirm(
               'Allow all tools for this Session?\n\n'
@@ -1082,7 +1084,7 @@ function createClientId() {
                   return;
                 }
                 const state = this.ensureSessionState(message.sessionId);
-                if ((message.mode !== 'manual' && message.mode !== 'allow_all')
+                if ((message.mode !== 'manual' && message.mode !== 'smart' && message.mode !== 'allow_all')
                   || !Number.isFinite(message.changedAt)
                   || message.changedAt < state.permissionChangedAt) {
                   this.pushEvent('permission', 'Ignored invalid or unrelated permission update');
@@ -1196,7 +1198,10 @@ function createClientId() {
                 return;
               }
               case 'approval_requested': {
-                if (!this.validApproval(message)) return;
+                if (!this.validApproval(message)) {
+                  this.pushEvent('error', 'Invalid Approval request.');
+                  return;
+                }
                 this.pendingApprovals.set(message.id, message);
                 this.syncApprovalCards();
                 this.scrollChatToBottom(message.sessionId);

@@ -373,7 +373,7 @@ export default {
             >
               <span class="model-picker-trigger-copy">
                 <span class="model-picker-trigger-name">
-                  {{ permissionMode === 'allow_all' ? 'Allow all for this Session' : 'Manual permissions' }}
+                  {{ permissionMode === 'allow_all' ? 'Allow all for this Session' : permissionMode === 'smart' ? 'Smart Exec approvals' : 'Manual permissions' }}
                 </span>
               </span>
               <ChevronDown class="model-picker-chevron" aria-hidden="true" />
@@ -404,6 +404,20 @@ export default {
               </button>
               <button
                 class="model-picker-option"
+                :class="{ selected: permissionMode === 'smart' }"
+                type="button"
+                role="option"
+                :aria-selected="String(permissionMode === 'smart')"
+                @click="selectPermissionMode('smart')"
+              >
+                <span class="model-picker-check" aria-hidden="true"><Check v-if="permissionMode === 'smart'" /></span>
+                <span class="model-picker-option-copy">
+                  <span class="model-picker-option-name">Smart Exec approvals</span>
+                  <span class="model-picker-option-id">Review Exec; retain other Tool permissions</span>
+                </span>
+              </button>
+              <button
+                class="model-picker-option"
                 :class="{ selected: permissionMode === 'allow_all' }"
                 type="button"
                 role="option"
@@ -423,11 +437,15 @@ export default {
             :class="{ 'allow-all': permissionMode === 'allow_all' }"
             aria-live="polite"
           >
-            Active: {{ permissionMode === 'allow_all' ? 'Allow all for this Session' : 'Manual permissions' }}
+            Active: {{ permissionMode === 'allow_all' ? 'Allow all for this Session' : permissionMode === 'smart' ? 'Smart Exec approvals' : 'Manual permissions' }}
           </div>
           <p v-if="permissionMode === 'allow_all'" class="permission-warning">
             Tools can run without asking and may change files or execute commands. This stays
             active for the Session until you switch it off.
+          </p>
+          <p v-if="permissionMode === 'smart'" class="permission-warning">
+            Uses finite rules and your current Model for Exec review. Requires the applied Sandbox.
+            Uncertain or failed reviews still need your decision.
           </p>
         </section>
         <button type="button" class="sidebar-settings" @click="$emit('openSettings')">

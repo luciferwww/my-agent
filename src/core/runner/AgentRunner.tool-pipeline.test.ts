@@ -11,6 +11,7 @@ import type {
   CanonicalToolResult,
   ToolCall,
   ToolExecutionOutput,
+  ToolAuthorizationEvaluationPort,
 } from '../tools/index.js';
 import {
   finalizeRegistrySnapshot,
@@ -204,16 +205,20 @@ describe('AgentRunner canonical Tool pipeline', () => {
   });
 
   it('reads the live Session permission mode for every Tool authorization', async () => {
-    const permissionMode = vi.fn()
-      .mockReturnValueOnce('allow_all')
-      .mockReturnValueOnce('manual');
+    let mode: 'manual' | 'allow_all' = 'allow_all';
+    const permissionMode = vi.fn(() => mode);
+    let beforeCalls = 0;
     const policyDecision = vi.fn(() => 'allow' as const);
     const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({
       outcome: 'success',
       content: 'executed',
     }));
     const snapshot = snapshotWithTool({
-      before: () => ({ action: 'allow' }),
+      before: () => {
+        beforeCalls++;
+        if (beforeCalls === 2) mode = 'manual';
+        return { action: 'allow' };
+      },
       afterResults: [],
       execute,
     });
@@ -270,7 +275,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
       getSessionPermissionMode: permissionMode,
     });
 
-    expect(permissionMode).toHaveBeenCalledTimes(2);
+    expect(policyDecision).toHaveBeenCalledTimes(2);
     expect(policyDecision).toHaveBeenNthCalledWith(
       1,
       'demo',
@@ -285,6 +290,115 @@ describe('AgentRunner canonical Tool pipeline', () => {
       false,
       'manual',
     );
+  });
+
+  it('keeps noninteractive Smart rejection unexecuted and Reviewer usage outside the main budget', async () => {
+    const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'executed' }));
+    const snapshot = snapshotWithTool({ before: () => ({ action: 'allow' }), afterResults: [], execute });
+    const requests: ModelInvocationRequest[] = [];
+    const port = invocationPort({ callId: 'smart-call', name: 'demo', input: { state: 'ready', value: { count: 1 } } }, requests);
+    const approval = vi.fn(async () => ({ outcome: 'approved' as const }));
+    const events: AgentEvent[] = [];
+    const authorization: ToolAuthorizationEvaluationPort = {
+      evaluate: vi.fn(async () => ({ kind: 'not_allowed' as const, reason: 'Unknown effect', isCurrent: () => true })),
+      getReviewerUsage: () => ({ calls: 1, unknownUsageCalls: 0, usage: { inputTokens: 10, outputTokens: 3 } }),
+    };
+    const result = await new AgentRunner({ sessionManager, onEvent: event => events.push(event) }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools, hookProjection: snapshot.hooks,
+      toolPolicy: allowPolicy, toolAuthorization: authorization,
+      approvalCapability: { request: approval }, canRequestToolApproval: () => false,
+      getSessionPermissionMode: () => 'smart', maxLlmCalls: 2,
+    });
+    expect(requests).toHaveLength(2);
+    expect(result.stopReason).toBe('end_turn');
+    expect(result.usage).toEqual({ inputTokens: 14, outputTokens: 5 });
+    expect(result.reviewer?.calls).toBe(1);
+    expect(execute).not.toHaveBeenCalled();
+    expect(approval).not.toHaveBeenCalled();
+    expect(events.some(event => event.type === 'tool_result' && event.result.content === 'Unknown effect')).toBe(true);
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID)).toEqual([]);
+  });
+
+  it('discards stale review and persists only the actual new authorization source', async () => {
+    const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'executed' }));
+    const snapshot = snapshotWithTool({ before: () => ({ action: 'allow' }), afterResults: [], execute });
+    const requests: ModelInvocationRequest[] = [];
+    const port = invocationPort({ callId: 'smart-call', name: 'demo', input: { state: 'ready', value: { count: 1 } } }, requests);
+    const events: AgentEvent[] = [];
+    let mode: 'smart' | 'allow_all' = 'smart';
+    const evaluate = vi.fn<ToolAuthorizationEvaluationPort['evaluate']>()
+      .mockImplementationOnce(async () => {
+        mode = 'allow_all';
+        return { kind: 'allow', authorization: { source: 'smart_reviewer' }, isCurrent: () => false };
+      })
+      .mockResolvedValueOnce({ kind: 'allow', authorization: { source: 'session_allow_all' }, isCurrent: () => true });
+    await new AgentRunner({ sessionManager, onEvent: event => events.push(event) }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools, hookProjection: snapshot.hooks,
+      toolPolicy: allowPolicy, getSessionPermissionMode: () => mode,
+      toolAuthorization: { evaluate, getReviewerUsage: () => ({ calls: 1, unknownUsageCalls: 1, usage: { inputTokens: 0, outputTokens: 0 } }) },
+    });
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).find(record => record.type === 'tool_execution_accepted'))
+      .toMatchObject({ authorization: { source: 'session_allow_all' } });
+    expect(events.find(event => event.type === 'tool_use')).toMatchObject({ authorization: { source: 'session_allow_all' } });
+  });
+
+  it.each(['not_allowed', 'review_failed'] as const)('retains the Smart %s reason when user delivery becomes unavailable', async kind => {
+    const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'must not run' }));
+    const afterResults: CanonicalToolResult[] = [];
+    const snapshot = snapshotWithTool({ before: () => ({ action: 'allow' }), afterResults, execute });
+    const events: AgentEvent[] = [];
+    const approval = vi.fn(async () => ({ outcome: 'unavailable' as const, reason: 'delivery_failed' as const }));
+    await new AgentRunner({ sessionManager, onEvent: event => events.push(event) }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({ callId: 'call', name: 'demo', input: { state: 'ready', value: { count: 1 } } }, [])),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+      canRequestToolApproval: () => true, approvalCapability: { request: approval },
+      toolAuthorization: {
+        evaluate: async () => kind === 'not_allowed'
+          ? { kind, reason: 'Original Smart reason', isCurrent: () => true }
+          : { kind, message: 'Original Smart reason', isCurrent: () => true },
+        getReviewerUsage: () => ({ calls: 0, unknownUsageCalls: 0, usage: { inputTokens: 0, outputTokens: 0 } }),
+      },
+    });
+    expect(approval).toHaveBeenCalledTimes(1);
+    expect(approval).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'Original Smart reason' }), expect.anything(),
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(afterResults[0]?.outcome).toBe(kind === 'review_failed' ? 'failed' : 'not_executed');
+    const result = events.find(event => event.type === 'tool_result');
+    expect(result).toMatchObject({ result: { status: 'error', content: expect.stringContaining('Original Smart reason') } });
+    expect(result).toMatchObject({ result: { content: expect.stringContaining('delivery_failed') } });
+  });
+
+  it('does not submit an invocation from a late approval candidate after cancellation', async () => {
+    const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'executed' }));
+    const snapshot = snapshotWithTool({ before: () => ({ action: 'allow' }), afterResults: [], execute });
+    const requests: ModelInvocationRequest[] = [];
+    const port = invocationPort({ callId: 'late-call', name: 'demo', input: { state: 'ready', value: { count: 1 } } }, requests);
+    const controller = new AbortController();
+    let release!: (value: Awaited<ReturnType<ToolAuthorizationEvaluationPort['evaluate']>>) => void;
+    const pending = new Promise<Awaited<ReturnType<ToolAuthorizationEvaluationPort['evaluate']>>>(resolve => { release = resolve; });
+    const evaluate = vi.fn<ToolAuthorizationEvaluationPort['evaluate']>(async (_call, signal) => {
+      expect(signal).toBe(controller.signal);
+      return pending;
+    });
+    const running = new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools, hookProjection: snapshot.hooks,
+      toolPolicy: allowPolicy, signal: controller.signal,
+      toolAuthorization: { evaluate, getReviewerUsage: () => ({ calls: 0, unknownUsageCalls: 0, usage: { inputTokens: 0, outputTokens: 0 } }) },
+    });
+    await vi.waitFor(() => expect(evaluate).toHaveBeenCalledTimes(1));
+    controller.abort();
+    release({ kind: 'allow', authorization: { source: 'smart_reviewer' }, isCurrent: () => true });
+    expect((await running).stopReason).toBe('aborted');
+    expect(execute).not.toHaveBeenCalled();
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).some(record => record.type === 'tool_execution_accepted')).toBe(false);
   });
 
   it('hides an explicit-deny definition and still denies a stale Provider call at runtime', async () => {
@@ -363,6 +477,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
       toolName: 'demo',
       input: { count: 1 },
     }), expect.anything());
+    expect(vi.mocked(capability.request).mock.calls[0]?.[0]).not.toHaveProperty('reason');
     expect(execute).not.toHaveBeenCalled();
     expect(afterResults[0]).toEqual(expect.objectContaining({
       callId: 'approval-call',

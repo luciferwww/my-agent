@@ -59,6 +59,26 @@ function texts(items: ConversationItem[]): string[] {
 }
 
 describe('recursive execution presentation', () => {
+  it('preserves current authorization and transformed input without backfilling legacy sources', () => {
+    const { event, history, view } = setup();
+    event({ type: 'tool_call_requested', sessionId: 'root', turnId: 'root-turn', callId: 'call', name: 'exec', input: { command: 'original' } });
+    event({
+      type: 'tool_use', sessionId: 'root', turnId: 'root-turn', callId: 'call', executionId: 'execution',
+      input: { command: 'transformed' }, authorization: { source: 'smart_rule' },
+    });
+    expect(view().items[0].segments![0]).toMatchObject({
+      input: { command: 'transformed' }, authorization: { source: 'smart_rule' },
+    });
+    history([assistant('entry', 'root', [
+      { type: 'tool_use', id: 'recorded', name: 'exec', authorization: { source: 'user' } },
+      { type: 'tool_use', id: 'legacy', name: 'exec' },
+    ])], [], true);
+    const recorded = view().items.flatMap(item => item.segments ?? []).find(segment => segment.callId === 'recorded');
+    const legacy = view().items.flatMap(item => item.segments ?? []).find(segment => segment.callId === 'legacy');
+    expect(recorded?.authorization).toEqual({ source: 'user' });
+    expect(legacy?.authorization).toBeUndefined();
+  });
+
   it.each(['success', 'error'])('collapses History completion once and preserves reopened %s details', status => {
     const { states, root, history, view } = setup();
     const records = (toolStatus: string) => [

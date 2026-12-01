@@ -12,7 +12,10 @@ import type {
   SubagentTerminalFailure,
   SubagentTerminalResult,
 } from '../core/subagent/types.js';
-import type { SubagentExecutor } from '../core/subagent/SubagentExecutor.js';
+import type { PreparedSubagentExecution, SubagentExecutor } from '../core/subagent/SubagentExecutor.js';
+import type { ResolvedModel } from '../core/model-resolution/index.js';
+import type { ToolAuthorizationEvaluationPort } from '../core/tools/authorization.js';
+import type { RootUserAuthorization } from './policy/smart-approval.js';
 import type { ContextFile } from '../core/agent-context/types.js';
 import { Logger } from '../platform/logger/index.js';
 import type { SkillSummary } from '../core/skills/index.js';
@@ -20,6 +23,7 @@ import type { MessageRouteContext } from './scheduling/queue-types.js';
 import type {
   CurrentCallApprovalCapability,
   SessionPermissionMode,
+  SessionPermissionState,
 } from '../core/approval/index.js';
 
 const log = Logger.get('SubagentOrchestration');
@@ -36,6 +40,10 @@ export interface ActiveParentTurn {
   readonly registrySnapshot: RegistrySnapshot;
   readonly approvalCapability: CurrentCallApprovalCapability;
   readonly getSessionPermissionMode: () => SessionPermissionMode;
+  readonly getPermissionState?: () => SessionPermissionState;
+  readonly getUserAuthorization?: () => RootUserAuthorization;
+  readonly appendUserAuthorization?: (content: RootUserAuthorization['request']) => void;
+  readonly canRequestToolApproval?: () => boolean;
   registerChild(): () => void;
 }
 
@@ -51,6 +59,11 @@ export interface CreateSubagentDelegationPortParams {
   readonly captureSkills?: (agentId: string) => readonly string[];
   readonly getSkillsCatalog?: (names: readonly string[]) => Promise<readonly SkillSummary[]>;
   readonly onEvent: (event: AgentEvent) => void | Promise<void>;
+  readonly createToolAuthorization?: (
+    execution: PreparedSubagentExecution,
+    model: ResolvedModel,
+    parent: ActiveParentTurn,
+  ) => ToolAuthorizationEvaluationPort;
 }
 
 export class SubagentDelegationRejected extends Error {
@@ -150,6 +163,7 @@ export function createSubagentDelegationPort(
           hookProjection: parent.registrySnapshot.hooks,
           approvalCapability: parent.approvalCapability,
           getSessionPermissionMode: parent.getSessionPermissionMode,
+          canRequestToolApproval: parent.canRequestToolApproval,
           getAvailableSkills: async () => skills.length ? await params.getSkillsCatalog?.(skills) ?? [] : [],
         });
         throwIfAborted(request.signal);
@@ -181,7 +195,9 @@ export function createSubagentDelegationPort(
           registerChild: () => parent.registerChild(),
         });
         childRegistered = true;
-        const runResult = await params.executor.execute(prepared, resolvedModel);
+        const runResult = params.createToolAuthorization
+          ? await params.executor.execute(prepared, resolvedModel, params.createToolAuthorization(prepared, resolvedModel, parent))
+          : await params.executor.execute(prepared, resolvedModel);
         const outcome: SubagentTerminalResult['outcome'] = runResult.stopReason === 'aborted'
           ? 'aborted'
           : runResult.stopReason === 'max_llm_calls'

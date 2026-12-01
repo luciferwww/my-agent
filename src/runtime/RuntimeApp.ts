@@ -74,6 +74,7 @@ import { SessionPermissionRegistry } from './session/SessionPermissionRegistry.j
 import { PendingSessionRegistry } from './session/PendingSessionRegistry.js';
 import { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
 import type { ActiveParentTurn } from './subagent-orchestration.js';
+import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './policy/smart-approval.js';
 import { discoverSkills } from '../core/skills/index.js';
 import {
   collectAvailableSubagents,
@@ -142,8 +143,8 @@ function formatModelIdForOperator(modelId: string): string {
 }
 
 function assertSessionPermissionMode(value: unknown): asserts value is SessionPermissionMode {
-  if (value !== 'manual' && value !== 'allow_all') {
-    throw new TypeError('Session permission mode must be "manual" or "allow_all".');
+  if (value !== 'manual' && value !== 'smart' && value !== 'allow_all') {
+    throw new TypeError('Session permission mode must be "manual", "smart" or "allow_all".');
   }
 }
 
@@ -272,7 +273,7 @@ export class RuntimeApp {
     originClientId?: string;
   }): Promise<{ sessionId: string; permission: SessionPermissionState }> {
     if (input?.permissionMode !== undefined) {
-      assertSessionPermissionMode(input.permissionMode);
+      this.assertSessionPermissionModeAvailable(input.permissionMode);
     }
     const { sessionId } = await this.sessionCoordinator.createSession();
     const permission = this.sessionPermissions.initialize(
@@ -336,7 +337,7 @@ export class RuntimeApp {
     originClientId?: string;
   }): SessionPermissionState {
     this.sessionCoordinator.assertLiveSession(input.sessionId);
-    assertSessionPermissionMode(input.mode);
+    this.assertSessionPermissionModeAvailable(input.mode);
     const previous = this.sessionPermissions.get(input.sessionId);
     const state = this.sessionPermissions.set(
       input.sessionId,
@@ -353,6 +354,13 @@ export class RuntimeApp {
     handler: (state: SessionPermissionState) => void,
   ): () => void {
     return this.sessionPermissions.onChange(handler);
+  }
+
+  private assertSessionPermissionModeAvailable(mode: unknown): asserts mode is SessionPermissionMode {
+    assertSessionPermissionMode(mode);
+    if (mode !== 'manual' && !this.resources.appConfig.agents.sandbox?.enabled) {
+      throw new TypeError('Smart and Allow All require the applied Sandbox to be enabled.');
+    }
   }
 
   private resetSessionPermissionMode(sessionId: string): void {
@@ -621,7 +629,7 @@ export class RuntimeApp {
     });
   }
 
-  private approvalTargets(request: ApprovalRequest): readonly ChannelRuntimeBinding[] {
+  private approvalTargets(request: Pick<ApprovalRequest, 'turnId' | 'originChannelId'>): readonly ChannelRuntimeBinding[] {
     const channels = this.channelBindingsForTurn(request.turnId)
       ?? this.snapshotAccess.currentSnapshot().channels.bindings;
     if (request.originChannelId === undefined) return channels;
@@ -640,6 +648,7 @@ export class RuntimeApp {
           callId: request.callId,
           toolName: request.toolName,
           input: { ...request.input },
+          ...(request.reason === undefined ? {} : { reason: request.reason }),
           sessionId: audienceSessionId,
           turnId: request.turnId,
           originChannelId: this.routeContextByTurn.get(turnId)?.originChannel?.id,
@@ -649,6 +658,21 @@ export class RuntimeApp {
       }),
     };
     return Object.freeze(capability);
+  }
+
+  private canRequestToolApproval(turnId: string): boolean {
+    const request = { turnId, originChannelId: this.routeContextByTurn.get(turnId)?.originChannel?.id };
+    return this.approvalTargets(request).some(channel => {
+      try {
+        return channel.interaction.canAcceptApproval?.(request) ?? true;
+      } catch (error) {
+        log.warn('interaction acceptance query failed', {
+          channelId: channel.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return false;
+      }
+    });
   }
 
   private handleInteractionResponse(
@@ -1402,6 +1426,9 @@ export class RuntimeApp {
       const effectiveMaxLlmCalls =
         params.maxLlmCalls ?? agentState.agents.maxLlmCallsPerTurn;
       const approvalCapability = this.getApprovalCapability(params.turnId, params.sessionId);
+      const userAuthorization = createRootUserAuthorization(params.message);
+      const getPermissionState = () => this.sessionPermissions.get(params.sessionId);
+      const canRequestToolApproval = () => this.canRequestToolApproval(params.turnId);
       parentRecord = Object.freeze({
         requestId: params.requestId,
         sessionId: params.sessionId,
@@ -1413,11 +1440,22 @@ export class RuntimeApp {
         contextFiles: Object.freeze([...this.resources.contextFiles]),
         registrySnapshot: snapshot,
         approvalCapability,
+        getPermissionState,
+        getUserAuthorization: userAuthorization.get,
+        appendUserAuthorization: userAuthorization.append,
+        canRequestToolApproval,
         getSessionPermissionMode: () =>
           this.sessionPermissions.get(params.sessionId).mode,
         registerChild: () => this.registerChild(params.turnId, tree),
       });
       this.activeParentTurns.set(params.turnId, parentRecord);
+      const toolAuthorization = createToolAuthorizationEvaluator({
+        model: resolvedModel, policy: toolPolicy, agentHome: this.resources.agentHome,
+        sandboxEnabled: this.resources.appConfig.agents.sandbox?.enabled === true,
+        resourceConstraints: this.resources.appConfig.agents.sandbox,
+        sessionManager: this.resources.sessionManager, currentTask: params.message, child: false,
+        hasApprovalCapability: true, getMode: getPermissionState, getUserAuthorization: userAuthorization.get,
+      });
 
       const result = await this.resources.agentRunner.run({
         requestId: params.requestId,
@@ -1434,6 +1472,8 @@ export class RuntimeApp {
         toolProjection: snapshot.tools,
         hookProjection: snapshot.hooks,
         toolPolicy,
+        toolAuthorization,
+        canRequestToolApproval,
         getSessionPermissionMode: () =>
           this.sessionPermissions.get(params.sessionId).mode,
         approvalCapability,
@@ -1468,6 +1508,7 @@ export class RuntimeApp {
         stopReason: result.stopReason,
         usage: result.usage,
         toolRounds: result.toolRounds,
+        ...(result.reviewer === undefined ? {} : { reviewer: result.reviewer }),
       };
     } finally {
       if (parentRecord && this.activeParentTurns.get(params.turnId) === parentRecord) {
@@ -1513,6 +1554,7 @@ export class RuntimeApp {
     );
 
     for (const item of claimed) {
+      this.activeParentTurns.get(turnId)?.appendUserAuthorization?.(item.message);
       const event: AgentEvent = {
         type: 'user_message_bound',
         messageId: item.originMessageId,

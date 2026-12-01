@@ -1,4 +1,10 @@
 export type {
+  ReviewerUsage,
+  ToolAuthorizationAssessment,
+  ToolAuthorizationEvaluationPort,
+  ValidatedToolAuthorizationCall,
+} from './authorization.js';
+export type {
   ApplicationToolPolicy,
   CanonicalToolResult,
   Tool,

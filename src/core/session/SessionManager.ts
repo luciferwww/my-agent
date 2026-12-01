@@ -97,6 +97,7 @@ export interface ToolExecutionAcceptedInput {
   readonly callId: string;
   readonly executionId: string;
   readonly toolName: string;
+  readonly authorization?: ToolExecutionAcceptedRecord['authorization'];
 }
 
 export type ToolExecutionTerminalInput = {
@@ -1367,11 +1368,12 @@ export class SessionManager {
 
   private projectToolHistory(
     block: Extract<SessionHistoryContentBlock, { type: 'tool_use' }>,
-    accepted: { executionId: string },
+    accepted: Pick<ToolExecutionAcceptedRecord, 'executionId' | 'authorization'>,
     terminal: Pick<ToolExecutionTerminalRecord, 'outcome' | 'content'> | undefined,
   ): SessionHistoryContentBlock {
     return {
       ...block, execution_id: accepted.executionId,
+      ...(accepted.authorization === undefined ? {} : { authorization: accepted.authorization }),
       ...(terminal === undefined ? {} : {
         status: terminal.outcome === 'success' ? 'success' as const
           : terminal.outcome === 'failed' ? 'error' as const : 'aborted' as const,

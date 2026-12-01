@@ -48,6 +48,7 @@ function move(offset: number): void {
     <div :key="selected.id" class="approval-deck-request" :data-approval-id="selected.id">
       <div class="approval-deck-source">{{ sources[selected.id] ?? 'Source unavailable' }}</div>
       <div class="tool-result-name">{{ selected.toolName }}</div>
+      <p v-if="selected.reason" class="approval-deck-reason">Why confirmation is needed: {{ selected.reason }}</p>
       <pre class="approval-deck-input">{{ prettyJson(selected.input) }}</pre>
     </div>
   </section>

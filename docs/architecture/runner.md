@@ -8,7 +8,7 @@
 
 ## 1. Boundary
 
-`src/core/runner/` is the Agent execution engine and owns `RunnerConfig` plus the Compaction leaf contract, immutable defaults, and semantic validation. For one Turn it consumes a resolved Provider-neutral invocation Port, immutable Tool and Hook projections, application Tool policy, and optional current-call approval capability. It joins [Session persistence](session.md), [Tool execution](tools.md), streaming Model invocation, context management, and steering into the conversation loop.
+`src/core/runner/` is the Agent execution engine and owns `RunnerConfig` plus the Compaction leaf contract, immutable defaults, and semantic validation. For one Turn it consumes a resolved Provider-neutral invocation Port, immutable Tool and Hook projections, application Tool policy, Runtime-composed asynchronous authorization and optional current-call approval capability. It joins [Session persistence](session.md), [Tool execution](tools.md), streaming Model invocation, context management, and steering into the conversation loop.
 
 Runner does not load configuration, read environment variables, discover or register Units, select Providers, infer Model facts, manage Channel transport, or own root request-tree admission. Those responsibilities belong to [Runtime](runtime.md), [Model Resolution](model-resolution.md), and [Channels](channels.md).
 
@@ -16,7 +16,14 @@ Runner does not load configuration, read environment variables, discover or regi
 
 Runtime supplies Session and request identity, normalized input, one Turn-bound `ResolvedModel`, immutable Tool/Hook projections, Tool policy, optional Approval/steering capabilities, optional `maxLlmCalls`, Compaction policy, and Abort signal. Runner neither calls configuration loaders nor reads `process.env`. Omitted `maxLlmCalls` means no Model-call count limit.
 
-`RunResult` contains final text, complete final Assistant blocks, stop reason, cumulative usage for completed Model calls, Tool-round count, and whether any Compaction retry occurred. Detailed Compaction statistics are events and persisted records rather than additional result fields.
+`RunResult` contains final text, complete final Assistant blocks, stop reason, total reported usage, Tool-round count, and whether any Compaction retry occurred. Optional Reviewer attempt/usage statistics are separate from the main `maxLlmCalls` counter and included in total usage. Detailed Compaction statistics remain events and persisted records.
+
+Authorization runs after Hook transformation and schema validation, before
+Framework submission. Captured effective input is used for execution and the
+existing tool_use event. Final Host authorization source travels through the
+accepted execution record and required history projections; missing legacy
+source remains unrecorded. Core does not import Tree-sitter or a concrete
+Provider for this evaluation.
 
 ## 3. Top-level lifecycle and recovery
 

@@ -4,6 +4,7 @@ import type {
   ExecutionOutcome,
   SupervisedToolExecute,
 } from '../../tools/execution.js';
+import type { ToolAuthorizationMetadata } from '../../approval/index.js';
 
 export interface AdmittedToolCall {
   readonly callId: string;
@@ -11,6 +12,7 @@ export interface AdmittedToolCall {
   readonly unitId: string;
   readonly input: Readonly<Record<string, unknown>>;
   readonly execute: SupervisedToolExecute;
+  readonly authorization?: ToolAuthorizationMetadata;
 }
 
 export interface TurnExecutionContext {

@@ -55,6 +55,7 @@ import {
 } from '../../core/subagent/index.js';
 import { SubagentExecutor } from '../../core/subagent/SubagentExecutor.js';
 import { createApplicationToolPolicy } from '../policy/tool-approval-policy.js';
+import { createToolAuthorizationEvaluator } from '../policy/smart-approval.js';
 import { createBuiltinLlmProviderUnit } from '../../builtins/providers/builtin/index.js';
 import { createMemoryToolsContribution } from '../../builtins/tools/memory/index.js';
 import { createTaskToolContribution } from '../../builtins/tools/task/index.js';
@@ -780,6 +781,17 @@ async function assembleLoadedRuntimeUnits(params: {
     getSkillsCatalog: async names => (await discoverSkills(options.agentHome)).entries
       .filter(entry => names.includes(entry.name)),
     executor,
+    createToolAuthorization: (execution, model, parent) => {
+      if (!parent.getPermissionState) throw new Error('Parent permission binding is unavailable.');
+      return createToolAuthorizationEvaluator({
+        model, policy: execution.toolPolicy, agentHome: resources.agentHome,
+        sandboxEnabled: resources.appConfig.agents.sandbox?.enabled === true,
+        resourceConstraints: resources.appConfig.agents.sandbox,
+        sessionManager: resources.sessionManager, currentTask: execution.message, child: true,
+        hasApprovalCapability: true, getMode: parent.getPermissionState,
+        getUserAuthorization: () => parent.getUserAuthorization?.(),
+      });
+    },
     onEvent: params.onAgentEvent,
   });
   loadedUnits.push(createLoadedRuntimeUnit({

@@ -9,6 +9,7 @@ import type {
   ReasoningPreference,
 } from '../model-invocation/index.js';
 import type { SubagentTerminalFailure, SubagentTerminalResult } from '../subagent/types.js';
+import type { ToolAuthorizationMetadata } from '../approval/index.js';
 
 // Session metadata stored in sessions.json.
 
@@ -112,6 +113,7 @@ export interface ToolExecutionAcceptedRecord extends TranscriptEntryBase {
   callId: string;
   executionId: string;
   toolName: string;
+  authorization?: ToolAuthorizationMetadata;
 }
 
 /** Immutable terminal fact for one accepted Tool invocation. */
@@ -222,6 +224,7 @@ export type SessionHistoryContentBlock =
       execution_id?: string;
       status?: import('../tools/types.js').ToolResultStatus;
       result_content?: string;
+      authorization?: ToolAuthorizationMetadata;
     };
 
 export interface SessionHistoryQuery {

@@ -678,7 +678,7 @@ export class CliChannel implements Channel {
       '    /session delete                              Delete the current Session',
       '  Permissions',
       '    /permission                                  Select a permission mode',
-      '    /permission manual|allow_all                 Set permission mode directly',
+      '    /permission manual|smart|allow_all           Set permission mode directly',
       '  Process control',
       '    Input                                        Available only while no Turn is running',
       '    Ctrl+C                                       Abort work; press twice to exit',
@@ -1089,13 +1089,18 @@ export class CliChannel implements Channel {
     const mode = input.slice('/permission'.length).trim();
     if (!mode) {
       const permission = capability.getPermissionMode(this.sessionId);
-      const result = await this.promptSelection<'manual' | 'allow_all'>(
+      const result = await this.promptSelection<'manual' | 'smart' | 'allow_all'>(
         'permission',
         [
           {
             value: 'manual',
             label: 'manual (individual approvals required)',
             current: permission.mode === 'manual',
+          },
+          {
+            value: 'smart',
+            label: 'smart (review Exec; retain other Tool permissions)',
+            current: permission.mode === 'smart',
           },
           {
             value: 'allow_all',
@@ -1109,7 +1114,7 @@ export class CliChannel implements Channel {
       }
       return true;
     }
-    if (mode !== 'manual' && mode !== 'allow_all') {
+    if (mode !== 'manual' && mode !== 'smart' && mode !== 'allow_all') {
       this.renderPermissionUsage();
       return true;
     }
@@ -1118,7 +1123,7 @@ export class CliChannel implements Channel {
   }
 
   private async applyPermissionMode(
-    mode: 'manual' | 'allow_all',
+    mode: 'manual' | 'smart' | 'allow_all',
     capability: ChatSessionCapability,
   ): Promise<void> {
     const sessionId = this.sessionId;
@@ -1145,12 +1150,14 @@ export class CliChannel implements Channel {
     this.output.write(cyan(
       `[permission] ${permission.mode === 'allow_all'
         ? 'allow_all (Allow all for this Session)'
+        : permission.mode === 'smart'
+        ? 'smart (review Exec; retain other Tool permissions)'
         : 'manual (individual approvals required)'}\n`,
     ));
   }
 
   private renderPermissionUsage(): void {
-    this.output.write(red('[permission error] usage: /permission | /permission manual | /permission allow_all\n'));
+    this.output.write(red('[permission error] usage: /permission | /permission manual | /permission smart | /permission allow_all\n'));
   }
 
   private async handleModelCommand(input: string): Promise<boolean> {
@@ -1519,7 +1526,7 @@ export class CliChannel implements Channel {
     return { selected: true, value: option.value };
   }
 
-  private isAcceptableRequest(request: ApprovalRequest): boolean {
+  private isAcceptableRequest(request: Pick<ApprovalRequest, 'originChannelId'>): boolean {
     return this.approvalEnabled
       && (request.originChannelId === undefined || request.originChannelId === this.id)
       && !!this.rl
@@ -1528,6 +1535,7 @@ export class CliChannel implements Channel {
 
   private makeInteractionAdapter(): ChannelInteractionTransport {
     return {
+      canAcceptApproval: (request) => this.isAcceptableRequest(request),
       sendInteractionRequest: (request) => {
         if (request.kind !== 'approval' || !this.isAcceptableRequest(request)) {
           return { status: 'unavailable', reason: 'delivery_failed' };

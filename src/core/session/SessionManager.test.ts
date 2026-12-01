@@ -320,6 +320,7 @@ describe('SessionManager transcript behavior', () => {
       callId: 'call-1',
       executionId: 'execution-1',
       toolName: 'demo',
+      authorization: { source: 'smart_reviewer' as const, reason: 'Reviewed current request' },
     };
 
     const [firstAcceptedId, duplicateAcceptedId] = await Promise.all([
@@ -356,7 +357,10 @@ describe('SessionManager transcript behavior', () => {
 
     const reloaded = new SessionManager(agentHome);
     expect(reloaded.getAsyncToolRecords(sessionId)).toEqual([
-      expect.objectContaining({ type: 'tool_execution_accepted', executionId: 'execution-1' }),
+      expect.objectContaining({
+        type: 'tool_execution_accepted', executionId: 'execution-1',
+        authorization: { source: 'smart_reviewer', reason: 'Reviewed current request' },
+      }),
       expect.objectContaining({ type: 'tool_execution_terminal', outcome: 'success' }),
       expect.objectContaining({
         type: 'host_task_completion',

@@ -557,6 +557,7 @@
       .approval-deck-navigation button { padding: 4px 10px; }
       .approval-deck-request { min-width: 0; }
       .approval-deck-source { margin: 6px 0; font-size: 11px; overflow-wrap: anywhere; }
+      .approval-deck-reason { margin: 6px 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
       .approval-deck-input {
         max-height: min(22vh, 180px); overflow: auto; margin: 8px 0 0;
         white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px;

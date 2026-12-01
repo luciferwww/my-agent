@@ -130,6 +130,7 @@ export interface RunTurnResult {
   content: PresentationContentBlock[];
   stopReason: string;
   usage: TokenUsage;
+  reviewer?: import('../core/tools/authorization.js').ReviewerUsage;
   toolRounds: number;
 }
 

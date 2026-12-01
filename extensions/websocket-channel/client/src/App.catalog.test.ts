@@ -101,11 +101,14 @@ async function prepareApprovalSession(models = [{ modelId: 'model', capabilities
   await selectSession('Root Session');
 }
 
-function approval(id: string, sessionId = 'root') {
-  receive({
-    type: 'approval_requested', id, sessionId, turnId: `turn-${id}`,
+function approval(id: string, sessionId = 'root', reason?: string) {
+  const request = {
+    id, sessionId, turnId: `turn-${id}`,
     callId: `call-${id}`, toolName: 'exec', input: { command: `echo ${id}` },
-  });
+    ...(reason === undefined ? {} : { reason }),
+  };
+  receive({ type: 'approval_requested', ...request });
+  return request;
 }
 
 const preferenceModels = ['alpha', 'beta'].map(modelId => ({
@@ -215,11 +218,18 @@ describe('approval composer mode', () => {
     textarea.value = 'Keep this draft';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     await togglePicker();
-    approval('a');
+    const request = approval('a', 'root', 'Original Smart reason');
     await nextTick();
     const composer = host.querySelector('.composer')!;
     const card = composer.querySelector('.approval-deck')!;
     expect(card).not.toBeNull();
+    expect(card.querySelector('.approval-deck-reason')?.textContent).toContain('Original Smart reason');
+    receive({
+      type: 'session_approvals', requestId: lastRequest('get_session_approvals').requestId,
+      approvals: [request],
+    });
+    await nextTick();
+    expect(composer.querySelector('.approval-deck-reason')?.textContent).toContain('Original Smart reason');
     expect(composer.querySelector('textarea')).toBeNull();
     expect(composer.querySelector('input[type="file"]')).toBeNull();
     expect(composer.querySelector('.composer-hint')).toBeNull();
@@ -236,6 +246,7 @@ describe('approval composer mode', () => {
     expect(host.querySelector('[data-approval-id]')?.getAttribute('data-approval-id')).toBe('a');
     button('.approval-deck-navigation button', 'Next approval').click();
     await nextTick();
+    expect(composer.querySelector('.approval-deck-reason')).toBeNull();
     button('.approval-actions button', 'Allow').click();
     expect(socket.send).toHaveBeenCalledWith({ type: 'approval_resolve', id: 'b', decision: 'allow' });
     receive({
@@ -257,6 +268,17 @@ describe('approval composer mode', () => {
     expect(composer.querySelector('textarea')?.value).toBe('Keep this draft');
     expect(composer.querySelector('input[type="file"]')).not.toBeNull();
     expect(host.querySelector<HTMLButtonElement>('.composer .model-picker-trigger')?.disabled).toBe(false);
+  });
+
+  it('does not present an approval with a malformed optional reason', async () => {
+    await prepareApprovalSession();
+    receive({
+      type: 'approval_requested', id: 'invalid', sessionId: 'root', turnId: 'turn-invalid',
+      callId: 'call-invalid', toolName: 'exec', input: {}, reason: 42,
+    });
+    await nextTick();
+    expect(host.querySelector('.approval-deck')).toBeNull();
+    expect(host.querySelector('.composer textarea')).not.toBeNull();
   });
 
   it('keeps session switching usable and scopes the replacement and disabled actions to pending approvals', async () => {

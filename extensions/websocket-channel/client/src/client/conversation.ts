@@ -27,6 +27,7 @@ export interface ConversationSegment {
   callId?: string;
   thinkingId?: string;
   executionId?: string;
+  authorization?: unknown;
   isError?: boolean;
   subagentSessionId?: string;
   subagentStatus?: 'running' | 'terminal';
@@ -96,6 +97,7 @@ export interface PendingApproval {
   readonly callId: string;
   readonly toolName: string;
   readonly input: unknown;
+  readonly reason?: string;
 }
 
 export interface AgentEvent {
@@ -113,6 +115,7 @@ export interface AgentEvent {
   readonly status?: string;
   readonly callId?: string;
   readonly executionId?: string;
+  readonly authorization?: unknown;
   readonly name?: string;
   readonly input?: unknown;
   readonly round?: number;
@@ -341,6 +344,8 @@ export function applyAgentEvent(
         break;
       }
       toolCall.executionId = event.executionId;
+      if (event.input !== undefined) toolCall.input = event.input;
+      if (event.authorization !== undefined) toolCall.authorization = event.authorization;
       toolCall.status = 'running';
       if (toolCall.approval) toolCall.approval.status = 'resolved';
       pushEvent('tool_use', event.name ?? '');

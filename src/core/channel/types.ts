@@ -73,6 +73,7 @@ export interface ApprovalInteractionRequest
   callId: string;
   toolName: string;
   input: Record<string, unknown>;
+  reason?: string;
 }
 
 export interface SelectInteractionRequest
@@ -117,6 +118,7 @@ export interface ApprovalRequest {
   callId: string;
   toolName: string;
   input: Record<string, unknown>;
+  reason?: string;
   sessionId: string;
   turnId: string;
   originChannelId?: string;
@@ -225,6 +227,7 @@ export interface ChannelRuntimeCapabilities {
 }
 
 export interface ChannelInteractionTransport {
+  canAcceptApproval?(request: Pick<ApprovalRequest, 'originChannelId'>): boolean;
   sendInteractionRequest(request: TurnInteractionRequest): ApprovalDeliveryResult;
   sendInteractionClosed(request: TurnInteractionRequest, result: ApprovalClosedResult): void;
   onInteractionResponse(handler: (response: TurnInteractionResponse) => void): void;
@@ -267,6 +270,7 @@ export interface ChannelContribution {
 }
 
 export interface ChannelRuntimeInteraction {
+  canAcceptApproval?(request: Pick<ApprovalRequest, 'originChannelId'>): boolean;
   sendInteractionRequest(request: TurnInteractionRequest): ApprovalDeliveryResult;
   sendInteractionClosed(request: TurnInteractionRequest, result: ApprovalClosedResult): void;
 }

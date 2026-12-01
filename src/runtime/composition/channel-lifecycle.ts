@@ -1,5 +1,6 @@
 import type {
   ApprovalClosedResult,
+  ApprovalRequest,
   ChannelCompletion,
   ChannelInstance,
   ChannelEventRouting,
@@ -321,6 +322,10 @@ function normalizeInteraction(
   instance: ChannelInstance,
 ): ChannelRuntimeInteraction {
   return Object.freeze({
+    ...(instance.interaction.canAcceptApproval === undefined ? {} : {
+      canAcceptApproval: (request: Pick<ApprovalRequest, 'originChannelId'>) =>
+        instance.interaction.canAcceptApproval!(request),
+    }),
     sendInteractionRequest: (request: TurnInteractionRequest) =>
       instance.interaction.sendInteractionRequest(request),
     sendInteractionClosed: (

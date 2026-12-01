@@ -7,7 +7,7 @@ These documents define durable contracts that must remain true across implementa
 
 ## Interaction and transport
 
-- [Approval Lifecycle](approval-lifecycle.md)
+- [Approval Lifecycle](approval-lifecycle.md) — implemented contract; finite Reviewer and bounded Windows/WebSocket Root owner validation accepted within the [Smart Exec authorization](approval-lifecycle.md#smart-exec-authorization) limits
 - [Attachments Support](attachments-support.md)
 - [Channel](channel.md), including [bundled WebSocket tool readability](channel.md#bundled-websocket-tool-readability)
 - [Multi-client User Messages](multi-client-user-messages.md)
@@ -16,10 +16,10 @@ These documents define durable contracts that must remain true across implementa
 
 - [Abort](abort.md)
 - [Runner Turn Flow](runner-turn-flow.md)
-- [Subagent](subagent.md)
+- [Subagent](subagent.md) — implemented contract; [Smart authorization context](subagent.md#smart-authorization-context) controlled/synthetic validation accepted, live Child owner workflow unverified
 - [Subagent Model Resolution](subagent-model-resolution.md)
 - [Agent Management](agent-management.md) — implemented, validated and owner-accepted discovery, sparse overrides, dynamic Tool policy and Settings
-- [Tools and Hooks](tools-and-hooks.md)
+- [Tools and Hooks](tools-and-hooks.md) — implemented [asynchronous authorization evaluation](tools-and-hooks.md#tool-authorization-evaluation) and source projections
 - [Sandbox Execution](sandbox-execution.md) — implemented native Windows/Linux MXC contract; recorded automated/manual scope validated
 
 ## Host, configuration, and composition

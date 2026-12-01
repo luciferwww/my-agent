@@ -1424,7 +1424,7 @@ describe('WebSocketChannel', () => {
         await expectMessage(client, {
           type: 'channel_error',
           code: 'INVALID_MESSAGE',
-          message: 'mode must be manual or allow_all.',
+          message: 'mode must be manual, smart or allow_all.',
         });
 
         client.send(JSON.stringify({
@@ -1795,10 +1795,13 @@ describe('WebSocketChannel', () => {
       turnId: 'turn-missing',
       originClientId: 'missing-client',
     };
+    expect(channel.interaction.canAcceptApproval?.({})).toBe(true);
+    expect(channel.interaction.canAcceptApproval?.({ originChannelId: 'cli' })).toBe(false);
     expect(channel.interaction.sendInteractionRequest(request)).toEqual({ status: 'accepted' });
     expect(channel.interaction.sendInteractionRequest({ ...request, originClientId: undefined })).toEqual({ status: 'accepted' });
     expect(channel.interaction.sendInteractionRequest({ ...request, originChannelId: 'cli' })).toEqual({ status: 'unavailable', reason: 'delivery_failed' });
     await channel.stop();
+    expect(channel.interaction.canAcceptApproval?.({})).toBe(false);
     expect(channel.interaction.sendInteractionRequest(request)).toEqual({ status: 'unavailable', reason: 'delivery_failed' });
   });
 
@@ -2125,6 +2128,7 @@ describe('WebSocketChannel', () => {
       callId: 'call-disconnect',
       toolName: 'write_file',
       input: {},
+      reason: 'Review could not authorize this call.',
       sessionId: 'main',
       turnId: 'turn-disconnect',
       originClientId: 'client-disconnect',
@@ -2141,6 +2145,7 @@ describe('WebSocketChannel', () => {
       turnId: 'turn-disconnect',
       toolName: 'write_file',
       input: {},
+      reason: 'Review could not authorize this call.',
     });
 
     client.close();

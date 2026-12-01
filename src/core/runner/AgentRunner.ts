@@ -97,6 +97,7 @@ interface AcceptedToolAdmission {
   readonly toolUse: ToolCall;
   readonly executionId: string;
   readonly effectiveInput: Record<string, unknown>;
+  readonly authorization?: import('../approval/index.js').ToolAuthorizationMetadata;
 }
 
 type ToolAdmission = ImmediateToolAdmission | AcceptedToolAdmission;
@@ -423,7 +424,7 @@ export class AgentRunner {
     while (true) {
       try {
         const result = await this.runAttempt(turnCtx, params, inputBudgetTokens, compaction);
-        const finalResult = this.toPublicRunResult(result, compacted);
+        const finalResult = this.withReviewerUsage(this.toPublicRunResult(result, compacted), params);
         this.emit(turnCtx, { type: 'run_end', result: finalResult });
         return finalResult;
       } catch (err) {
@@ -431,7 +432,7 @@ export class AgentRunner {
         // This catches cancellation concurrent with overflow and compaction.
         if (this.isAbortError(err, params.signal)) {
           this.logIfSwallowedByAbortFallback(err, params.sessionId);
-          const finalResult = this.toPublicRunResult(this.buildAbortedResult([]), compacted);
+          const finalResult = this.withReviewerUsage(this.toPublicRunResult(this.buildAbortedResult([]), compacted), params);
           this.emit(turnCtx, { type: 'run_end', result: finalResult });
           return finalResult;
         }
@@ -452,7 +453,7 @@ export class AgentRunner {
             // An abort during compaction returns cleanly under the section 4 contract.
             if (this.isAbortError(compactErr, params.signal)) {
               this.logIfSwallowedByAbortFallback(compactErr, params.sessionId);
-              const finalResult = this.toPublicRunResult(this.buildAbortedResult([]), compacted);
+              const finalResult = this.withReviewerUsage(this.toPublicRunResult(this.buildAbortedResult([]), compacted), params);
               this.emit(turnCtx, { type: 'run_end', result: finalResult });
               return finalResult;
             }
@@ -760,15 +761,13 @@ export class AgentRunner {
             toolFramework,
             (admission) => {
               if (admission.kind === 'accepted') {
-                const eventInput = admission.toolUse.input.state === 'ready'
-                  ? admission.toolUse.input.value
-                  : {};
                 this.emit(turnCtx, {
                   type: 'tool_use',
                   callId: admission.toolUse.callId,
                   executionId: admission.executionId,
                   name: admission.toolUse.name,
-                  input: eventInput,
+                  input: admission.effectiveInput,
+                  ...(admission.authorization === undefined ? {} : { authorization: admission.authorization }),
                 });
                 return;
               }
@@ -1367,6 +1366,19 @@ export class AgentRunner {
     };
   }
 
+  private withReviewerUsage(result: RunResult, params: RunParams): RunResult {
+    const reviewer = params.toolAuthorization?.getReviewerUsage();
+    if (!reviewer || reviewer.calls === 0) return result;
+    return {
+      ...result,
+      reviewer,
+      usage: {
+        inputTokens: result.usage.inputTokens + reviewer.usage.inputTokens,
+        outputTokens: result.usage.outputTokens + reviewer.usage.outputTokens,
+      },
+    };
+  }
+
   private async admitToolBatch(
     toolUses: readonly ToolCall[],
     params: RunParams,
@@ -1492,8 +1504,7 @@ export class AgentRunner {
     framework: AsyncToolExecutionFramework,
   ): Promise<ToolAdmission> {
     const { toolUse, resolvedTool } = prepared;
-    const effectiveInput = prepared.effectiveInput;
-    const validation = resolvedTool.validator.validate(effectiveInput);
+    const validation = resolvedTool.validator.validate(prepared.effectiveInput);
     if (!validation.valid) {
       const details = validation.errors
         .map((error) => `${error.instancePath || '/'} ${error.message}`)
@@ -1506,40 +1517,72 @@ export class AgentRunner {
           'invalid_input',
           `Invalid input for tool "${toolUse.name}": ${details}`,
         ),
-        effectiveInput,
+        effectiveInput: prepared.effectiveInput,
         implementationStarted: false,
       };
     }
-
-    const permissionMode = params.getSessionPermissionMode?.() ?? 'manual';
-    const policyDecision = params.toolPolicy.decide(
-      toolUse.name,
-      effectiveInput,
-      params.approvalCapability !== undefined,
-      permissionMode,
-    );
-    if (policyDecision === 'allow' && permissionMode === 'allow_all') {
-      logger.info('tool authorized by Session Allow All', {
-        sessionId: params.sessionId,
-        turnId: params.turnId,
-        toolName: toolUse.name,
+    let effectiveInput: Record<string, unknown>;
+    try {
+      effectiveInput = structuredClone(prepared.effectiveInput);
+    } catch {
+      logger.error('Tool input could not be captured for authorization', {
+        sessionId: params.sessionId, turnId: params.turnId, toolName: toolUse.name,
       });
-    }
-    if (policyDecision === 'deny') {
       return {
-        kind: 'immediate',
-        toolUse,
-        result: this.canonicalToolResult(
-          toolUse.callId,
-          'denied',
-          `Tool "${toolUse.name}" is denied by Application policy.`,
-        ),
-        effectiveInput,
-        implementationStarted: false,
+        kind: 'immediate', toolUse, effectiveInput: prepared.effectiveInput, implementationStarted: false,
+        result: this.canonicalToolResult(toolUse.callId, 'failed', 'Tool input could not be captured for authorization.'),
       };
     }
 
-    if (policyDecision === 'requires_approval') {
+    const rejected = (outcome: ToolResultOutcome, content: string): ImmediateToolAdmission => ({
+      kind: 'immediate', toolUse, effectiveInput, implementationStarted: false,
+      result: this.canonicalToolResult(toolUse.callId, outcome, content),
+    });
+    let authorization: import('../approval/index.js').ToolAuthorizationMetadata | undefined;
+    while (!authorization) {
+      if (turnSignal.aborted) return rejected('not_executed', 'Turn was aborted before Tool authorization.');
+      if (params.toolPolicy.isDenied(toolUse.name)) return rejected('denied', `Tool "${toolUse.name}" is denied by Application policy.`);
+      let assessment: import('../tools/authorization.js').ToolAuthorizationAssessment;
+      try {
+        if (params.toolAuthorization) {
+          assessment = await params.toolAuthorization.evaluate({
+            sessionId: params.sessionId, turnId: params.turnId, callId: toolUse.callId,
+            toolName: toolUse.name, unitId: resolvedTool.unitId, input: effectiveInput,
+          }, turnSignal);
+        } else {
+          const mode = params.getSessionPermissionMode?.() ?? 'manual';
+          if (mode === 'smart') return rejected('failed', 'Smart authorization capability is unavailable.');
+          const decision = params.toolPolicy.decide(toolUse.name, effectiveInput, params.approvalCapability !== undefined, mode);
+          const isCurrent = () => (params.getSessionPermissionMode?.() ?? 'manual') === mode;
+          assessment = decision === 'allow'
+            ? { kind: 'allow', authorization: { source: mode === 'allow_all' ? 'session_allow_all' : 'tool_policy' }, isCurrent }
+            : decision === 'requires_approval'
+              ? { kind: 'requires_approval', isCurrent }
+              : { kind: 'blocked', outcome: 'denied', reason: `Tool "${toolUse.name}" is denied by Application policy.`, isCurrent };
+        }
+      } catch (error) {
+        const aborted = this.isAbortError(error, turnSignal);
+        if (!aborted) logger.error('Tool authorization failed', { sessionId: params.sessionId, turnId: params.turnId, toolName: toolUse.name });
+        return rejected(aborted ? 'aborted' : 'failed', aborted ? 'Turn was aborted during authorization.' : 'Tool authorization failed.');
+      }
+      if (turnSignal.aborted) return rejected('not_executed', 'Turn was aborted during authorization.');
+      if (!assessment.isCurrent()) continue;
+      if (assessment.kind === 'blocked') return rejected(assessment.outcome, assessment.reason);
+      if (assessment.kind === 'allow') {
+        authorization = assessment.authorization;
+        break;
+      }
+      let approvalReason: string | undefined;
+      if (assessment.kind === 'review_failed' || assessment.kind === 'not_allowed') {
+        approvalReason = assessment.kind === 'review_failed' ? assessment.message : assessment.reason;
+        logger.info('Smart authorization needs user decision', {
+          sessionId: params.sessionId, turnId: params.turnId, callId: toolUse.callId, outcome: assessment.kind,
+        });
+        if (!params.approvalCapability || params.canRequestToolApproval?.() === false) {
+          return rejected(assessment.kind === 'review_failed' ? 'failed' : 'not_executed', approvalReason);
+        }
+      }
+      if (!params.approvalCapability) return rejected('unavailable', 'Tool requires user approval but no capability is available.');
       try {
         const approval = await params.approvalCapability!.request({
           callId: toolUse.callId,
@@ -1547,6 +1590,7 @@ export class AgentRunner {
           input: effectiveInput,
           sessionId: params.sessionId,
           turnId: params.turnId,
+          ...(approvalReason === undefined ? {} : { reason: approvalReason }),
         }, turnSignal);
         if (approval.outcome !== 'approved') {
           const outcome: ToolResultOutcome = approval.outcome === 'aborted'
@@ -1559,6 +1603,14 @@ export class AgentRunner {
           const reason = approval.outcome === 'failed'
             ? approval.message
             : approval.reason;
+          if (approval.outcome === 'unavailable'
+            && (assessment.kind === 'not_allowed' || assessment.kind === 'review_failed')) {
+            const reviewReason = assessment.kind === 'review_failed' ? assessment.message : assessment.reason;
+            return rejected(
+              assessment.kind === 'review_failed' ? 'failed' : 'not_executed',
+              `${reviewReason}\nUser approval unavailable: ${reason}.`,
+            );
+          }
           return {
             kind: 'immediate',
             toolUse,
@@ -1570,6 +1622,12 @@ export class AgentRunner {
             effectiveInput,
             implementationStarted: false,
           };
+        }
+        if ('source' in approval && approval.source === 'session_allow_all') {
+          if ((params.getSessionPermissionMode?.() ?? 'manual') !== 'allow_all') continue;
+          authorization = { source: 'session_allow_all' };
+        } else {
+          authorization = { source: 'user' };
         }
       } catch (error) {
         const outcome: ToolResultOutcome = this.isAbortError(error, turnSignal)
@@ -1610,6 +1668,7 @@ export class AgentRunner {
         unitId: resolvedTool.unitId,
         input: effectiveInput,
         execute: resolvedTool.execute,
+        authorization,
       }, {
         sessionId: params.sessionId,
         turnId: params.turnId,
@@ -1621,6 +1680,7 @@ export class AgentRunner {
         toolUse,
         executionId: receipt.executionId,
         effectiveInput,
+        authorization,
       };
     } catch (error) {
       if (!(error instanceof ToolExecutionUnavailableError)) throw error;

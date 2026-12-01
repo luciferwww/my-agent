@@ -1,10 +1,11 @@
 # Subagent Specification
 
 > Status: Stable Authority
-> Contract status: Implemented and Validated
-> Verified: 2026-11-11 (Agent discovery, policy capture and Settings); ancestor retention, recursive Parents and event routing verified 2026-11-04
+> Contract status: Implemented
+> Accepted: 2026-11-30
+> Validation status: Controlled Child checks and finite synthetic Reviewer context accepted; live Child owner workflow unverified
 > Authority: Stable base Subagent contract
-> Implemented amendment: [Agent Management](agent-management.md) owns profile
+> Related contract: [Agent Management](agent-management.md) owns profile
 > discovery, startup Context snapshots and subsequent-Turn Tool-policy updates.
 
 ## Scope
@@ -113,15 +114,60 @@ are sufficient; read-only Child APIs, lifecycle and TTL ownership are unchanged.
 LLM-call Tool groups are independent per source Session, including nested
 Children. Actual realtime call boundaries and marked Assistant History entries
 define groups, not round equality; groups default to expanded and completion
-does not collapse them. Overall Change closeout remains pending.
+does not collapse them.
 
 ## Tool policy
 
-An explicit Child allow list replaces the Parent allow list; Child deny adds to Parent deny. Depth capability can remove `task` regardless of profile policy. All Tool execution still follows [Tools and Hooks](tools-and-hooks.md).
+Shared/named policy capture is owned by [Agent Management](agent-management.md)
+and the profile contract above. Depth capability can remove `task` regardless
+of profile policy. All Tool execution follows [Tools and Hooks](tools-and-hooks.md).
 
 ## Acceptance scenarios
 
 Cover general-purpose and named profiles; partial Child context with Parent fallback; missing Child directory; unknown profile fallback; invalid profile; depth limit; blocking return; concurrent sibling execution; isolated Sessions; independent cancellation and cleanup; Parent Abort; normalized Child failures; distinct event correlation; and no detached work.
+
+## Smart authorization context
+
+The
+[Approval Lifecycle contract](approval-lifecycle.md#smart-exec-authorization)
+owns the common authorization behavior and budget.
+
+For Child Exec review, keep two separate current facts:
+
+- The Child current input is its direct task context, originating in the
+  Parent Agent's delegation. Its initial Turn message is normally this same
+  input; a user-role wire encoding does not make it new end-user authority.
+- Actual Root current user request and effective steering supply the user
+  authorization boundary through the existing Root/Parent relation, including
+  recursive Parents. Parent-authored permission claims cannot replace it.
+
+Both current facts are provided separately and cannot be displaced by the
+20-item/16KiB attached-history budget. Attached history belongs only to the
+Child's own Session; do not retrieve Root/other Session history or inherit
+Parent conversation/compaction/system/developer prompts.
+This authorization-only fact bridge does not change the Child main Agent's
+isolated prompt/history, profile context files, Transcript or model selection.
+It adds no cross-Session search, summary or independent source registry.
+
+Each Child Reviewer uses its own actual execution Turn ResolvedModel/
+InvocationPort, never the Root Model merely because user facts are shared.
+Root live mode remains shared as before. Root user/steering changes invalidate
+corresponding in-flight review; stale results do not launch execution.
+Missing necessary trusted authorization means no automatic release, not
+promotion of delegation text into a user request.
+
+Pass the Child's active execution signal and retain Parent/Framework-derived
+cancellation and existing lifetime limits. Do not add a Reviewer timeout,
+fake Tool activity or a separate pending mechanism. Human fallback uses the
+existing correlated route; records/events retain the actual Child identity
+and final authorization source. Started execution is not replayed or stopped
+retroactively because mode changed.
+
+Focused validation must distinguish direct Child task context from Root user
+authority even when both arrived in user-role messages; retain the current
+input with a full history window, keep own-Session-only history, and cover
+recursive binding, Root-context changes, cancellation and actual user/Allow
+All/Smart source projections without changing existing isolation.
 
 ## Related authority
 
