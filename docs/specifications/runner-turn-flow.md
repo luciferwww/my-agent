@@ -35,6 +35,11 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
 - Preflight failure does not persist current user input; current user text is excluded from Compaction input.
 - A failed attempt detaches its trailing user from the active in-memory branch; append-only JSONL remains unchanged.
 - `sanitizeSessionTail()` runs at attempt and Compaction entry; a trailing Tool Result is preserved because side effects may have occurred.
+- Already-claimed steering awaiting Model acceptance is preserved verbatim
+  through both predictive and Provider-overflow Compaction, along with its
+  preceding user turn and Tool exchange. Retry reuses its prepared Model-only
+  prompt without persisting that prompt, re-claiming input, or appending the older
+  initiating input after it.
 - Persistence metadata such as `abortMeta` is omitted from Provider history.
 - One Turn uses one Resolved Model binding through Tool rounds and Compaction retries; Runner never selects Providers or infers facts.
 - One Turn also uses one resolved reasoning policy. Runtime snapshots the
@@ -62,14 +67,24 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
   unavailable without running Hook, Approval, or Tool work, and return with
   `stopReason='max_llm_calls'`.
 - Nested and concurrent runs keep event correlation through explicit Turn context.
-- Complete Provider replay makes local token sizing unavailable rather than
-  falsely fitting at zero. Runner records a content-free warning and lets the
-  Provider enforce the first request; normalized overflow continues through the
-  existing bounded Compaction retry path.
+- Predictive budgeting includes System prompt, Tool definitions, and the actual
+  model-only current input. Before a continuation call, Runner may anchor an
+  unchanged request prefix to that attempt's reported input usage and estimate
+  only uncovered content. It does not substitute cumulative usage or blindly
+  add output/reasoning usage. Covered request changes invalidate the anchor;
+  retries and new Turns do not reuse it.
+- Complete Provider replay not covered by a valid usage anchor makes local token
+  sizing unavailable rather than falsely fitting at zero, both in preflight and
+  continuations. Runner records a content-free warning and lets the Provider
+  enforce the request; normalized overflow continues through the existing
+  bounded Compaction retry path.
+- Continuation budgeting runs only before another eligible Model call, after
+  steering injection and with no unsettled Framework work. A completed answer or
+  exhausted Model-call quota is not a reason to compact.
 
 ## Failure and events
 
-Only normalized context overflow enters bounded Compaction recovery. Other non-Abort failures become `AgentExecutionFailure` with accumulated Usage and are rethrown after an `error` event. Provider `stopReason: 'error'` remains a normal Runner result. Abort returns an aborted result rather than an execution error. There is no Runner-local drained steering buffer.
+Only normalized context overflow enters bounded Compaction recovery. Other non-Abort failures become `AgentExecutionFailure` with accumulated Usage and are rethrown after an `error` event. Provider `stopReason: 'error'` remains a normal Runner result. Abort returns an aborted result rather than an execution error. Runner does not drain unclaimed steering into a second queue; its Turn-local retry views refer only to already-claimed, persisted inputs.
 
 Events include run/model-call lifecycle, `thinking_start/delta/end`,
 call-correlated Tool requested/accepted/terminal presentation, Compaction,

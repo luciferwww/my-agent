@@ -141,7 +141,10 @@ describe('Built-in Protocol Clients', () => {
 
   it('encodes Anthropic Messages with its required limit and headers', async () => {
     const fetchImpl = vi.fn(async () => sse([
-      frame({ type: 'message_start', message: { usage: { input_tokens: 3 } } }),
+      frame({
+        type: 'message_start',
+        message: { usage: { input_tokens: 3, cache_creation_input_tokens: 7, cache_read_input_tokens: 11 } },
+      }),
       frame({ type: 'content_block_delta', delta: { type: 'text_delta', text: 'hi' } }),
       frame({
         type: 'message_delta',
@@ -159,7 +162,7 @@ describe('Built-in Protocol Clients', () => {
     await expect(client.chat(request)).resolves.toMatchObject({
       content: [{ type: 'text', text: 'hi' }],
       stopReason: 'end_turn',
-      usage: { inputTokens: 3, outputTokens: 2 },
+      usage: { inputTokens: 21, outputTokens: 2 },
     });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(vi.mocked(fetchImpl).mock.calls[0]?.[0]).toBe('https://example.test/api/messages');

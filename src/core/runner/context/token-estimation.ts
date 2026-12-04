@@ -1,13 +1,14 @@
 /**
  * Token 估算工具。
  *
- * 使用 chars/4 启发式估算（对英文约 80% 准确，对 CJK 偏低但安全方向）。
- * 乘以 SAFETY_MARGIN 补偿估算误差，确保不会因低估导致溢出。
+ * chars/4 is a heuristic, not a model tokenizer. The safety margin cannot
+ * guarantee a fit, especially for dense text, media, or opaque Provider replay.
  *
  * 参考 OpenClaw compaction.ts 中的 estimateTokens / SAFETY_MARGIN 设计。
  */
 
-import type { ChatMessage, ChatContentBlock } from '../../model-invocation/index.js';
+import type { ChatMessage, ChatContentBlock, ChatToolDefinition } from '../../model-invocation/index.js';
+import { renderExecutionAcceptedReceipt } from '../../model-invocation/index.js';
 
 // ── 常量 ────────────────────────────────────────────────────
 
@@ -47,6 +48,11 @@ function estimateBlockTokens(block: ChatContentBlock): number {
       }
     case 'tool_result':
       return estimateTextTokens(block.content);
+    case 'execution_accepted':
+      return estimateTextTokens(renderExecutionAcceptedReceipt({
+        status: 'accepted',
+        executionId: block.execution_id,
+      }));
     case 'image':
       return (
         Math.ceil(block.dimensions.width / ANTHROPIC_PATCH_SIZE) *
@@ -92,15 +98,16 @@ export function estimateMessageTokens(message: ChatMessage): number {
 }
 
 /**
- * 估算完整 prompt 的 token 数（system prompt + messages + 当前用户消息）。
+ * Estimate System prompt, Tool definitions, messages, and the pending input.
  *
  * currentPrompt 独立传入，不纳入 messages（不会被压缩），单独计入 token 估算。
  * 可传 string（纯文本消息）或 ChatContentBlock[]（含附件的多 block 消息）。
  * 返回值已乘以 SAFETY_MARGIN，可直接与 contextWindowTokens 比较。
  */
 export function estimatePromptTokens(params: {
-  messages: ChatMessage[];
+  messages: readonly ChatMessage[];
   systemPrompt?: string;
+  tools?: readonly ChatToolDefinition[];
   /** 当前用户消息：string 走旧路径；ChatContentBlock[] 逐 block 累加 */
   currentPrompt?: string | ChatContentBlock[];
 }): number {
@@ -109,6 +116,10 @@ export function estimatePromptTokens(params: {
   // system prompt
   if (params.systemPrompt) {
     rawTokens += estimateTextTokens(params.systemPrompt);
+  }
+
+  for (const tool of params.tools ?? []) {
+    rawTokens += estimateTextTokens(JSON.stringify(tool));
   }
 
   // messages

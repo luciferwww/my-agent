@@ -90,11 +90,18 @@ export class AnthropicMessagesClient implements ModelInvocationPort {
             const message = asRecord(event.message);
             const startUsage = asRecord(message?.usage);
             if (startUsage?.input_tokens !== undefined) {
+              const inputTokens = readNonNegativeInteger(startUsage.input_tokens, 'Anthropic usage.input_tokens');
+              const cacheCreation = startUsage.cache_creation_input_tokens === undefined
+                ? 0
+                : readNonNegativeInteger(startUsage.cache_creation_input_tokens, 'Anthropic usage.cache_creation_input_tokens');
+              const cacheRead = startUsage.cache_read_input_tokens === undefined
+                ? 0
+                : readNonNegativeInteger(startUsage.cache_read_input_tokens, 'Anthropic usage.cache_read_input_tokens');
               usage = {
                 ...usage,
                 inputTokens: readNonNegativeInteger(
-                  startUsage.input_tokens,
-                  'Anthropic usage.input_tokens',
+                  inputTokens + cacheCreation + cacheRead,
+                  'Anthropic total input tokens',
                 ),
               };
             }

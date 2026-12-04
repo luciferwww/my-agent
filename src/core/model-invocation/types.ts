@@ -148,6 +148,7 @@ export interface ModelInvocationRequest {
 }
 
 export interface TokenUsage {
+  /** Total request input, including cached input; not cumulative Session usage. */
   inputTokens: number;
   outputTokens: number;
 }

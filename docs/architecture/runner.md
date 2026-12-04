@@ -41,13 +41,13 @@ Each `runAttempt()` performs these steps before Model invocation:
 1. If the active Session branch ends in an isolated `user` message from a failed attempt, `sanitizeSessionTail()` branches back to its parent and emits `session_tail_sanitized`.
 2. Lifecycle recovery reconstructs accepted ownership, terminal facts, and trusted Host completions. A terminal without Host delivery is delivered once; an accepted execution without a terminal becomes `outcome_unknown` and is never replayed. Only Tool Uses with no accepted ownership receive synthetic unavailable pairing.
 3. Runner reloads the current Session branch and applies Layer 1 in-memory Tool Result pruning.
-4. Layer 2 estimates System prompt, history, and the current prompt separately.
+4. Layer 2 estimates System prompt, Tool definitions, history, and the current prompt separately.
 5. If Tool-only reduction can cover overflow, Layer 1.5 aggregate pruning runs; if summary Compaction is required, preflight throws before persisting the current message.
 6. After preflight succeeds, Runner persists the original `message` and appends
    `userPrompt ?? message` to the in-memory Model input. The optional prompt is
    also used for current-input budgeting, but is never saved as message content.
 
-This delayed append keeps the current prompt out of summary input and prevents preemptive retries from duplicating it. Overflow later in an attempt can leave a trailing user; `compactHistory()` and the next attempt sanitize it before loading and re-appending.
+This delayed append keeps the initiating prompt out of summary input and prevents preemptive retries from duplicating it. Overflow later in an attempt can leave a trailing user; `compactHistory()` and the next attempt sanitize it before loading and re-appending, except for already-claimed steering awaiting Model acceptance.
 
 ### 4.1 Tail sanitation
 
@@ -77,8 +77,10 @@ before `run_start`, without mutating caller parameters. The same initial-input
 identity is reused by every compaction attempt, including Child and direct
 execution; future Agent kinds use this same contract. No synthetic
 `user_message` event is emitted for retry or for inputs without Channel intake.
-Each post-preflight attempt still appends its own Transcript entry, while
+An attempt replaying the initiating input appends its own Transcript entry, while
 sanitation removes the earlier trailing input from the source active branch.
+A retry with unaccepted steering instead resumes that persisted input without
+appending the older initiating input after it.
 
 For a real Model response, Runner also persists the call's zero-based round as
 top-level `llmRound` on both normal and abort-partial Assistant records.
@@ -95,8 +97,13 @@ Steering is read after every completed loop iteration, not only Tool-producing o
 
 Steering preparation preserves original `content` for Session storage and may
 add a model-only `userPrompt`. Both injection paths append that prompt to the
-running Model conversation without persisting it. Later history loading reads
-the original messages; it neither persists nor regenerates prompt sections.
+running Model conversation without persisting it. Until a Model call accepts the
+input, a Turn-local map keyed by Transcript entry ID protects it from tail
+sanitation and summary replacement, and preserves its prepared Model view across
+Compaction retries without claiming or preparing it again. The retained range
+also includes the preceding user turn to protect its Tool exchange. After
+acceptance, ordinary history loading reads the original messages; it neither
+persists nor regenerates prompt sections.
 
 ## 6. Tool and Hook semantics
 
@@ -115,7 +122,30 @@ directly. The resolved limit is passed to normal and summary-Compaction model
 calls. Budgeting runs before current-message persistence; only summary
 Compaction makes another Model call.
 
-A `ContextOverflowError` can come from preflight (`preemptive`), the inner 90% threshold (`overflow`), or a Provider-neutral invocation Port that canonicalizes a Provider context overflow. Other Provider failures are not treated as context overflow.
+Preflight uses the full input budget. Continuations use the existing 90% input
+threshold, but check only before another Model call, after steering has been
+included, and never while the Framework has unsettled work. A completed answer
+or exhausted Model-call quota does not trigger a speculative Compaction.
+
+Within an attempt, Runner captures the actual logical request before invocation.
+Positive reported input usage anchors that request; only appended content is
+estimated, with the safety margin applied to that increment rather than to
+already measured input. Output usage is not blindly added: the next request may
+replay a different amount of reasoning. Covered System/Tool definitions are not
+counted twice. Anthropic input accounting includes cache creation and cache reads.
+
+The anchor is invalidated if covered messages, replay source, System prompt, or
+Tool definitions change. It is local to the attempt and Turn-bound Model; retry,
+Compaction, and a new Turn start without it. Persisted invocation usage alone is
+not reused because it lacks the corresponding request snapshot. Missing/zero
+input usage falls back to heuristic estimation. Complete Thinking not covered by
+a valid anchor makes the estimate unavailable, including in continuations;
+Runner logs that condition and defers acceptance to the Provider. These remain
+budget predictions, not exact tokenizer counts.
+
+A `ContextOverflowError` can come from predictive budgeting (`preemptive`) or a
+Provider-neutral invocation Port that canonicalizes a Provider context overflow.
+Other Provider failures are not treated as context overflow.
 
 ## 8. Compaction
 

@@ -7,7 +7,7 @@
  * - compact:                   需要触发 LLM 摘要压缩（Layer 3）
  */
 
-import type { ChatMessage, ChatContentBlock } from '../../model-invocation/index.js';
+import type { ChatMessage, ChatContentBlock, ChatToolDefinition } from '../../model-invocation/index.js';
 import type { CompactionConfig } from '../compaction-config.js';
 import {
   containsUnestimableReplayState,
@@ -30,20 +30,39 @@ export type ContextBudgetRoute =
   | 'fits'                       // 不需要任何处理
   | 'truncate_tool_results_only' // 聚合裁剪（Layer 1.5）可覆盖溢出，无需 LLM
   | 'compact'                    // 需要 LLM 摘要压缩（Layer 3）
-  | 'unavailable';               // Provider replay token cost cannot be estimated by Core
+  | 'unavailable';               // Uncovered Provider replay cannot be sized by Core
 
 /** 预算检查结果 */
 export interface ContextBudgetResult {
   /** 路由策略 */
   route: ContextBudgetRoute;
-  /** 估算的 prompt token 数（已含安全边际）；unavailable 时仅为可估算部分的下界 */
+  /** Observed input plus estimated growth, or a full heuristic; incomplete when unavailable. */
   estimatedTokens: number;
+  estimateSource: 'usage' | 'heuristic';
   /** 可用 token 预算（contextWindow - reserve） */
   availableTokens: number;
   /** 溢出 token 数（0 表示未溢出） */
   overflowTokens: number;
   /** 聚合裁剪可释放的最大字符数 */
   reducibleChars: number;
+}
+
+export function capturePromptSnapshot(params: {
+  messages: readonly ChatMessage[];
+  systemPrompt?: string;
+  tools?: readonly ChatToolDefinition[];
+}) {
+  return {
+    systemPrompt: params.systemPrompt,
+    tools: JSON.stringify(params.tools ?? []),
+    messages: params.messages.map((message) =>
+      JSON.stringify([message.role, message.origin, message.content, message.invocation?.source])),
+  };
+}
+
+export interface PromptUsageAnchor {
+  readonly prompt: ReturnType<typeof capturePromptSnapshot>;
+  readonly inputTokens: number;
 }
 
 // ── 内部函数 ─────────────────────────────────────────────────
@@ -91,7 +110,7 @@ function estimateToolResultReductionPotential(
 // ── 公共 API ────────────────────────────────────────────────
 
 /**
- * 检查当前 messages + systemPrompt 是否超出上下文预算，并决定路由策略。
+ * Check System, Tool definitions, history, and pending input against the budget.
  *
  * 路由逻辑：
  *   1. overflowTokens == 0                    → fits
@@ -117,14 +136,35 @@ export function checkContextBudget(params: {
   /** 历史消息（不含当前用户消息，已经过 Layer 1 裁剪） */
   messages: ChatMessage[];
   systemPrompt?: string;
+  tools?: readonly ChatToolDefinition[];
+  usageAnchor?: PromptUsageAnchor;
   /** 当前用户消息：string 或多 block 数组（含附件场景）；独立传入，显式计入 token 估算，不会被压缩 */
   currentPrompt?: string | ChatContentBlock[];
   inputBudgetTokens: number;
   config: Pick<CompactionConfig, 'toolResultHeadChars' | 'toolResultTailChars'>;
 }): ContextBudgetResult {
-  const { messages, systemPrompt, currentPrompt, inputBudgetTokens, config } = params;
+  const { messages, systemPrompt, tools, currentPrompt, inputBudgetTokens, config, usageAnchor } = params;
 
-  const estimatedTokens = estimatePromptTokens({ messages, systemPrompt, currentPrompt });
+  let measuredTokens = 0;
+  let uncoveredMessages = messages;
+  if (usageAnchor && Number.isSafeInteger(usageAnchor.inputTokens) && usageAnchor.inputTokens > 0) {
+    const snapshot = capturePromptSnapshot(params);
+    const previous = usageAnchor.prompt;
+    if (
+      previous.systemPrompt === snapshot.systemPrompt
+      && previous.tools === snapshot.tools
+      && previous.messages.length <= snapshot.messages.length
+      && previous.messages.every((message, index) => message === snapshot.messages[index])
+    ) {
+      measuredTokens = usageAnchor.inputTokens;
+      uncoveredMessages = messages.slice(previous.messages.length);
+    }
+  }
+  // Input usage covers only the request, not the response that followed it.
+  const estimateSource = measuredTokens > 0 ? 'usage' : 'heuristic';
+  const estimatedTokens = measuredTokens > 0
+    ? measuredTokens + estimatePromptTokens({ messages: uncoveredMessages, currentPrompt })
+    : estimatePromptTokens({ messages, systemPrompt, tools, currentPrompt });
 
   const availableTokens = Math.max(0, inputBudgetTokens);
   const overflowTokens = Math.max(0, estimatedTokens - availableTokens);
@@ -137,7 +177,10 @@ export function checkContextBudget(params: {
 
   let route: ContextBudgetRoute;
 
-  if (containsUnestimableReplayState(messages)) {
+  const pendingMessages: ChatMessage[] = currentPrompt === undefined
+    ? uncoveredMessages
+    : [...uncoveredMessages, { role: 'user', content: currentPrompt }];
+  if (containsUnestimableReplayState(pendingMessages)) {
     route = 'unavailable';
   } else if (overflowTokens === 0) {
     route = 'fits';
@@ -151,5 +194,5 @@ export function checkContextBudget(params: {
     route = reducibleChars >= truncateOnlyThreshold ? 'truncate_tool_results_only' : 'compact';
   }
 
-  return { route, estimatedTokens, availableTokens, overflowTokens, reducibleChars };
+  return { route, estimatedTokens, estimateSource, availableTokens, overflowTokens, reducibleChars };
 }
