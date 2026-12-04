@@ -21,7 +21,7 @@ AF-01 through AF-07 and production Slices 1–6 are complete. Source Layout Conv
 | Runtime/Runner/Session/Channel/Tool ownership and execution contracts | [ADR-001](../../../decisions/adr-001-tool-result-closure-and-recovery.md), [ADR-002](../../../decisions/adr-002-context-budgeting-and-compaction-recovery.md), stable Specifications, and the corresponding Current Architecture topic pages |
 | Legacy and Compatibility exit | [ADR-006](../../../decisions/adr-006-legacy-and-compatibility-exit.md), [Development Workflow](../../../governance/development-workflow.md), and the archived [Slice 6 closeout](../slice-6-closeout/specification.md) |
 | Builtin source ownership | [ADR-007](../../../decisions/adr-007-builtin-capability-source-ownership.md) and Current Architecture |
-| Deferred Subagent concurrency/evolution | [Deferred Subagent Concurrency](../../../deferred/subagent-concurrency.md) and [Deferred Subagent Evolution](../../../deferred/subagent-evolution.md); neither authorizes implementation |
+| Remaining Subagent coordination options | The former inputs are merged into the [candidate checklist](../../../deferred/README.md#候选方向); current sibling concurrency is delivered, while batch/scope and advanced lifecycle choices remain non-authorizing inputs |
 
 The Host boundary remains stable only at the ownership level: Runtime library code never calls `process.exit()`, while the Host owns process-level signal and exit policy and does not become Domain authority. Current signal counts, exit codes, and Host deadlines are implementation facts, deliberately unfrozen by ADR-005 rather than stable contract.
 

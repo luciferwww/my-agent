@@ -93,4 +93,11 @@ Changes touching these constraints require focused contract/integration tests, d
 
 ## Open/deferred boundaries
 
-Provider Catalog C4 and Slice 6 are accepted archived Changes. Subagent parallel/background/detached models remain deferred through [Subagent Concurrency](../../../deferred/subagent-concurrency.md) and [Subagent Evolution](../../../deferred/subagent-evolution.md). Marketplace/package SDK, watcher-driven hot reload, process isolation, arbitrary multi-generation replacement, generic DI, and distributed orchestration require a new accepted design; this archived record does not authorize them.
+Provider Catalog C4 and Slice 6 are accepted archived Changes. Independent sibling
+Subagent concurrency has since been delivered; its current contract belongs to
+[Subagent](../../../specifications/subagent.md). Remaining batch/scope,
+background/detached and advanced lifecycle options are combined in the
+[candidate checklist](../../../deferred/README.md#候选方向), not authorized work.
+Marketplace/package SDK, watcher-driven hot reload, process isolation, arbitrary
+multi-generation replacement, generic DI and distributed orchestration require
+a new accepted design; this archived record does not authorize them.

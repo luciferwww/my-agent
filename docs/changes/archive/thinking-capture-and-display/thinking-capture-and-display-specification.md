@@ -20,7 +20,7 @@
 - 保存并回放实际上游返回的完整Responses reasoning item或Chat消息级状态；可读展示与opaque回放分开。
 - 不做生成开关、effort/budget设置、服务端conversation、previous_response_id缓存、任意跨账户迁移、耗时持久化或通用Replay Registry。
 - 不将Thinking拼进UserPromptBuilder的用户文本，不依赖Client私有的跨调用缓存恢复历史。
-- Anthropic thinking/signature/redacted及严格prefix方案暂缓，实验保留在[validation §5](validation.md#5-目标方案spike2026-09-30)，候选边界提炼至[Deferred](../../../deferred/README.md#anthropic-thinking-replay)，不作为本阶段通用约束或验收阻塞。
+- Anthropic thinking/signature/redacted及严格prefix方案暂缓，实验保留在[validation §5](validation.md#5-目标方案spike2026-09-30)，候选边界提炼至[Deferred候选清单](../../../deferred/README.md#候选方向)，不作为本阶段通用约束或验收阻塞。
 - 本期保持现有Responses请求策略：不新增`store`、`include`、`reasoning.summary`或服务端关联参数。被动保留实际返回的状态，不承诺能恢复上游未返回或已失效的状态。增加主动获取密文的策略须单独评审，不能以隐藏重试实现。
 
 这里的`<think>`来自本机Ollama 0.20.7运行已安装的`deepseek-r1:7b`时返回的普通回答文本，不是本项目定义的块，也不是5000端口网关的结构化字段；具体字段位置见[§7.6](#76-真实验证路径澄清)。
