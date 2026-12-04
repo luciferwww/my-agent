@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SettingsRequests, agentPolicySettings, executionPolicySettings, credentialDraft, SAVED_CREDENTIAL_MASK, modelDraft, modelSettings, parseSection, settingsProviders, settingsTools } from './settings';
+import { SettingsRequests, agentPolicySettings, executionPolicySettings, sandboxPolicySettings, credentialDraft, SAVED_CREDENTIAL_MASK, modelDraft, modelSettings, parseSection, settingsProviders, settingsTools } from './settings';
 
 afterEach(() => vi.useRealTimers());
 
@@ -10,6 +10,33 @@ describe('Settings client', () => {
     defaults: { steeringEnabled: false, maxSubagentDepth: 1 },
     resolvedSettings: { steeringEnabled: false, maxSubagentDepth: 1 },
   };
+
+  it('parses separate saved/startup Sandbox settings and serializes path lists without changing path spellings', () => {
+    const settings = { enabled: false, network: 'none', read: [], write: [], deny: [] };
+    const sandbox = {
+      id: 'agents:sandbox', kind: 'sandbox', revision: 'sandbox-revision', restartRequired: true,
+      settings, appliedSettings: { ...settings, enabled: true, network: 'outbound' },
+      platform: 'linux', form: { credentials: {} },
+    };
+    expect(parseSection(sandbox)).toMatchObject({
+      settings, sandbox: { applied: sandbox.appliedSettings, platform: 'linux' },
+    });
+    expect(sandboxPolicySettings({
+      enabled: true, network: 'outbound', read: 'C:\\read only\r\n\n/data',
+      write: '/work', deny: '',
+    })).toEqual({
+      enabled: true, network: 'outbound', read: ['C:\\read only', '/data'],
+      write: ['/work'], deny: [],
+    });
+    const saved = { enabled: false, network: 'none' as const, read: ['/reference\n/part'], write: [], deny: [] };
+    const draft = { enabled: true, network: 'outbound' as const, read: saved.read.join('\n'), write: '', deny: '' };
+    expect(sandboxPolicySettings(draft, saved).read).toEqual(saved.read);
+    expect(() => sandboxPolicySettings({ ...draft, read: '/changed' }, saved)).toThrow('line breaks');
+    for (const patch of [
+      { kind: 'extension' }, { appliedSettings: undefined }, { platform: false },
+      { settings: { ...settings, network: 'all' } }, { settings: { ...settings, deny: 'not-a-list' } },
+    ]) expect(() => parseSection({ ...sandbox, ...patch })).toThrow();
+  });
 
   it('parses Memory enablement and rejects extra fields or invalid values', () => {
     const memory = {
@@ -55,28 +82,27 @@ describe('Settings client', () => {
     expect(() => executionPolicySettings(draft)).toThrow();
   });
 
-  it('parses read-only Agent views and preserves explicit empty allow and untouched sparse tools', () => {
+  it('parses read-only Agent views, preserves sparse deny and explicitly rejects retired allow', () => {
     const raw = {
       id: 'agent:reviewer', revision: 'revision', kind: 'agent', restartRequired: false,
       enabled: true, definitionAvailable: true, model: { providerId: 'relay', modelId: 'opaque/model' },
-      form: { credentials: {} }, settings: { tools: { allow: [], deny: [] } },
+      form: { credentials: {} }, settings: { tools: { deny: [] } },
       contextFiles: [], instructionFiles: [], metadata: { description: 'Review code' },
-      missingFiles: ['SOUL.md'], sharedAllow: ['read_file'], sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
+      missingFiles: ['SOUL.md'], sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
     };
     const section = parseSection(raw);
     expect(section.agent).toMatchObject({
       builtIn: false, enabled: true, missingFiles: ['SOUL.md'],
-      sharedAllow: ['read_file'], sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
+      sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
       model: { providerId: 'relay', modelId: 'opaque/model' },
     });
-    expect(agentPolicySettings(section, { enabled: true, allowMode: 'explicit', allow: '', deny: '' }))
+    expect(agentPolicySettings(section, { enabled: true, deny: '' }))
       .toEqual(raw.settings);
     expect(agentPolicySettings(parseSection({ ...raw, settings: {} }), {
-      enabled: true, allowMode: 'inherit', allow: '', deny: '',
+      enabled: true, deny: '',
     })).toEqual({});
     expect(() => parseSection({ ...raw, sharedDeny: [false] })).toThrow();
-    expect(() => parseSection({ ...raw, sharedAllow: undefined })).toThrow();
-    expect(() => parseSection({ ...raw, sharedAllow: [false] })).toThrow();
+    expect(() => parseSection({ ...raw, settings: { tools: { allow: [] } } })).toThrow(/allow/i);
     expect(() => parseSection({ ...raw, sharedDeniedTools: [false] })).toThrow();
     expect(() => parseSection({ ...raw, instructionFiles: [{}] })).toThrow();
     expect(() => parseSection({ ...raw, settings: { tools: { allow: 'exec' } } })).toThrow();

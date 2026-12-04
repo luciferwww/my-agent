@@ -1,3 +1,29 @@
+export {
+  captureToolAuthorizationRequest,
+  TOOL_AUTHORIZATION_REQUEST_SCHEMA,
+  ToolAuthorizationError,
+} from './operation-authorization.js';
+export type {
+  AuthorizationResult,
+  AuthorizationSource,
+  ExecAuthorizationOperation,
+  FileWriteChange,
+  ReadAuthorizationOperation,
+  ReadTarget,
+  ToolAuthorizationErrorCode,
+  ToolAuthorizationOperation,
+  ToolAuthorizationRequest,
+  ToolCallAuthorizationOperation,
+  WebFetchAuthorizationOperation,
+  WriteAuthorizationOperation,
+} from './operation-authorization.js';
+export type {
+  ReviewerUsage,
+  ToolAuthorizationAssessment,
+  ToolAuthorizationEvaluationPort,
+  ToolAuthorizationPort,
+  ValidatedToolAuthorizationCall,
+} from './authorization.js';
 export type {
   ApplicationToolPolicy,
   CanonicalToolResult,
@@ -10,7 +36,6 @@ export type {
   ToolExecutionContext,
   ToolExecutionOutput,
   ToolDefinition,
-  ToolPolicyDecision,
 } from './types.js';
 export {
   MAX_TOOL_EXECUTION_SLOTS,

@@ -1,21 +1,7 @@
-# Evidence
+# 最终验收证据
 
-> Status: Evidence Index
-> Authority: Non-authoritative observations and accepted execution records
+这里只保留最终交付的必要验收记录，不作为当前架构或契约。
 
-Evidence records what was observed under bounded conditions. It cannot override [Current Architecture](../architecture/README.md), [Decisions](../decisions/README.md), stable [Specifications](../specifications/README.md), source, or tests.
+- [Smart Approval](approval/README.md)：首版已按有限范围验收；先看结论、已验证内容和限制，需要追查时再看原始JSON。
 
-## Capability snapshot
-
-- [Capability Summary — 2026-09-09](capability-summary-2026-09-09.md)
-
-## Foundation
-
-- [AF-07 Decision Closeout](foundation/af-07-decision-closeout.md)
-
-## Spikes
-
-- [AF-05 Provider/Model Resolution](spikes/af-05-provider-model-resolution.md)
-- [AF-06 Extension Framework](spikes/af-06-extension-framework.md)
-- [Copilot Relay Responses](spikes/copilot-relay-responses.md)
-- [Extension Acquisition Readiness](spikes/extension-acquisition-readiness.md)
+早期模型选型数据、旧Spike摘要和历史能力快照不再放在这里，必要时从Git历史读取。

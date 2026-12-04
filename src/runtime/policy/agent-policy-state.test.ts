@@ -46,7 +46,7 @@ describe('applied Agent policies', () => {
       agents: {
         memory: resolveMemoryConfig(),
         steeringEnabled: false, maxSubagentDepth: 3,
-        defaults: { ...createDefaultAgentConfig(), tools: { allow: ['read_file'], deny: ['write_file'] } },
+        defaults: { ...createDefaultAgentConfig(), tools: { deny: ['write_file'] } },
         list: [
           { id: 'reviewer', tools: { deny: ['exec'] } },
           { id: 'missing', enabled: false },
@@ -83,11 +83,11 @@ describe('applied Agent policies', () => {
     expect(original.rootSkills).toEqual([]);
     await f.update('agent:reviewer', { skills: [] });
     expect(f.policies.capture().agents.list.find(entry => entry.id === 'reviewer')?.skills).toEqual([]);
-    await f.update('agents:defaults', { tools: { allow: ['read_file'] } });
+    await f.update('agents:defaults', { tools: { deny: ['exec'] } });
     expect(f.policies.capture().rootSkills).toEqual(['review']);
     await f.update('agents:skills', {});
     expect(f.policies.capture().rootSkills).toEqual([]);
-    expect(f.policies.capture().agents.defaults.tools.allow).toEqual(['read_file']);
+    expect(f.policies.capture().agents.defaults.tools.deny).toEqual(['exec']);
     const restarted = await loadAgentConfig({ agentHome: home });
     expect(restarted.application.agents.defaults.skills).toEqual([]);
     expect(restarted.application.agents.list.find(entry => entry.id === 'reviewer')?.skills).toEqual([]);
@@ -119,11 +119,11 @@ describe('applied Agent policies', () => {
     expect(f.policies.capture()).not.toBe(original);
     expect(original.agents).toMatchObject({ steeringEnabled: true, maxSubagentDepth: 1 });
     expect(original.rootToolPolicy.isDenied('task')).toBe(false);
-    await f.update('agents:defaults', { tools: { allow: ['read_file'], deny: ['exec'] } });
+    await f.update('agents:defaults', { tools: { deny: ['exec'] } });
     const applied = f.policies.capture();
     expect(applied.agents).toMatchObject({ steeringEnabled: false, maxSubagentDepth: 0, maxLlmCallsPerTurn: 2 });
     expect(applied.rootToolPolicy.isDenied('task')).toBe(true);
-    expect(applied.profiles.get('general-purpose')?.tools).toEqual({ allow: ['read_file'], deny: ['exec'] });
+    expect(applied.profiles.get('general-purpose')?.tools).toEqual({ deny: ['exec'] });
     await f.update('agents:execution', {});
     expect(f.policies.capture()).not.toBe(applied);
     expect(f.policies.capture().agents).toMatchObject({ steeringEnabled: true, maxSubagentDepth: 1 });
@@ -131,7 +131,7 @@ describe('applied Agent policies', () => {
     expect(applied.agents).toMatchObject({ steeringEnabled: false, maxSubagentDepth: 0, maxLlmCallsPerTurn: 2 });
     expect(section(await f.load(), 'agents:execution')['restartRequired']).toBe(false);
     const restarted = await loadAgentConfig({ agentHome: home });
-    expect(restarted.application.agents.defaults.tools).toEqual({ allow: ['read_file'], deny: ['exec'] });
+    expect(restarted.application.agents.defaults.tools).toEqual({ deny: ['exec'] });
   });
 
   it('uses shared defaults plus only the selected Agent override, including the permanent fallback', () => {
@@ -139,9 +139,9 @@ describe('applied Agent policies', () => {
     const snapshot = policies.capture();
     expect([...snapshot.profiles.keys()]).toEqual(['general-purpose', 'reviewer', 'researcher']);
     expect(snapshot.disabledIds.has('missing')).toBe(true);
-    expect(snapshot.profiles.get('reviewer')?.tools).toEqual({ allow: ['read_file'], deny: ['write_file', 'exec'] });
-    expect(snapshot.profiles.get('researcher')?.tools).toEqual({ allow: ['read_file'], deny: ['write_file'] });
-    expect(snapshot.profiles.get('general-purpose')?.tools).toEqual({ allow: ['read_file'], deny: ['write_file'] });
+    expect(snapshot.profiles.get('reviewer')?.tools).toEqual({ deny: ['write_file', 'exec'] });
+    expect(snapshot.profiles.get('researcher')?.tools).toEqual({ deny: ['write_file'] });
+    expect(snapshot.profiles.get('general-purpose')?.tools).toEqual({ deny: ['write_file'] });
     expect(policies.diagnostics()).toEqual(expect.arrayContaining([
       expect.objectContaining({ agentId: 'missing', code: 'definition_unavailable' }),
       expect.objectContaining({ agentId: 'broken', code: 'invalid_definition' }),
@@ -158,9 +158,9 @@ describe('applied Agent policies', () => {
     expect(after).not.toBe(before);
     expect(before.rootToolPolicy.isDenied('write_file')).toBe(true);
     expect(after.rootToolPolicy.isDenied('write_file')).toBe(false);
-    expect(after.profiles.get('reviewer')?.tools).toEqual({ allow: [], deny: ['read_file', 'exec'] });
-    policies.prepare({ kind: 'agent', agentId: 'reviewer', settings: { tools: { allow: [], deny: [] } } })();
-    expect(policies.capture().profiles.get('reviewer')?.tools).toEqual({ allow: [], deny: ['read_file'] });
+    expect(after.profiles.get('reviewer')?.tools).toEqual({ deny: ['read_file', 'exec'] });
+    policies.prepare({ kind: 'agent', agentId: 'reviewer', settings: { tools: { deny: [] } } })();
+    expect(policies.capture().profiles.get('reviewer')?.tools).toEqual({ deny: ['read_file'] });
     expect(after.profiles.get('reviewer')?.tools?.deny).toEqual(['read_file', 'exec']);
     expect(Object.isFrozen(after.profiles.get('reviewer')?.tools?.deny)).toBe(true);
     expect(Object.isFrozen(after.agents)).toBe(true);
@@ -183,7 +183,7 @@ describe('applied Agent policies', () => {
     policies.prepare({ kind: 'agent', agentId: 'reviewer', settings: {} })();
     expect(policies.capture().profiles.has('reviewer')).toBe(true);
     expect(() => policies.prepare({ kind: 'agent', agentId: 'general-purpose', settings: {} })).toThrow();
-    expect(() => policies.prepare({ kind: 'agent', agentId: 'reviewer', settings: { tools: { allow: ['unknown'] } } })).toThrow(/Unknown Tool/);
+    expect(() => policies.prepare({ kind: 'agent', agentId: 'reviewer', settings: { tools: { allow: [] } } })).toThrow(/allow/i);
     expect(() => policies.prepare({ kind: 'agent', agentId: 'reviewer', settings: { description: 'UI cannot edit this' } })).toThrow();
   });
 
@@ -217,25 +217,25 @@ describe('applied Agent policies', () => {
     });
   });
 
-  it('projects current shared allow and wildcard deny matches without mixing in local deny', async () => {
+  it('projects current shared wildcard deny matches without mixing in local deny', async () => {
     const f = await fixture({
       agents: {
-        defaults: { tools: { allow: ['read_*'], deny: ['*_file'] } },
+        defaults: { tools: { deny: ['*_file'] } },
         list: [{ id: 'reviewer', tools: { deny: ['exec'] } }],
       },
     });
     expect(section(await f.load(), 'agent:reviewer')).toMatchObject({
-      sharedAllow: ['read_*'], sharedDeny: ['*_file'],
+      sharedDeny: ['*_file'],
       sharedDeniedTools: ['read_file', 'write_file'],
       settings: { tools: { deny: ['exec'] } },
     });
     const saved = await f.update(SHARED_AGENT_TOOLS_SECTION, {
-      tools: { allow: ['task'], deny: ['exec'] },
+      tools: { deny: ['exec'] },
     });
     expect(saved).toMatchObject({
       ok: true, output: {
         agentSections: expect.arrayContaining([expect.objectContaining({
-          id: 'agent:reviewer', sharedAllow: ['task'],
+          id: 'agent:reviewer',
           sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
           settings: { tools: { deny: ['exec'] } },
         })]),
@@ -266,9 +266,9 @@ describe('applied Agent policies', () => {
       },
     };
     await writeFile(join(home, 'config.json'), JSON.stringify(pending));
-    expect(await f.update(SHARED_AGENT_TOOLS_SECTION, { tools: { allow: ['read_file'], deny: [] } })).toMatchObject({ ok: true });
+    expect(await f.update(SHARED_AGENT_TOOLS_SECTION, { tools: { deny: [] } })).toMatchObject({ ok: true });
     expect(await read(join(home, 'config.json'))).toEqual({
-      ...pending, agents: { ...pending.agents, defaults: { ...pending.agents.defaults, tools: { allow: ['read_file'], deny: [] } } },
+      ...pending, agents: { ...pending.agents, defaults: { ...pending.agents.defaults, tools: { deny: [] } } },
     });
     const applied = f.policies.capture();
     expect(applied.agents).toMatchObject({
@@ -278,11 +278,11 @@ describe('applied Agent policies', () => {
     expect(applied.profiles.get('reviewer')?.description).toBe('Saved description');
     expect(applied.profiles.get('reviewer')?.tools?.deny).toEqual(['exec']);
     expect(applied.profiles.get('researcher')?.tools?.deny).toEqual([]);
-    expect(await f.update('agent:reviewer', { enabled: false, tools: { allow: [], deny: [] } })).toMatchObject({ ok: true });
+    expect(await f.update('agent:reviewer', { enabled: false, tools: { deny: [] } })).toMatchObject({ ok: true });
     const saved = record(await read(join(home, 'config.json')));
     const agents = record(saved['agents']);
     expect(agents['list']).toEqual([
-      { id: 'reviewer', description: 'Pending description', model: 'inherit', enabled: false, tools: { allow: [], deny: [] } },
+      { id: 'reviewer', description: 'Pending description', model: 'inherit', enabled: false, tools: { deny: [] } },
       pending.agents.list[1],
     ]);
     expect(f.policies.capture().profiles.has('reviewer')).toBe(false);
@@ -296,7 +296,7 @@ describe('applied Agent policies', () => {
     const before = f.policies.capture();
     const revision = section(await f.load(), 'agent:reviewer')['revision'];
     expect(await f.update('agent:reviewer', { enabled: false }, 'stale')).toMatchObject({ ok: false, error: { code: 'revision_conflict' } });
-    expect(await f.update('agent:reviewer', { tools: { allow: ['unknown'] } })).toMatchObject({ ok: false });
+    expect(await f.update('agent:reviewer', { tools: { allow: [] } })).toMatchObject({ ok: false });
     expect(save).not.toHaveBeenCalled();
     save.mockRejectedValueOnce(failure);
     expect(await f.update('agent:reviewer', { enabled: false })).toMatchObject({ ok: false });

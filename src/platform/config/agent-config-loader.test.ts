@@ -23,6 +23,23 @@ describe('loadAgentConfig', () => {
     await writeFile(join(agentHome, 'config.json'), JSON.stringify(value), 'utf8');
   }
 
+  it('projects startup-only sandbox policy globally without putting it in Agent defaults', async () => {
+    await writeConfig({ agents: { sandbox: { enabled: true, network: 'outbound', write: [agentHome] } } });
+    const snapshot = await loadAgentConfig({ agentHome });
+    expect(snapshot.application.agents.sandbox).toMatchObject({ enabled: true, network: 'outbound', write: [agentHome] });
+    expect(snapshot.application.agents.defaults).not.toHaveProperty('sandbox');
+  });
+
+  it.each([
+    { agents: { sandbox: { read: ['relative'] } }, fieldPath: 'agents.sandbox.read[0]' },
+    { agents: { sandbox: { network: 'all' } }, fieldPath: 'agents.sandbox.network' },
+    { agents: { defaults: { sandbox: { enabled: true } } }, fieldPath: 'agents.defaults.sandbox' },
+    { agents: { list: [{ id: 'worker', sandbox: { enabled: true } }] }, fieldPath: 'agents.list[0].sandbox' },
+  ])('rejects invalid or per-Agent sandbox at $fieldPath', async ({ agents, fieldPath }) => {
+    await writeConfig({ agents });
+    await expect(loadAgentConfig({ agentHome })).rejects.toMatchObject({ fieldPath });
+  });
+
   it('composes global Memory without putting it into Agent capabilities', async () => {
     await writeConfig({ agents: { memory: { enabled: false, search: { maxResults: 9 } } } });
     const snapshot = await loadAgentConfig({ agentHome });
@@ -196,14 +213,14 @@ describe('loadAgentConfig', () => {
   it('consumes sparse overrides and only supported Agent fields without modifying the source document', async () => {
     const document = { agents: {
       unrelated: { anything: true },
-      defaults: { surprise: true, tools: { extra: true, allow: ['read_file'] } },
+      defaults: { surprise: true, tools: { extra: true, } },
       list: [{ id: 'reviewer', enabled: false, model: 'inherit', surprise: true }],
     } };
     await writeConfig(document);
     const snapshot = await loadAgentConfig({ agentHome });
     expect(snapshot.document).toEqual(document);
     expect(snapshot.application.agents.list).toEqual([{ id: 'reviewer', enabled: false, model: 'inherit' }]);
-    expect(snapshot.application.agents.defaults.tools).toEqual({ allow: ['read_file'], deny: [] });
+    expect(snapshot.application.agents.defaults.tools).toEqual({ deny: [] });
     expect(snapshot.application.agents.memory).toEqual(DEFAULT_MEMORY_CONFIG);
     expect(snapshot.application.agents).not.toHaveProperty('unrelated');
   });
@@ -231,7 +248,7 @@ describe('loadAgentConfig', () => {
 
   it('deep-freezes every projection while owner defaults remain immutable', async () => {
     await writeConfig({
-      agents: { defaults: { tools: { allow: ['read_file'] } } },
+      agents: { defaults: { tools: { deny: ['exec'] } } },
       extensions: { entries: { sample: { config: { nested: ['value'] } } } },
     });
 
@@ -241,9 +258,9 @@ describe('loadAgentConfig', () => {
     expect(Object.isFrozen(DEFAULT_MEMORY_CONFIG)).toBe(true);
     expect(Object.isFrozen(DEFAULT_MEMORY_CONFIG.chunking)).toBe(true);
     expect(() => {
-      (snapshot.application.agents.defaults.tools.allow as string[]).push('exec');
+      snapshot.application.agents.defaults.tools.deny?.push('read_file');
     }).toThrow();
-    expect(snapshot.application.agents.defaults.tools.allow).toEqual(['read_file']);
+    expect(snapshot.application.agents.defaults.tools.deny).toEqual(['exec']);
   });
 
   it('retains Descriptor-keyed Extension values for later candidate isolation', async () => {
@@ -325,7 +342,8 @@ describe('loadAgentConfig', () => {
     [{
       agents: { memory: { chunking: { chunkChars: 100, overlapChars: 100 } } },
     }, 'agents.memory.chunking.overlapChars'],
-    [{ agents: { defaults: { tools: { allow: [1] } } } }, 'agents.defaults.tools.allow'],
+    [{ agents: { defaults: { tools: { allow: [] } } } }, 'agents.defaults.tools.allow'],
+    [{ agents: { list: [{ id: 'reviewer', tools: { allow: ['read_file'] } }] } }, 'agents.list[0].tools.allow'],
     [{ agents: { defaults: { context: { maxFileChars: -1 } } } }, 'agents.defaults.context.maxFileChars'],
     [{ agents: { defaults: { compaction: { timeoutSeconds: 0 } } } }, 'agents.defaults.compaction.timeoutSeconds'],
     [{ logger: [] }, 'logger'],

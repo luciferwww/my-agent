@@ -15,4 +15,5 @@ export const TEST_TOOL_CONTEXT: ToolExecutionContext = {
   executionId: 'test-execution',
   reportActivity: () => {},
   signal: new AbortController().signal,
+  authorize: async () => {},
 };

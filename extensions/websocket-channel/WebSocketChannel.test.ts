@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import {
   ChannelOperationError,
+  projectApprovalRequest,
   type ExtensionLogger,
   type ApprovalInteractionRequest,
   type ApprovalClosedResult,
@@ -1424,7 +1425,7 @@ describe('WebSocketChannel', () => {
         await expectMessage(client, {
           type: 'channel_error',
           code: 'INVALID_MESSAGE',
-          message: 'mode must be manual or allow_all.',
+          message: 'mode must be manual, smart or allow_all.',
         });
 
         client.send(JSON.stringify({
@@ -1599,7 +1600,7 @@ describe('WebSocketChannel', () => {
       kind: 'approval',
       callId: 'call-1',
       toolName: 'write_file',
-      input: { path: 'README.md' },
+      executionId: `execution-${'call-1'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: { path: 'README.md' } }],
       sessionId: 'main',
       turnId: 'turn-1',
       originClientId: 'client-1',
@@ -1611,13 +1612,11 @@ describe('WebSocketChannel', () => {
     await expectMessage(client, {
       type: 'approval_requested',
       id: 'apr-1',
-      originClientId: 'client-1',
-      originChannelId: 'websocket',
       callId: 'call-1',
       sessionId: 'main',
       turnId: 'turn-1',
       toolName: 'write_file',
-      input: { path: 'README.md' },
+      executionId: `execution-${'call-1'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: { path: 'README.md' } }],
     });
 
     client.send(JSON.stringify({ type: 'approval_resolve', id: 'apr-1', decision: 'allow' }));
@@ -1653,7 +1652,7 @@ describe('WebSocketChannel', () => {
       kind: 'approval',
       callId: 'call-foreign',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-foreign'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
       sessionId: 'main',
       turnId: 'turn-foreign',
       originClientId: 'approval-origin',
@@ -1662,12 +1661,11 @@ describe('WebSocketChannel', () => {
     await expectMessage(origin, {
       type: 'approval_requested',
       id: 'apr-foreign',
-      originClientId: 'approval-origin',
       callId: 'call-foreign',
       sessionId: 'main',
       turnId: 'turn-foreign',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-foreign'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
     });
 
     foreign.send(JSON.stringify({
@@ -1680,11 +1678,10 @@ describe('WebSocketChannel', () => {
     }));
     const originClosed = nextMessage(origin);
     const foreignClosed = nextMessage(foreign);
-    channel.interaction.sendInteractionClosed(request, { outcome: 'approved' });
+    channel.interaction.sendInteractionClosed(request, { code: 'approved', source: 'user' });
     for (const message of await Promise.all([originClosed, foreignClosed])) {
       expect(message).toEqual({
-        type: 'approval_closed', id: request.id, sessionId: 'main',
-        turnId: request.turnId, callId: request.callId, outcome: 'approved', reason: 'user',
+        type: 'approval_closed', id: request.id, result: { code: 'approved', source: 'user' },
       });
     }
     origin.send(JSON.stringify({
@@ -1721,7 +1718,7 @@ describe('WebSocketChannel', () => {
         callId: 'call-session-a',
         kind: 'approval',
         toolName: 'write_file',
-        input: { path: 'a.txt' },
+        executionId: `execution-${'call-session-a'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: { path: 'a.txt' } }],
         sessionId: 'session-a',
         turnId: 'turn-a',
         originClientId: 'multi-session-client',
@@ -1731,7 +1728,7 @@ describe('WebSocketChannel', () => {
         callId: 'call-session-b',
         kind: 'approval',
         toolName: 'write_file',
-        input: { path: 'b.txt' },
+        executionId: `execution-${'call-session-b'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: { path: 'b.txt' } }],
         sessionId: 'session-b',
         turnId: 'turn-b',
         originClientId: 'multi-session-client',
@@ -1743,12 +1740,11 @@ describe('WebSocketChannel', () => {
       await expectMessage(client, {
         type: 'approval_requested',
         id: request.id,
-        originClientId: request.originClientId,
         callId: request.callId,
         sessionId: request.sessionId,
         turnId: request.turnId,
         toolName: request.toolName,
-        input: request.input,
+        executionId: request.executionId, summary: request.summary, operations: request.operations,
       });
     }
 
@@ -1790,15 +1786,18 @@ describe('WebSocketChannel', () => {
       kind: 'approval',
       callId: 'call-missing',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-missing'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
       sessionId: 'main',
       turnId: 'turn-missing',
       originClientId: 'missing-client',
     };
+    expect(channel.interaction.canAcceptApproval?.({})).toBe(true);
+    expect(channel.interaction.canAcceptApproval?.({ originChannelId: 'cli' })).toBe(false);
     expect(channel.interaction.sendInteractionRequest(request)).toEqual({ status: 'accepted' });
     expect(channel.interaction.sendInteractionRequest({ ...request, originClientId: undefined })).toEqual({ status: 'accepted' });
     expect(channel.interaction.sendInteractionRequest({ ...request, originChannelId: 'cli' })).toEqual({ status: 'unavailable', reason: 'delivery_failed' });
     await channel.stop();
+    expect(channel.interaction.canAcceptApproval?.({})).toBe(false);
     expect(channel.interaction.sendInteractionRequest(request)).toEqual({ status: 'unavailable', reason: 'delivery_failed' });
   });
 
@@ -1818,7 +1817,7 @@ describe('WebSocketChannel', () => {
       kind: 'approval',
       callId: 'call-close',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-close'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
       sessionId: 'main',
       turnId: 'turn-close',
       originClientId: 'client-close',
@@ -1827,40 +1826,31 @@ describe('WebSocketChannel', () => {
     await expectMessage(client, {
       type: 'approval_requested',
       id: 'apr-close',
-      originClientId: 'client-close',
       callId: 'call-close',
       sessionId: 'main',
       turnId: 'turn-close',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-close'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
     });
 
     channel.interaction?.sendInteractionClosed(request, {
-      outcome: 'aborted',
-      reason: 'turn',
+      code: 'aborted',
+      message: 'Turn aborted.',
     });
     await expectMessage(client, {
       type: 'approval_closed',
       id: 'apr-close',
-      callId: 'call-close',
-      sessionId: 'main',
-      turnId: 'turn-close',
-      outcome: 'aborted',
-      reason: 'turn',
+      result: { code: 'aborted', message: 'Turn aborted.' },
     });
 
     channel.interaction?.sendInteractionClosed(request, {
-      outcome: 'approved',
+      code: 'approved',
       source: 'session_allow_all',
     });
     await expectMessage(client, {
       type: 'approval_closed',
       id: 'apr-close',
-      callId: 'call-close',
-      sessionId: 'main',
-      turnId: 'turn-close',
-      outcome: 'approved',
-      reason: 'session_allow_all',
+      result: { code: 'approved', source: 'session_allow_all' },
     });
   });
 
@@ -1882,7 +1872,7 @@ describe('WebSocketChannel', () => {
       kind: 'approval',
       callId: 'call-replace',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-replace'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
       sessionId: 'main',
       turnId: 'turn-replace',
       originClientId: 'client-replace',
@@ -1891,12 +1881,11 @@ describe('WebSocketChannel', () => {
     await expectMessage(firstClient, {
       type: 'approval_requested',
       id: 'apr-replace',
-      originClientId: 'client-replace',
       callId: 'call-replace',
       sessionId: 'main',
       turnId: 'turn-replace',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-replace'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
     });
 
     const serverSocket = (channel as unknown as { clients: Map<string, WebSocket> })
@@ -1947,8 +1936,7 @@ describe('WebSocketChannel', () => {
     const requests = [
       approvalRequest({ id: 'local', originChannelId: 'websocket', originClientId: 'disconnected' }),
       approvalRequest({ id: 'global', sessionId: 'other-session' }),
-      approvalRequest({ id: 'foreign', originChannelId: 'cli' }),
-    ];
+    ].map(projectApprovalRequest);
     const getPending = vi.fn((sessionId?: string) => requests.filter(
       request => sessionId === undefined || request.sessionId === sessionId,
     ));
@@ -2043,12 +2031,14 @@ describe('WebSocketChannel', () => {
     release();
     await vi.waitFor(() => expect(messages).toHaveLength(1));
     pending = [];
-    channel.interaction.sendInteractionClosed(request, { outcome: 'denied', reason: 'user' });
+    channel.interaction.sendInteractionClosed(request, { code: 'user_denied', message: 'User denied.' });
     await vi.waitFor(() => expect(messages).toHaveLength(2));
     expect(messages[0]).toEqual({
-      type: 'session_approvals', requestId: 'ordered', sessionId: 'main', approvals: [request],
+      type: 'session_approvals', requestId: 'ordered', sessionId: 'main', approvals: [projectApprovalRequest(request)],
     });
-    expect(messages[1]).toMatchObject({ type: 'approval_closed', id: request.id, outcome: 'denied' });
+    expect(messages[1]).toEqual({
+      type: 'approval_closed', id: request.id, result: { code: 'user_denied', message: 'User denied.' },
+    });
   });
 
   it('does not read a pending snapshot when the validated socket disconnected', async () => {
@@ -2084,13 +2074,13 @@ describe('WebSocketChannel', () => {
     expect(getPending).not.toHaveBeenCalled();
   });
 
-  it.each<[ApprovalClosedResult, string]>([
-    [{ outcome: 'approved' }, 'user'],
-    [{ outcome: 'denied', reason: 'user' }, 'user'],
-    [{ outcome: 'aborted', reason: 'turn' }, 'turn'],
-    [{ outcome: 'unavailable', reason: 'delivery_failed' }, 'delivery_failed'],
-    [{ outcome: 'failed', message: 'adapter failed' }, 'adapter failed'],
-  ])('broadcasts terminal closure %j without an origin Client or opened Session', async (result, reason) => {
+  it.each<{ result: ApprovalClosedResult }>([
+    { result: { code: 'approved', source: 'user' } },
+    { result: { code: 'user_denied', message: 'User denied.' } },
+    { result: { code: 'aborted', message: 'Turn aborted.' } },
+    { result: { code: 'approval_unavailable', message: 'Delivery failed.' } },
+    { result: { code: 'failed', message: 'Adapter failed.' } },
+  ])('broadcasts terminal closure $result without an origin Client or opened Session', async ({ result }) => {
     channel = createChannel({ approval: true });
     channel.onMessage(async () => undefined);
     await channel.start();
@@ -2101,8 +2091,7 @@ describe('WebSocketChannel', () => {
     const request = approvalRequest();
     channel.interaction.sendInteractionClosed(request, result);
     await expectMessage(client, {
-      type: 'approval_closed', id: request.id, sessionId: request.sessionId,
-      turnId: request.turnId, callId: request.callId, outcome: result.outcome, reason,
+      type: 'approval_closed', id: request.id, result,
     });
   });
 
@@ -2124,7 +2113,8 @@ describe('WebSocketChannel', () => {
       kind: 'approval',
       callId: 'call-disconnect',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-disconnect'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
+      reason: 'Review could not authorize this call.',
       sessionId: 'main',
       turnId: 'turn-disconnect',
       originClientId: 'client-disconnect',
@@ -2135,12 +2125,12 @@ describe('WebSocketChannel', () => {
     await expectMessage(client, {
       type: 'approval_requested',
       id: 'apr-disconnect',
-      originClientId: 'client-disconnect',
       callId: 'call-disconnect',
       sessionId: 'main',
       turnId: 'turn-disconnect',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-disconnect'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
+      reason: 'Review could not authorize this call.',
     });
 
     client.close();
@@ -2151,7 +2141,7 @@ describe('WebSocketChannel', () => {
     await expectMessage(replacement, { type: 'hello_ack', clientId: 'another-client' });
     replacement.send(JSON.stringify({ type: 'get_session_approvals', requestId: 'pending-1' }));
     await expectMessage(replacement, {
-      type: 'session_approvals', requestId: 'pending-1', approvals: [request],
+      type: 'session_approvals', requestId: 'pending-1', approvals: [projectApprovalRequest(request)],
     });
     replacement.send(JSON.stringify({ type: 'approval_resolve', id: request.id, decision: 'allow' }));
     await vi.waitFor(() => expect(interactionResponse).toHaveBeenCalledWith({
@@ -2633,7 +2623,7 @@ function clientSessionAudiences(channel: WebSocketChannel, clientId: string): st
 function approvalRequest(overrides: Partial<ApprovalInteractionRequest> = {}): ApprovalInteractionRequest {
   return {
     id: 'pending-query', kind: 'approval', sessionId: 'main', turnId: 'turn-query',
-    callId: 'call-query', toolName: 'write_file', input: {}, ...overrides,
+    callId: 'call-query', toolName: 'write_file', executionId: `execution-${'call-query'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }], ...overrides,
   };
 }
 

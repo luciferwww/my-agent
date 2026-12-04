@@ -79,7 +79,7 @@ async function mount() {
       }),
       default: () => h(ApprovalPanel, {
         sessionId: 'session',
-        approvals: [{ id: 'approval', sessionId: 'session', turnId: 'turn', callId: 'call', toolName: 'write_file', input: {} }],
+        approvals: [{ id: 'approval', sessionId: 'session', turnId: 'turn', callId: 'call', toolName: 'write_file', executionId: `execution-${'call'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }] }],
         sources: { approval: 'Current session' },
         isConnected: state.connected,
         onAbort: abort,

@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 
 import type { Tool } from '../../../../core/tools/types.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
+import type { FilesystemPolicy } from '../common/filesystem-policy.js';
 import { buildPathMatcher, listDirectoryFiles } from '../common/directory-walk.js';
 
 function parsePositiveInteger(value: unknown, fieldName: string): number | undefined {
@@ -43,7 +45,7 @@ function formatResults(
   ].join('\n');
 }
 
-export function createGrepSearchTool(agentHome: string): Tool {
+export function createGrepSearchTool(agentHome: string, policy?: FilesystemPolicy): Tool {
   return {
     name: 'grep_search',
     description: 'Search files below a selected directory for matching text or regex patterns.',
@@ -73,7 +75,7 @@ export function createGrepSearchTool(agentHome: string): Tool {
       },
       required: ['query', 'isRegexp'],
     },
-    execute: async (params) => {
+    execute: async (params, context) => {
       try {
         if (typeof params.query !== 'string' || !params.query.trim()) {
           return {
@@ -90,24 +92,36 @@ export function createGrepSearchTool(agentHome: string): Tool {
         }
 
         const root = resolveEnvironmentPath(params.path ?? '.', agentHome);
+        await policy?.assert(root.resolvedPath, 'read');
         const maxResults = parsePositiveInteger(params.maxResults, 'maxResults');
         const includeMatcher =
           typeof params.includePattern === 'string' && params.includePattern.trim()
             ? buildPathMatcher(params.includePattern)
             : undefined;
         const contentMatcher = buildContentMatcher(params.query, params.isRegexp);
-        const files = await listDirectoryFiles(root.resolvedPath);
+        await context.authorize({
+          operations: [{
+            action: 'read',
+            targets: [{ path: root.resolvedPath, type: 'directory', access: 'contents', recursive: true }],
+          }],
+        });
+        context.signal.throwIfAborted();
+        await policy?.assert(root.resolvedPath, 'read');
+        const files = await listDirectoryFiles(root.resolvedPath, policy?.canRead, context.signal);
         const matches: Array<{ path: string; lineNumber: number; line: string }> = [];
 
         for (const file of files) {
+          context.signal.throwIfAborted();
           if (includeMatcher && !includeMatcher(file.relativePath)) {
             continue;
           }
 
           let content: string;
+          await policy?.assert(file.absolutePath, 'read');
           try {
-            content = await readFile(file.absolutePath, 'utf8');
-          } catch {
+            content = await readFile(file.absolutePath, { encoding: 'utf8', signal: context.signal });
+          } catch (error) {
+            if (context.signal.aborted) throw error;
             continue;
           }
 
@@ -141,6 +155,7 @@ export function createGrepSearchTool(agentHome: string): Tool {
           content: formatResults(params.query, params.isRegexp, matches),
         };
       } catch (error) {
+        if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
         return {
           content: `Error executing tool "grep_search": ${error instanceof Error ? error.message : String(error)}`,
           outcome: 'failed',

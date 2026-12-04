@@ -8,15 +8,25 @@
 
 ## 1. Boundary
 
-`src/core/runner/` is the Agent execution engine and owns `RunnerConfig` plus the Compaction leaf contract, immutable defaults, and semantic validation. For one Turn it consumes a resolved Provider-neutral invocation Port, immutable Tool and Hook projections, application Tool policy, and optional current-call approval capability. It joins [Session persistence](session.md), [Tool execution](tools.md), streaming Model invocation, context management, and steering into the conversation loop.
+`src/core/runner/` is the Agent execution engine and owns `RunnerConfig` plus the Compaction leaf contract, immutable defaults, and semantic validation. For one Turn it consumes a resolved Provider-neutral invocation Port, immutable Tool and Hook projections, deny-only Tool policy and a Runtime-composed operation authorization Port. It joins [Session persistence](session.md), [Tool execution](tools.md), streaming Model invocation, context management, and steering into the conversation loop.
 
 Runner does not load configuration, read environment variables, discover or register Units, select Providers, infer Model facts, manage Channel transport, or own root request-tree admission. Those responsibilities belong to [Runtime](runtime.md), [Model Resolution](model-resolution.md), and [Channels](channels.md).
 
 ## 2. Inputs and result
 
-Runtime supplies Session and request identity, normalized input, one Turn-bound `ResolvedModel`, immutable Tool/Hook projections, Tool policy, optional Approval/steering capabilities, optional `maxLlmCalls`, Compaction policy, and Abort signal. Runner neither calls configuration loaders nor reads `process.env`. Omitted `maxLlmCalls` means no Model-call count limit.
+Runtime supplies Session and request identity, normalized input, one Turn-bound `ResolvedModel`, immutable Tool/Hook projections, Tool policy, operation authorization and optional steering capabilities, optional `maxLlmCalls`, Compaction policy, and Abort signal. Runner neither calls configuration loaders nor reads `process.env`. Omitted `maxLlmCalls` means no Model-call count limit.
 
-`RunResult` contains final text, complete final Assistant blocks, stop reason, cumulative usage for completed Model calls, Tool-round count, and whether any Compaction retry occurred. Detailed Compaction statistics are events and persisted records rather than additional result fields.
+`RunResult` contains final text, complete final Assistant blocks, stop reason, total reported usage, Tool-round count, and whether any Compaction retry occurred. Optional Reviewer attempt/usage statistics are separate from the main `maxLlmCalls` counter and included in total usage. Detailed Compaction statistics remain events and persisted records.
+
+Hook transformation, schema validation and final deny precede Framework
+submission; they do not manufacture an authorization request. Framework gives
+the Tool an isolated copy of the captured effective input and an execution-bound
+authorization callback. Each explicit request records its scope and final result
+under its own ID, separately from accepted ownership and the unique Tool
+terminal. Authorization waits do not pause or refresh execution deadlines.
+Legacy accepted-record authorization remains readable but is not produced by
+the new request path. Core does not import Tree-sitter or a concrete Provider
+for this evaluation.
 
 ## 3. Top-level lifecycle and recovery
 
@@ -54,7 +64,7 @@ Missing IDs receive `[tool call interrupted; session recovered]`. The event sour
 
 ## 5. Model and Tool loop
 
-Each loop iteration must check Abort before quota, steering injection, event emission, and invocation. `AgentRunner` streams through the bound invocation Port and persists Assistant blocks before emitting `tool_call_requested`. Complete before-hook chains run serially in Provider order; validation, policy, Approval, and Framework submission then progress independently per call. The original response remains a pairing barrier: accepted receipts or immediate results are projected in Provider order before the next Model invocation even though accepted Tool Promises execute concurrently.
+Each loop iteration must check Abort before quota, steering injection, event emission, and invocation. `AgentRunner` streams through the bound invocation Port and persists Assistant blocks before emitting `tool_call_requested`. Complete before-hook chains run serially in Provider order; validation, final deny, cancellation checks and Framework submission then progress independently per call. The original response remains a pairing barrier: accepted receipts or immediate results are projected in Provider order before the next Model invocation even though accepted Tool Promises execute concurrently.
 
 Runner assigns each Assistant message a presentation messageId before its
 llm_call event. The same ID accompanies text/Thinking events, the persisted

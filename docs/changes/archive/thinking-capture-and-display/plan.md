@@ -15,7 +15,6 @@
 
 - [Specification（Validated and Archived）](thinking-capture-and-display-specification.md)
 - [验证与Gate记录](validation.md)
-- [研究与本地Spike](../../../research/thinking-capture-and-display-design-draft.md)
 - [流程权威](../../../governance/development-workflow.md)
 
 ## 2. 交付范围

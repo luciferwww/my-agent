@@ -13,9 +13,21 @@ retaining a Change record.
 
 ## Active
 
-None.
+当前无Active Change。
 
 ## Archived
+
+- [工具主动授权](archive/tool-owned-authorization/plan.md)、[契约承接](archive/tool-owned-authorization/specification.md)及[Change内接受记录](archive/tool-owned-authorization/proposed-adr.md) — TA-0至TA-4为Completed；本地验证、8例真实Reviewer合成评审、本批owner试用反馈及最终review已收口，owner在结果报告后回复“继续”，按已报告边界确认交付。已物理归档；[ADR-030](../decisions/adr-030-tool-owned-authorization.md)与Stable Spec拥有长久契约，不扩大未验证场景，不包含额外模型/环境操作或推送。
+
+- [Smart Approval历史评估](archive/smart-approval-evaluation/plan.md) - 33项有限评估/路线决策Completed，3项未执行helper工作Cancelled；方法与Results留在归档，早期原始数据按owner选择仅留Git历史。关闭不代表候选合格，不恢复实验预算。当前选择由[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md)拥有，Evidence仅保留[最终验收](../evidence/approval/README.md)。
+
+- [Approval改造Accepted Plan](archive/approval-modernization/plan.md)、[已接受设计快照与验收](archive/approval-modernization/specification.md)及[Change内接受记录](archive/approval-modernization/proposed-adr.md) - AP-0至AP-5按有限验收范围Completed，当前交付Change已物理归档；工程、六例真实Reviewer及Windows/WebSocket Root owner试用已接受，旧未放行和未验证项保留。[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md)与[审批主契约](../specifications/approval-lifecycle.md#smart-exec-authorization)拥有当前契约；[最小验收证据](../evidence/approval/README.md)、[parser Results](archive/approval-modernization/parser-spike-results.md)及[规则Results](archive/approval-modernization/fast-path-spike-results.md)保留观察，不称全范围Validated。运行实例按原许可保留，当前产品契约不依赖这些归档记录。
+
+- [MXC Sandbox Adoption](archive/mxc-sandbox/plan.md), with its [Specification](archive/mxc-sandbox/specification.md), [completed Spike](archive/mxc-sandbox/spike-specification.md) and [Results](archive/mxc-sandbox/spike-results.md) - Owner accepted Windows delivery closeout and authorized archive/documentation commit on 2026-11-25. Full unmodified Windows package verification passed (485 files), resolving the former 8787 blocker; earlier Windows automated/manual, installed MXC smoke and review results remain recorded. No additional platform guarantee, push or automatic service restart.
+
+- [Sandbox Filesystem Policy and Approval](archive/sandbox-filesystem-policy/plan.md), with its [Specification](archive/sandbox-filesystem-policy/specification.md) - Owner confirmed Windows manual verification and authorized archive/scoped commit on 2026-11-25. Final 99 focused Windows Unit cases, eight selected Runtime cases, 16 Fitness, five native Windows Exec cases, full lint/build and compiled Linux file-tool smoke passed. Review findings and limitations are recorded; no Linux manual verification or native Linux MXC revalidation claimed. No push.
+
+- [Linux MXC support](archive/mxc-linux-support/plan.md), with its [Specification](archive/mxc-linux-support/specification.md), [completed Spike](archive/mxc-linux-support/spike-specification.md) and [Results](archive/mxc-linux-support/spike-results.md) - Owner accepted the recorded Linux delivery and manual results on 2026-11-24, with manual networking excluded. Automated evidence includes 2,109 Unit cases, 11 WSL execution checks, build/lint/Fitness, full installed-package verification and Windows regression; independent review found no significant issue. Archive and scoped commit authorized, independent WSL test service stopped with Home/credentials preserved; no push.
 
 - [Provider-owned Model Catalog](archive/provider-owned-model-catalog/plan.md), with its [validated Specification](archive/provider-owned-model-catalog/specification.md) - Provider-owned async reads, cache-free Core, CLI/WebSocket display-time queries, Relay invalidation and nonfatal discovery delivered. Final lint/build and all 2,111 Unit cases passed; relevant integration/Fitness results and review follow-up are retained in the Plan. Owner accepted delivery and authorized archive, commit and current-branch push on 2026-11-18.
 

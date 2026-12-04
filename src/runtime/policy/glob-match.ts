@@ -1,8 +1,7 @@
 /**
  * Case-sensitive glob matching: `*` matches any sequence, `?` a single character.
  *
- * Supports exact names and glob patterns in `tools.allow / deny` for
- * Application Tool Policy visibility and runtime authorization.
+ * Supports exact names and glob patterns in `tools.deny` for Tool availability.
  */
 export function globMatch(name: string, pattern: string): boolean {
   const regex = pattern

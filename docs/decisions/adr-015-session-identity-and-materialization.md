@@ -10,7 +10,7 @@
 
 The current Session model uses a caller-provided `sessionKey` as the persistent index, Runtime concurrency and Abort key, Channel routing key, and public request identity. A separate generated `sessionId` identifies the Transcript file, while `sessionFile` duplicates a path that can be derived from that ID. This permits display labels and routing identity to collapse into one mutable-looking string and allows unknown caller input to create persistent state implicitly.
 
-The target environment permits a clean cutover with an empty `<agentHome>/sessions/` directory. The Runtime remains single-process and already serializes Turns per Session. The approved research input is [New Session Model Design Draft](../research/session-model-design-draft.md); it is evidence for this proposal, not implementation authority.
+The target environment permits a clean cutover with an empty `<agentHome>/sessions/` directory. The Runtime remains single-process and already serializes Turns per Session.
 
 ## Decision drivers
 

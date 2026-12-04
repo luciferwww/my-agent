@@ -2,7 +2,7 @@ import {
   RunnerConfigValidationError,
   validateRunnerConfig,
 } from '../../core/runner/config.js';
-import { invalidAgentConfigField } from './agent-config-errors.js';
+import { invalidAgentConfigField, removedToolAllow } from './agent-config-errors.js';
 import {
   MemoryConfigValidationError,
   validateMemoryConfig,
@@ -26,6 +26,10 @@ import { validateSkillSelection, SkillSelectionValidationError } from '../../cor
 export function projectAgentCapabilities(value: unknown, fieldPath: string): DeepPartial<AgentDefaults> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw invalidAgentConfigField(fieldPath);
+  }
+  if ('tools' in value && typeof value.tools === 'object' && value.tools !== null
+    && Object.hasOwn(value.tools, 'allow')) {
+    throw removedToolAllow(`${fieldPath}.tools.allow`);
   }
   const defaults = createDefaultAgentConfig();
   const supported = projectSupportedFields(value, {
@@ -85,6 +89,9 @@ function validateLeaf<TError extends Error & { readonly fieldPath?: string }>(
     validate(value);
   } catch (error) {
     if (!(error instanceof ErrorType)) throw error;
+    if (error instanceof ToolPolicyConfigValidationError && error.fieldPath === 'allow') {
+      throw removedToolAllow(`${fieldPath}.allow`);
+    }
     throw invalidAgentConfigField(
       error.fieldPath === undefined ? fieldPath : `${fieldPath}.${error.fieldPath}`,
     );

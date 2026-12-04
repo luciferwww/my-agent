@@ -1,0 +1,46 @@
+{
+  "scope": "Read-only verification of the corresponding first owner trial Turn only",
+  "verifiedAt": "2026-11-30T08:26:56.815Z",
+  "sessionId": "da1d3687-8e6b-461b-a9d5-b0dc4ba329bf",
+  "turnId": "db9bc6c4-fe1a-4a07-bfad-72eee84bafda",
+  "ownerReportedOutputCorrect": true,
+  "proposedToolCalls": [
+    {
+      "callId": "call_7b85d82d560c4ff9b722f6cfe5dd0d18",
+      "name": "exec",
+      "exactCommand": true,
+      "explicitEnvKeys": []
+    }
+  ],
+  "admittedToolCalls": [
+    {
+      "callId": "call_7b85d82d560c4ff9b722f6cfe5dd0d18",
+      "executionId": "35a456e6-394f-4a47-92bc-2744d215dcad",
+      "toolName": "exec",
+      "source": "smart_rule"
+    }
+  ],
+  "terminals": [
+    {
+      "executionId": "35a456e6-394f-4a47-92bc-2744d215dcad",
+      "outcome": "success",
+      "outputMatchesExpected": true
+    }
+  ],
+  "persistedAssistantInvocationCount": 2,
+  "persistedAssistantRounds": [
+    0,
+    1
+  ],
+  "reportedModels": [
+    "gpt-6.1-sol"
+  ],
+  "firstSmartRuleTrialVerified": true,
+  "reviewerCallsForThisTurn": 0,
+  "reviewerCountEvidence": "Derived from sole actual Exec admission using product fast-path early return; no separate persisted Reviewer counter was read",
+  "providerBilledRequestCount": "Not independently measured",
+  "newModelRequestsByVerifier": 0,
+  "ownerPageOperated": false,
+  "otherSessionsRead": 0,
+  "overallOwnerAdoptionAccepted": false
+}

@@ -229,7 +229,7 @@ candidate covering the following **23 paths**:
 - [Observability architecture](../../../architecture/observability.md)
 - [Runtime architecture](../../../architecture/runtime.md)
 - [Changes index](../../README.md)
-- [Configuration guide](../../../guides/configuration.md)
+- Former configuration guide (later retired; current setup is in the README above)
 - [Configuration specification](../../../specifications/configuration.md)
 - [Standalone Host specification](../../../specifications/standalone-service-host.md)
 - [This Plan](plan.md)

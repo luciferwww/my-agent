@@ -1,8 +1,11 @@
 import { randomUUID } from 'crypto';
+import { appendFileSync } from 'fs';
 import { mkdir, readdir, rename, unlink, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { isDeepStrictEqual } from 'node:util';
 import { SessionError } from './errors.js';
+import { withFileLock } from './lock.js';
+import type { AuthorizationResult } from '../tools/operation-authorization.js';
 import { isCanonicalSessionId, loadStore, updateStore } from './store.js';
 import {
   loadTranscript,
@@ -34,6 +37,8 @@ import type {
   SessionHistoryContentBlock,
   TranscriptEntry,
   ToolExecutionAcceptedRecord,
+  ToolAuthorizationRequestRecord,
+  ToolAuthorizationResultRecord,
   ToolExecutionTerminalRecord,
   HostTaskCompletionRecord,
   TurnAbortedRecord,
@@ -97,6 +102,7 @@ export interface ToolExecutionAcceptedInput {
   readonly callId: string;
   readonly executionId: string;
   readonly toolName: string;
+  readonly authorization?: ToolExecutionAcceptedRecord['authorization'];
 }
 
 export type ToolExecutionTerminalInput = {
@@ -878,6 +884,69 @@ export class SessionManager {
     return id;
   }
 
+  async appendToolAuthorizationRequest(
+    sessionId: string,
+    input: Pick<ToolAuthorizationRequestRecord, 'requestId' | 'executionId' | 'operations'>,
+  ): Promise<void> {
+    await this.withTranscriptWrite(sessionId, async () => {
+      const state = this.ensureTranscriptLoaded(sessionId);
+      const records = this.asyncToolRecords(state);
+      if (!records.some(record => record.type === 'tool_execution_accepted'
+        && record.executionId === input.executionId)) {
+        throw this.lifecycleConflict(`Authorization has no accepted execution "${input.executionId}".`);
+      }
+      if (records.some(record => record.type === 'tool_execution_terminal'
+        && record.executionId === input.executionId)) {
+        throw this.lifecycleConflict(`Authorization execution "${input.executionId}" has ended.`);
+      }
+      if (records.some(record => record.type === 'tool_authorization_request'
+        && record.requestId === input.requestId)) {
+        throw this.lifecycleConflict(`Authorization request "${input.requestId}" is already recorded.`);
+      }
+      await this.appendAsyncToolRecord(sessionId, state, {
+        type: 'tool_authorization_request',
+        id: randomUUID(),
+        parentId: state.leafId,
+        timestamp: this.nowIso(),
+        ...input,
+      });
+    });
+  }
+
+  async finalizeToolAuthorization(
+    sessionId: string,
+    input: Pick<ToolAuthorizationResultRecord, 'requestId' | 'executionId'>,
+    finalize: (record: (result: AuthorizationResult) => void) => boolean,
+  ): Promise<boolean> {
+    return this.withTranscriptWrite(sessionId, async () => {
+      const state = this.ensureTranscriptLoaded(sessionId);
+      const records = this.asyncToolRecords(state);
+      if (!records.some(record => record.type === 'tool_authorization_request'
+        && record.requestId === input.requestId && record.executionId === input.executionId)) {
+        throw this.lifecycleConflict(`Authorization request "${input.requestId}" is not recorded.`);
+      }
+      if (records.some(record => record.type === 'tool_authorization_result' && record.requestId === input.requestId)) {
+        throw this.lifecycleConflict(`Authorization request "${input.requestId}" is already finalized.`);
+      }
+      await this.touchSession(sessionId);
+      const filePath = this.resolveTranscriptPath(sessionId);
+      return withFileLock(filePath, async () => finalize(result => {
+        if (result.code === 'approved' && records.some(record => record.type === 'tool_execution_terminal'
+          && record.executionId === input.executionId)) {
+          throw this.lifecycleConflict(`Authorization execution "${input.executionId}" has ended.`);
+        }
+        const record: ToolAuthorizationResultRecord = {
+          type: 'tool_authorization_result', id: randomUUID(), parentId: state.leafId,
+          timestamp: this.nowIso(), ...input,
+          result: result.code === 'approved' ? { code: result.code, source: result.source } : { code: result.code },
+        };
+        // A small final fact must not yield between recording and permission settlement.
+        appendFileSync(filePath, JSON.stringify(record) + '\n', 'utf8');
+        state.byId.set(record.id, record);
+      }));
+    });
+  }
+
   async appendToolExecutionTerminal(
     sessionId: string,
     input: ToolExecutionTerminalInput,
@@ -1221,6 +1290,8 @@ export class SessionManager {
     return [...state.byId.values()].filter(
       (record): record is AsyncToolTranscriptRecord => (
         record.type === 'tool_execution_accepted'
+        || record.type === 'tool_authorization_request'
+        || record.type === 'tool_authorization_result'
         || record.type === 'tool_execution_terminal'
         || record.type === 'host_task_completion'
         || record.type === 'turn_aborted'
@@ -1367,11 +1438,12 @@ export class SessionManager {
 
   private projectToolHistory(
     block: Extract<SessionHistoryContentBlock, { type: 'tool_use' }>,
-    accepted: { executionId: string },
+    accepted: Pick<ToolExecutionAcceptedRecord, 'executionId' | 'authorization'>,
     terminal: Pick<ToolExecutionTerminalRecord, 'outcome' | 'content'> | undefined,
   ): SessionHistoryContentBlock {
     return {
       ...block, execution_id: accepted.executionId,
+      ...(accepted.authorization === undefined ? {} : { authorization: accepted.authorization }),
       ...(terminal === undefined ? {} : {
         status: terminal.outcome === 'success' ? 'success' as const
           : terminal.outcome === 'failed' ? 'error' as const : 'aborted' as const,

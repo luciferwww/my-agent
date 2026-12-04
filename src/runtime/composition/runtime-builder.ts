@@ -55,6 +55,8 @@ import {
 } from '../../core/subagent/index.js';
 import { SubagentExecutor } from '../../core/subagent/SubagentExecutor.js';
 import { createApplicationToolPolicy } from '../policy/tool-approval-policy.js';
+import { createToolAuthorizationEvaluator } from '../policy/smart-approval.js';
+import { createToolAuthorizationPort } from '../policy/tool-authorization.js';
 import { createBuiltinLlmProviderUnit } from '../../builtins/providers/builtin/index.js';
 import { createMemoryToolsContribution } from '../../builtins/tools/memory/index.js';
 import { createTaskToolContribution } from '../../builtins/tools/task/index.js';
@@ -62,6 +64,9 @@ import { createSkillToolContribution } from '../../builtins/tools/skill/index.js
 import { discoverSkills } from '../../core/skills/index.js';
 import {
   createEnvironmentContribution,
+  createMxcCommandRunner,
+  getSandboxDependencyReads,
+  resolveSandboxConfig,
   processRegistry,
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
@@ -347,7 +352,7 @@ export async function buildRuntimeHandle(
     const activeParentTurns = new Map<string, ActiveParentTurn>();
     const routeContextByTurn = new Map<string, MessageRouteContext>();
     let agentPolicies!: AgentPolicyState;
-    const assembly = assembleLoadedRuntimeUnits({
+    const assembly = await assembleLoadedRuntimeUnits({
       options,
       acquiredUnits: bootstrap.acquiredUnits,
       resources: bootstrap.resources,
@@ -391,6 +396,7 @@ export async function buildRuntimeHandle(
         agentHome: options.agentHome,
         document: editingDocument,
         startupMemoryEnabled: bootstrap.resources.appConfig.agents.memory.enabled,
+        startupSandboxConfig: bootstrap.resources.appConfig.agents.sandbox,
         agentPolicies,
         environment: startupContext.environment,
         extensionMetadata: bootstrap.extensionMetadata,
@@ -722,7 +728,7 @@ function throwChannelOperationError(error: unknown): never {
   throw error;
 }
 
-function assembleLoadedRuntimeUnits(params: {
+async function assembleLoadedRuntimeUnits(params: {
   readonly options: RuntimeAppOptions;
   readonly acquiredUnits: readonly LoadedRuntimeUnit[];
   readonly resources: RuntimeResourceSet;
@@ -731,7 +737,7 @@ function assembleLoadedRuntimeUnits(params: {
   readonly routeContextByTurn: Map<string, MessageRouteContext>;
   readonly captureAgentState: () => AppliedAgentState;
   readonly onAgentEvent: (event: AgentEvent) => Promise<void>;
-}): readonly LoadedRuntimeUnit[] {
+}): Promise<readonly LoadedRuntimeUnit[]> {
   const { options, resources, dependencies } = params;
   const builtinProviderConfig = resources.appConfig.llm.builtin;
   const toolOptions = {
@@ -739,12 +745,13 @@ function assembleLoadedRuntimeUnits(params: {
     webFetchEnabled: true,
     execEnabled: true,
     processEnabled: true,
+    sandbox: resolveSandboxConfig(resources.appConfig.agents.sandbox),
   };
   const loadedUnits: LoadedRuntimeUnit[] = [
     ...(builtinProviderConfig
       ? [dependencies.createBuiltinProviderUnit(builtinProviderConfig)]
       : []),
-    ...dependencies.getBuiltinContributionUnits(toolOptions, resources.memoryManager)
+    ...(await dependencies.getBuiltinContributionUnits(toolOptions, resources.memoryManager))
       .map((registration) => createLoadedRuntimeUnit({ registration, required: true })),
     ...params.acquiredUnits,
     ...(options.loadedUnits ?? []),
@@ -758,9 +765,8 @@ function assembleLoadedRuntimeUnits(params: {
     agentHome: options.agentHome,
     resolveToolPolicy: (profile, canSpawn) => {
       return createApplicationToolPolicy({
-        allow: [...profile.tools?.allow ?? []],
         deny: [...profile.tools?.deny ?? [], ...canSpawn ? [] : ['task']],
-      }, options.agentHome);
+      });
     },
   });
   const delegationPort = createSubagentDelegationPort({
@@ -775,6 +781,24 @@ function assembleLoadedRuntimeUnits(params: {
     getSkillsCatalog: async names => (await discoverSkills(options.agentHome)).entries
       .filter(entry => names.includes(entry.name)),
     executor,
+    createToolAuthorization: (execution, model, parent) => {
+      if (!parent.getPermissionState || !parent.approvalCapability) {
+        throw new Error('Parent permission binding is unavailable.');
+      }
+      const evaluator = createToolAuthorizationEvaluator({
+        model, policy: execution.toolPolicy, agentHome: resources.agentHome,
+        sandboxEnabled: resources.appConfig.agents.sandbox?.enabled === true,
+        resourceConstraints: resources.appConfig.agents.sandbox,
+        sessionManager: resources.sessionManager, currentTask: execution.message, child: true,
+        getMode: parent.getPermissionState,
+        getUserAuthorization: () => parent.getUserAuthorization?.(),
+      });
+      return createToolAuthorizationPort({
+        evaluator, approval: parent.approvalCapability,
+        canRequestApproval: () => parent.canRequestToolApproval?.() ?? true,
+        sessionManager: resources.sessionManager,
+      });
+    },
     onEvent: params.onAgentEvent,
   });
   loadedUnits.push(createLoadedRuntimeUnit({
@@ -825,13 +849,20 @@ function createRuntimeDependencies(
       return new AgentRunner(config);
     },
     managedProcessLifecycle: processRegistry,
-    getBuiltinContributionUnits(options, memoryManager) {
+    async getBuiltinContributionUnits(options, memoryManager) {
+      const dependencyReads = options.sandbox?.enabled ? await getSandboxDependencyReads() : undefined;
+      const commandRunner = options.sandbox?.enabled
+        ? await createMxcCommandRunner(options.sandbox, options.agentHome, undefined, dependencyReads)
+        : undefined;
       return Object.freeze([
         createEnvironmentContribution({
           agentHome: options.agentHome,
           webFetchEnabled: options.webFetchEnabled ?? true,
           execEnabled: options.execEnabled ?? true,
           processEnabled: options.processEnabled ?? true,
+          commandRunner,
+          sandbox: options.sandbox,
+          dependencyReads,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),
       ]);

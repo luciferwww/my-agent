@@ -6,6 +6,7 @@
 > Related Plan/Specification: [Agent Home Path Unification](../changes/archive/agent-home-path-unification/plan.md) and [Agent Home Path Unification Specification](../changes/archive/agent-home-path-unification/agent-home-path-unification-specification.md)
 > Supersedes on acceptance: the non-owning working-context, standalone Agent Home selection, and related direct-cutover clauses of [ADR-010](adr-010-install-and-agent-home-ownership.md)
 > Preserves: ADR-010 `installDir` and `agentHome` ownership; [ADR-011](adr-011-standalone-agent-home-configuration-bootstrap.md) configuration bootstrap
+> Partially superseded: [ADR-030](adr-030-tool-owned-authorization.md) replaces Tool-name/external-path approval triggers with Tool-submitted operation requests. It is accepted, not implemented; path ownership/defaults and separate resource enforcement remain unchanged.
 
 ## Context
 

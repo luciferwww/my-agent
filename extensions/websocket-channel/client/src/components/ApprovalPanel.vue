@@ -47,8 +47,49 @@ function move(offset: number): void {
     </header>
     <div :key="selected.id" class="approval-deck-request" :data-approval-id="selected.id">
       <div class="approval-deck-source">{{ sources[selected.id] ?? 'Source unavailable' }}</div>
-      <div class="tool-result-name">{{ selected.toolName }}</div>
-      <pre class="approval-deck-input">{{ prettyJson(selected.input) }}</pre>
+      <div class="approval-operation-list">
+        <template v-for="(operation, index) in selected.operations" :key="index">
+          <ul v-if="operation.action === 'read'" class="approval-operation-group">
+            <li v-for="(target, targetIndex) in operation.targets" :key="targetIndex">
+              <template v-if="target.type === 'file'">Read file <code>{{ target.path }}</code></template>
+              <template v-else>
+                {{ target.access === 'entries' ? 'List directory' : 'Read directory contents' }}
+                <code>{{ target.path }}</code><span v-if="target.recursive"> recursively</span>
+              </template>
+            </li>
+          </ul>
+          <ul v-else-if="operation.action === 'write'" class="approval-operation-group">
+            <li v-for="(file, fileIndex) in operation.files" :key="fileIndex">
+              <template v-if="file.operation === 'edit' && file.moveTo">
+                Move file <code>{{ file.path }}</code> to <code>{{ file.moveTo }}</code>
+              </template>
+              <template v-else>
+                {{ file.operation === 'create' ? 'Create file' : file.operation === 'delete' ? 'Delete file' : 'Write file' }}
+                <code>{{ file.path }}</code>
+              </template>
+            </li>
+          </ul>
+          <pre v-else-if="operation.action === 'exec'" class="approval-deck-command">{{ operation.command }}</pre>
+          <ul v-else-if="operation.action === 'webfetch'" class="approval-operation-group">
+            <li>
+              Fetch URL <code>{{ operation.url }}</code>
+              <span v-if="operation.redirectedFrom"> (redirected from <code>{{ operation.redirectedFrom }}</code>)</span>
+            </li>
+          </ul>
+          <div v-else class="approval-deck-default">
+            <div class="tool-result-name">{{ selected.toolName }}</div>
+            <p>{{ selected.summary }}</p>
+            <pre class="approval-deck-input">{{ prettyJson(operation) }}</pre>
+          </div>
+        </template>
+      </div>
+      <p v-if="selected.reason" class="approval-deck-reason">Why confirmation is needed: {{ selected.reason }}</p>
+      <details class="approval-deck-details">
+        <summary>Details</summary>
+        <div class="approval-deck-source">Tool: <code>{{ selected.toolName }}</code></div>
+        <div class="approval-deck-source">Request: <code>{{ selected.id }}</code></div>
+        <pre class="approval-deck-input">{{ prettyJson(selected.operations) }}</pre>
+      </details>
     </div>
   </section>
   <div class="approval-actions">

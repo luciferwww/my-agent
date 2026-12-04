@@ -5,10 +5,9 @@
 
 This index separates current authority from active work and historical or non-authoritative supporting material.
 
-## User guides
+## User setup
 
-- [Configuration Guide](guides/configuration.md) — Agent Home setup, supported fields, Providers, Extensions, examples, and troubleshooting
-- [OpenCode Go Model Capabilities](guides/opencode-model-capabilities.md) — dated model/protocol/reasoning reference, candidate Built-in configuration, and verification limits; not an implemented support guarantee
+- [Project README](../README.md#quick-start) — minimal startup, configuration and troubleshooting; full fields belong to the [Configuration Specification](specifications/configuration.md)
 
 ## Default reading path
 
@@ -37,7 +36,7 @@ Do not routinely read or search archived Changes, Evidence, Deferred inputs, Res
 
 - [Evidence](evidence/README.md) — dated observations and execution records; non-authoritative
 - [Deferred](deferred/README.md) — frozen future inputs; non-authorizing
-- [Research](research/README.md) — external and exploratory material; non-authoritative
+- [Tool-owned authorization research](research/tool-owned-authorization-draft.md) — external-source reference only; accepted design is owned by [ADR-030](decisions/adr-030-tool-owned-authorization.md) and Stable Specifications
 - [Templates](templates/README.md) — ADR, Module Specification, Spike Specification, and Spike Results starting points
 
 ## Authority order

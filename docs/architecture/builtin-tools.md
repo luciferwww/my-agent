@@ -18,7 +18,7 @@
 | Exec/Process | `exec`, `process` | Independently enabled by Environment contribution options |
 | Memory | `memory_search`, `memory_get`, `memory_write` | Memory manager and Unit are created; behavior belongs to [Memory](memory.md) |
 | Subagent | `task` | Subagent Tool Unit is created; orchestration belongs to [Runtime](runtime.md) |
-| Skills | `skill` | Runtime registers one Home-bound loading Tool; normal visibility, policy and approval apply |
+| Skills | `skill` | Runtime registers one Home-bound loading Tool; normal visibility, deny and Turn authority apply |
 
 The default Runtime builder enables web, Exec, and Process, while explicit Unit options remain the publication control. All Builtins enter the same portable Tool Registry path described by [Tool Contract and Policy](tools.md); this page does not redefine generic validation, policy, approval, or Hook semantics.
 
@@ -36,9 +36,28 @@ Filesystem and Search factories receive `agentHome`. Relative structured paths r
 
 `resolveEnvironmentPath()` returns the resolved Agent Home, absolute target, and display path. Display paths use forward slashes: paths inside Agent Home are relative (`.` for the root), while external targets are absolute. The helper resolves paths but does not authorize them or reject external targets.
 
-After Hook transformation and schema validation, Application Tool Policy examines each declared structured target before Tool execution. Tool-name deny is final. In `manual` Session mode, any lexically external target requires current-call Approval even when the Tool name is allowed; missing Approval capability fails closed. Internal targets follow ordinary allow/per-call Approval policy. In `allow_all`, every non-denied target is automatically authorized. Apply Patch classification includes add, delete, update, and move targets.
+After Hook transformation and schema validation, Tool Policy applies final Tool-name deny. Tools then request concrete operations through their execution context; there is no automatic call-entry Approval or `tools.allow` bypass. Manual mode sends each request to a human; Smart evaluates complete exec/read/write/webfetch groups, while opaque `tool_call` requests go to a human. In `allow_all`, requests are automatically approved; resource checks still run at execution.
 
-Current-call Approval is call-scoped and origin-bound; `allow_all` is broader but remains process-local to the live root Session. Neither creates a persistent resource grant. Classification is lexical and does not canonicalize symlinks. Agent Home is therefore a relative-path anchor, not a sandbox or hard filesystem boundary. Filesystem Tools catch input/path/I/O failures at their execution boundary and report `outcome: 'failed'`.
+Approval is request-scoped and origin-bound; one Tool execution may submit multiple independent requests. `allow_all` is broader but remains process-local to the live root Session. Neither creates a persistent resource grant. Agent Home remains a path anchor, not a permission tier. With Sandbox disabled, approved file operations use host permissions even outside Home.
+
+Read/search requests use file or directory scopes; a file remains the minimum
+unit regardless of returned line ranges. Write/edit submit whole-file changes.
+Patch prepares an ordered read-only plan, requests its complete write group
+once, then commits the prepared bytes without adding rollback. WebFetch requests
+each new GET URL before access, including redirect targets; authorization waits
+do not consume its network budget. No formal request is added merely to wrap
+`skill`, `task`, Memory or Process.
+
+With Sandbox enabled, seven file/search tools use one Builtins-owned software policy:
+explicit System32/Node/Bootstrap/manifest/Linux npm reads plus user read/write/deny.
+No copied OS access, per-Exec TEMP or implicit Home/cwd grant. Rules are canonicalized
+per operation; equal paths use deny > read > write and deeper rules override parents.
+Directories cover descendants, including new files. Checks distinguish link targets
+from removed link entries and validate needed parent creation. Listings/searches skip
+denied subtrees; allowed descendants remain directly addressable. Realpath/check
+failures, including dangling listed links, fail explicitly rather than silently
+filtering errors. This is software validation, not race-free or OS containment.
+Input/path/policy/I/O failures report `outcome: 'failed'`.
 
 ## 3. Filesystem Tools
 
@@ -52,7 +71,7 @@ Current-call Approval is call-scoped and origin-bound; `allow_all` is broader bu
 
 `read_file` normalizes CRLF for line selection, rejects non-positive/non-integral ranges and `startLine > endLine`, and fails when the start exceeds file length. Empty files have an explicit successful result.
 
-`apply_patch` supports add, delete, update, and move-to hunks. Update matching proceeds in order, supports optional change-context and end-of-file markers, and tries exact, trailing-whitespace-normalized, then trimmed line matching. Updated files and non-empty added files end with a newline. Hunks are processed sequentially; the implementation does not claim a cross-file transaction or rollback.
+`apply_patch` supports add, delete, update, and move-to hunks. Update matching proceeds in order, supports optional change-context and end-of-file markers, and tries exact, trailing-whitespace-normalized, then trimmed line matching. Updated files and non-empty added files end with a newline. With Sandbox enabled, every hunk's resource operations are preflighted before mutation; actual operations recheck paths. Moves copy content then remove the source, not pure rename. Hunks are still processed sequentially; later I/O/content failures can leave partial changes, without cross-file transaction or rollback.
 
 ## 4. Search Tools
 
@@ -85,9 +104,9 @@ yieldMs?: number        # positive milliseconds
 background?: boolean
 ```
 
-Only `string:string` environment entries are accepted and merged over string-valued `process.env` entries. Execution uses an explicit `cmd.exe /d /s /c` wrapper on Windows and `/bin/sh -c` on Unix; `shell` is false. Unix managed commands use detached process groups.
+Only `string:string` environment entries are accepted. Host-direct execution merges them over string-valued `process.env` entries and uses `cmd.exe /d /s /c` on Windows or `/bin/sh -c` on Unix; `shell` is false. Unix managed commands use detached process groups. Enabled sandbox execution uses a minimal trusted bootstrap environment and applies validated nonreserved caller entries only to the actual command.
 
-Exec is always blocked by an effective Tool-name deny. In `manual` Session mode every Exec call requires current-call Approval, even when `tools.allow` matches, and fails closed when Approval is unavailable. In `allow_all`, non-denied Exec calls are automatically authorized. The full validated input, including the exact command, is the current-call Approval subject. `cwd` is execution context, not confinement, and policy does not infer command effects from either command text or `cwd`. Neither approval mode verifies the executable selected by the Shell or provides process, filesystem, or network isolation.
+Exec is always blocked by an effective Tool-name deny. Before spawn it submits the normalized command, absolute `cwd`, environment overrides and foreground/background/yield facts as one `exec` operation. Manual requires human Approval and fails closed when unavailable; Smart uses finite complete-match rules or the shared Reviewer with human fallback; `allow_all` approves the request. `cwd` is execution context, not confinement. An approved request does not verify the executable selected by the Shell or provide process, filesystem, or network isolation.
 
 | Mode | Selection | Behavior |
 |---|---|---|
@@ -95,7 +114,46 @@ Exec is always blocked by an effective Tool-name deny. In `manual` Session mode 
 | Yield | Positive `yieldMs`, without `background` | Races completion against the deadline; completed commands return normally, still-running commands become background-visible |
 | Background | `background: true` | Waits only for successful spawn and returns a `runId` immediately |
 
-An explicit timeout applies to every mode. Background and yield modes have no implicit 30-second timeout. Foreground commands bypass the registry; managed yield/background commands create records. Output combines stdout and stderr chunks in observed timestamp order and reports real Framework activity. Non-zero exit, timeout, and Abort are failed Tool executions; `ToolExecutionContext.signal` is passed to process execution until ownership is handed to ProcessRegistry.
+An explicit timeout applies to every mode. Background and yield modes have no implicit 30-second timeout. Host-direct foreground commands bypass the registry; sandbox foreground execution has a private resource entry that is not Process-visible. Managed yield/background commands create records. Output combines stdout and stderr chunks in observed timestamp order and reports real Framework activity. Non-zero exit, timeout, and Abort are failed Tool executions; `ToolExecutionContext.signal` is passed to process execution until ownership is handed to ProcessRegistry.
+
+### Opt-in native sandbox
+
+Global startup-only `agents.sandbox` selects public MXC SDK 1.1.0 on supported
+Windows BaseContainer or Linux bubblewrap with Node 24.21+ in the Node 24 line. Off leaves host-direct
+execution unchanged. Startup awaits SDK validation before publication; unsupported
+enabled hosts/requests fail without fallback.
+
+A fixed Node entry inside the boundary prepares private HOME/appdata/TEMP and
+private npm data before unchanged cmd execution. npm is offline only in network
+mode `none`. Its initial frame confirms
+actual Shell spawn; later output remains user data. Host/caller Node startup hooks
+cannot run in the bootstrap. Necessary installed package metadata is read-only,
+not a whole-project read grant.
+
+Linux reuses the control/framing/supervision path but launches `/bin/sh -c`,
+with a ready private HOME/cache and namespace-private `/tmp`; no Windows profile
+variables or enumeration are applied. Runtime requires bubblewrap availability,
+and unsupported actual mount/setup requests fail before successful handoff.
+Linux path/environment identity is case-sensitive. Broad host-temp mounts,
+including aliases, are rejected rather than replacing private `/tmp`.
+
+The trusted first frame confirms the namespace Shell; the Linux management PID
+is the SDK's positive host root (`bwrap`), not the namespace PID. Explicit Node
+runtime/npm-library reads cover necessary installed tool paths without exposing
+all user data. Windows Shell PID presentation and bootstrap behavior are unchanged.
+
+Content access follows the configured/native effective policy; cwd is not a
+grant. Startup-only `network` is `none` (default), `outbound`, or
+`outbound-and-loopback`. General ingress stays denied; the third mode enables
+bidirectional host loopback with a startup risk warning on supported Windows
+hosts. Linux rejects that mode and requires MXC's additional private-network
+helpers for outbound mode; missing capability fails instead of using host
+networking. Outbound can reach private-network destinations on Linux.
+The original directory remains in use; no copy/rollback or resource-quota service
+is provided. Host file/web tools and arbitrary Extensions remain outside this
+OS boundary. File/search tools additionally enforce the shared explicit reads
+and user rules in software, as described above.
+[Sandbox Execution](../specifications/sandbox-execution.md) owns details.
 
 ## 7. Process management
 
@@ -108,11 +166,11 @@ An explicit timeout applies to every mode. Background and yield modes have no im
 { action: 'kill', runId }
 ```
 
-`ProcessRegistry` is a module-level in-memory singleton shared by both Tools. Records are owned and queried by Session. It admits at most eight active managed processes, retains only the newest 1 MiB of combined output per process with an explicit truncation marker, and retains at most 32 terminal records. Records track command, working directory, lifecycle status, visibility, timing, PID, bounded output, exit data, and whether a yield promoted the process.
+`ProcessRegistry` is a module-level in-memory singleton shared by both Tools. Records are owned and queried by Session. It admits at most eight managed resource reservations, including terminal records whose cleanup remains unconfirmed, retains only the newest 1 MiB of managed output with an explicit truncation marker, and retains at most 32 released terminal managed records. Private foreground sandbox resources do not consume those quotas or appear in Process queries. Records track command, working directory, lifecycle status, visibility, timing, PID, bounded output, exit data, control ownership and whether a yield promoted the process.
 
-Pure foreground processes are not registered. Yield records start as `internal`; a still-running record becomes `background` only at the yield deadline. Immediate background records are visible from creation. Successful background/yield handoff removes Parent Abort ownership. `list` returns only visible records owned by the calling Session in creation order; status, log, and kill reject internal, unknown, or cross-Session IDs. Logs may return a positive `tailLines` suffix. Forks inherit no records; Session deletion cleans owned processes before committing deletion, and bounded Host shutdown cleans every remaining managed process.
+Pure host-direct foreground processes are not registered. Managed startup records are internal; immediate background becomes visible after successful startup/handoff, and yield promotes only a still-running record. Successful handoff removes Parent Abort ownership. `list` returns only visible managed records owned by the calling Session in creation order; status, log, and kill reject internal, foreground, unknown, or cross-Session IDs. Logs may return a positive `tailLines` suffix. Forks inherit no records. Session deletion and bounded Host shutdown visit unreleased controls even after command termination, including private foreground entries; unconfirmed cleanup remains owned and is reported as failure.
 
-`kill` is idempotent for terminal or concurrently disappeared processes and records manual termination as `aborted`. On Windows, tree termination tries `taskkill /T /PID` and escalates after a grace window to `/F /T /PID`. On Unix, it prefers process-group `SIGTERM`, falls back to a single PID when needed, and escalates to `SIGKILL` after the grace window. Timeout and Abort reuse the same tree-kill path. The registry's normal completion does not overwrite an existing terminal state; manual kill has a force-complete path to settle platform races.
+`kill` is idempotent for released terminal or concurrently disappeared processes and records manual termination as `aborted`. Host-direct Windows termination tries `taskkill /T /PID` and escalates to `/F /T /PID`; Unix uses process groups/signals as before. Sandbox termination uses its retained SDK handle, not the displayed Shell PID. Timeout and Abort reuse the corresponding control. Cleanup failure is not reported as successful kill. The registry's normal completion does not overwrite an existing terminal state; manual kill has a force-complete path to settle active-process platform races.
 
 ## 8. Evidence
 

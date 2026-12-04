@@ -1,4 +1,16 @@
 export { ChannelOperationError } from './types.js';
+import type { ApprovalRequestView } from './types.js';
+
+export function projectApprovalRequest(request: ApprovalRequestView): ApprovalRequestView {
+  return {
+    id: request.id, sessionId: request.sessionId, turnId: request.turnId,
+    callId: request.callId, executionId: request.executionId,
+    toolName: request.toolName, operations: structuredClone(request.operations),
+    summary: request.summary,
+    ...(request.reason === undefined ? {} : { reason: request.reason }),
+  };
+}
+
 export type {
   SessionPermissionMode,
   SessionPermissionState,
@@ -21,6 +33,9 @@ export type {
   ApprovalInteractionRequest,
   ApprovalInteractionResponse,
   ApprovalRequest,
+  ApprovalRequestView,
+  ApprovalRequestedEvent,
+  ApprovalClosedEvent,
   ApprovalRequestOptions,
   ApprovalResult,
   Channel,

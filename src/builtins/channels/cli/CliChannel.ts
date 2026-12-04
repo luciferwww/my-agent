@@ -310,6 +310,11 @@ export class CliChannel implements Channel {
   private approvalPromptId?: string;
   private readonly approvalEnabled: boolean;
   private cancelApprovalPrompt?: () => void;
+  private readonly pendingApprovals = new Map<string, {
+    request: ApprovalRequest;
+    onDecision: (decision: ApprovalDecision) => void;
+    answered: boolean;
+  }>();
   private readonly activeTurnIds = new Set<string>();
   private readonly idleWaiters = new Set<() => void>();
   // ── Abort / Ctrl+C 状态（core-abort-spec.md §12）─────────────
@@ -552,6 +557,7 @@ export class CliChannel implements Channel {
 
       while (!this.stopped) {
         await this.waitUntilIdle();
+        while (this.approvalPromptCompletion) await this.approvalPromptCompletion;
         if (this.stopped) break;
 
         let line: string;
@@ -678,7 +684,7 @@ export class CliChannel implements Channel {
       '    /session delete                              Delete the current Session',
       '  Permissions',
       '    /permission                                  Select a permission mode',
-      '    /permission manual|allow_all                 Set permission mode directly',
+      '    /permission manual|smart|allow_all           Set permission mode directly',
       '  Process control',
       '    Input                                        Available only while no Turn is running',
       '    Ctrl+C                                       Abort work; press twice to exit',
@@ -1089,13 +1095,18 @@ export class CliChannel implements Channel {
     const mode = input.slice('/permission'.length).trim();
     if (!mode) {
       const permission = capability.getPermissionMode(this.sessionId);
-      const result = await this.promptSelection<'manual' | 'allow_all'>(
+      const result = await this.promptSelection<'manual' | 'smart' | 'allow_all'>(
         'permission',
         [
           {
             value: 'manual',
             label: 'manual (individual approvals required)',
             current: permission.mode === 'manual',
+          },
+          {
+            value: 'smart',
+            label: 'smart (review Exec; retain other Tool permissions)',
+            current: permission.mode === 'smart',
           },
           {
             value: 'allow_all',
@@ -1109,7 +1120,7 @@ export class CliChannel implements Channel {
       }
       return true;
     }
-    if (mode !== 'manual' && mode !== 'allow_all') {
+    if (mode !== 'manual' && mode !== 'smart' && mode !== 'allow_all') {
       this.renderPermissionUsage();
       return true;
     }
@@ -1118,7 +1129,7 @@ export class CliChannel implements Channel {
   }
 
   private async applyPermissionMode(
-    mode: 'manual' | 'allow_all',
+    mode: 'manual' | 'smart' | 'allow_all',
     capability: ChatSessionCapability,
   ): Promise<void> {
     const sessionId = this.sessionId;
@@ -1145,12 +1156,14 @@ export class CliChannel implements Channel {
     this.output.write(cyan(
       `[permission] ${permission.mode === 'allow_all'
         ? 'allow_all (Allow all for this Session)'
+        : permission.mode === 'smart'
+        ? 'smart (review Exec; retain other Tool permissions)'
         : 'manual (individual approvals required)'}\n`,
     ));
   }
 
   private renderPermissionUsage(): void {
-    this.output.write(red('[permission error] usage: /permission | /permission manual | /permission allow_all\n'));
+    this.output.write(red('[permission error] usage: /permission | /permission manual | /permission smart | /permission allow_all\n'));
   }
 
   private async handleModelCommand(input: string): Promise<boolean> {
@@ -1339,6 +1352,7 @@ export class CliChannel implements Channel {
       sessionId: this.sessionId,
     });
     this.pendingPromptAbort?.abort(new Error('CliChannel stopped'));
+    this.pendingApprovals.clear();
     this.releaseIdleWaiters();
     this.rl?.close();
     this.rl = undefined;
@@ -1519,15 +1533,16 @@ export class CliChannel implements Channel {
     return { selected: true, value: option.value };
   }
 
-  private isAcceptableRequest(request: ApprovalRequest): boolean {
+  private isAcceptableRequest(request: Pick<ApprovalRequest, 'originChannelId'>): boolean {
     return this.approvalEnabled
       && (request.originChannelId === undefined || request.originChannelId === this.id)
       && !!this.rl
-      && !this.approvalPromptCompletion;
+      && !this.stopped;
   }
 
   private makeInteractionAdapter(): ChannelInteractionTransport {
     return {
+      canAcceptApproval: (request) => this.isAcceptableRequest(request),
       sendInteractionRequest: (request) => {
         if (request.kind !== 'approval' || !this.isAcceptableRequest(request)) {
           return { status: 'unavailable', reason: 'delivery_failed' };
@@ -1565,19 +1580,33 @@ export class CliChannel implements Channel {
   }
 
   private promptApproval(
-    request: Pick<ApprovalRequest, 'id' | 'toolName' | 'input'>,
+    request: ApprovalRequest,
     onDecision: (decision: ApprovalDecision) => void,
   ): { status: 'accepted' } | { status: 'unavailable'; reason: 'delivery_failed' } {
     if (!this.rl) {
       return { status: 'unavailable', reason: 'delivery_failed' };
     }
-    if (this.approvalPromptCompletion) {
-      return { status: 'unavailable', reason: 'delivery_failed' };
+    this.pendingApprovals.set(request.id, { request, onDecision, answered: false });
+    if (this.pendingPromptKind === 'approval') {
+      this.output.write(yellow(`\n[approval] pending: ${this.pendingApprovals.size}\n`));
+      this.rl.prompt(true);
     }
+    this.startNextApprovalPrompt();
+    return { status: 'accepted' };
+  }
+
+  private startNextApprovalPrompt(): void {
+    if (!this.rl || this.stopped || this.approvalPromptCompletion) return;
+    const entry = [...this.pendingApprovals.values()].find(item => !item.answered);
+    if (!entry) return;
+    const { request, onDecision } = entry;
     this.breakStream();
     this.output.write(
       yellow(
-        `[approval] tool: ${request.toolName}\n           input: ${JSON.stringify(request.input)}\n`,
+        `[approval] tool: ${request.toolName} (${this.pendingApprovals.size} pending)\n`
+        + `           summary: ${JSON.stringify(request.summary)}\n`
+        + `           operations: ${JSON.stringify(request.operations, null, 2)}\n`
+        + (request.reason === undefined ? '' : `           reason: ${JSON.stringify(request.reason)}\n`),
       ),
     );
     let settleApprovalPrompt!: () => void;
@@ -1595,6 +1624,7 @@ export class CliChannel implements Channel {
         this.approvalPromptId = undefined;
         this.cancelApprovalPrompt = undefined;
       }
+      this.startNextApprovalPrompt();
       settleApprovalPrompt();
     };
     this.cancelApprovalPrompt = () => {
@@ -1608,6 +1638,8 @@ export class CliChannel implements Channel {
       if (finished) return;
       void this.question(yellow('approve? (y/n)> '), 'approval').then(
         (answer) => {
+          if (this.pendingApprovals.get(request.id) !== entry) return;
+          entry.answered = true;
           const decision: ApprovalDecision =
             answer.trim().toLowerCase() === 'y' ? 'allow' : 'deny';
           log.debug('cli approval answer captured', {
@@ -1631,17 +1663,18 @@ export class CliChannel implements Channel {
     } else {
       startApprovalPrompt();
     }
-    return { status: 'accepted' };
   }
 
   private closeApproval(id: string, result: ApprovalClosedResult): void {
-    if (this.approvalPromptId !== id) return;
-    this.cancelApprovalPrompt?.();
-    this.output.write(yellow(`\n[approval] closed (${result.outcome})\n`));
+    const known = this.pendingApprovals.delete(id);
+    if (this.approvalPromptId === id) this.cancelApprovalPrompt?.();
+    else if (!known) return;
+    this.output.write(yellow(`\n[approval] closed (${result.code}) [${id}] (${this.pendingApprovals.size} pending)\n`));
+    if (this.pendingPromptKind === 'approval') this.rl?.prompt(true);
     log.info('cli approval closed', {
       channelId: this.id,
       approvalId: id,
-      outcome: result.outcome,
+      code: result.code,
     });
   }
 }

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createWriteFileTool } from './write-file-tool.js';
 import type { Tool } from '../../../../core/tools/types.js';
@@ -38,5 +38,20 @@ describe('writeFileTool', () => {
     expect(result.outcome).toBe('success');
     expect(result.content).toContain('created: false');
     expect(await readFile(join(agentHome, 'notes.txt'), 'utf8')).toBe('new\n');
+  });
+
+  it('distinguishes a newline-only edit in the full-file authorization preview', async () => {
+    await writeFileTool.execute({ path: 'note.txt', content: 'same' }, TEST_TOOL_CONTEXT);
+    const authorize = vi.fn(async () => {});
+    await writeFileTool.execute({ path: 'note.txt', content: 'same\n' }, { ...TEST_TOOL_CONTEXT, authorize });
+    expect(authorize).toHaveBeenCalledExactlyOnceWith({
+      operations: [{
+        action: 'write', files: [{
+          path: join(agentHome, 'note.txt'), operation: 'edit',
+          diff: expect.stringContaining('-same\n\\ No newline at end of file\n+same'),
+        }],
+      }],
+    });
+    expect(await readFile(join(agentHome, 'note.txt'), 'utf8')).toBe('same\n');
   });
 });

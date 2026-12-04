@@ -88,7 +88,7 @@ export function toolDisplayTitle(segment: ConversationSegment): string {
       const range = readRange(input.from, end);
       return file && range !== undefined ? `Read memory ${file}${range}` : fallback;
     }
-    case 'list_dir': return file ? `List ${file}` : fallback;
+    case 'list_dir': return file ? `List directory ${file}` : fallback;
     case 'write_file': return file ? `Write ${file}` : fallback;
     case 'edit_file': return file ? `Edit ${file}` : fallback;
     case 'memory_write':

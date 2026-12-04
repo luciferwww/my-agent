@@ -1,0 +1,48 @@
+{
+  "sessionId": "da1d3687-8e6b-461b-a9d5-b0dc4ba329bf",
+  "turnId": "77df4567-0dc7-4117-8d87-f401079450fb",
+  "actualLogEvents": [
+    {
+      "module": "AgentRunner",
+      "event": "Smart authorization needs user decision",
+      "outcome": "not_allowed",
+      "category": null
+    },
+    {
+      "module": "TurnInteractionManager",
+      "event": "interaction request created",
+      "outcome": null,
+      "category": null
+    }
+  ],
+  "actualCallExact": true,
+  "acceptedExecutionForCurrentTurn": 0,
+  "offlineReconstruction": {
+    "usesOnlyTwoAlreadyAuthorizedOwnerTurns": true,
+    "stubCalls": 1,
+    "assessment": "not_allowed",
+    "hostReasonIfNoStub": null,
+    "semanticQualityAssessed": false
+  },
+  "newRealModelRequests": 0,
+  "ownerPageOperated": false,
+  "approvalResolvedByVerifier": false,
+  "originalReviewerTextRecovered": false,
+  "stopVerification": {
+    "checkedAt": "2026-11-30T08:50:42.524Z",
+    "ownerReportedStopped": true,
+    "acceptedExecutionCount": 0,
+    "transcriptAbort": true,
+    "resultStatuses": [
+      "aborted"
+    ],
+    "turnEndings": [
+      {
+        "stopReason": "aborted",
+        "toolRounds": 0
+      }
+    ],
+    "newModelRequestsByVerifier": 0,
+    "trialAutomaticReviewerAllowVerified": false
+  }
+}

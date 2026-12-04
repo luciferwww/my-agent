@@ -9,7 +9,7 @@
 > Decision: [ADR-015: Session Identity and Materialization](../../../decisions/adr-015-session-identity-and-materialization.md)
 > Specification: [Session Management Specification](session-management-specification.md)
 > Validation record: [Validation](validation.md)
-> Research input: [New Session Model Design Draft](../../../research/session-model-design-draft.md)
+> Research disposition: Superseded full draft retired; ADR-015 and the Specification above retain the identity/materialization design.
 > Authorization: Delivery approved by the project owner on 2026-09-18
 
 ## 1. Outcome

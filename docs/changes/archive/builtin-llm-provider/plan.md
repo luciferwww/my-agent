@@ -10,7 +10,7 @@
 > Decision: [ADR-016: Unified Built-in LLM Provider](../../../decisions/adr-016-unified-builtin-llm-provider.md)
 > Specification: [Unified Built-in LLM Provider Specification](builtin-llm-provider-specification.md)
 > Validation record: [Validation](validation.md)
-> Research input: [Built-in LLM Provider Design Draft](../../../research/builtin-llm-providers-design-draft.md)
+> Research disposition: Superseded full draft retired; the decision and Specification above retain the accepted design.
 > Authorization: Delivery approved and closeout accepted by the project owner on 2026-09-20.
 
 ## 1. Outcome

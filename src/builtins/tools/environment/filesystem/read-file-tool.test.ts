@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createReadFileTool } from './read-file-tool.js';
 import type { Tool } from '../../../../core/tools/types.js';
@@ -36,8 +36,13 @@ describe('readFileTool', () => {
 
   it('reads a specific line range', async () => {
     await writeFile(join(agentHome, 'note.txt'), 'a\nb\nc\nd\n');
-
-    const result = await readFileTool.execute({ path: 'note.txt', startLine: 2, endLine: 3 }, TEST_TOOL_CONTEXT);
+    const authorize = vi.fn(async () => {});
+    const result = await readFileTool.execute({ path: 'note.txt', startLine: 2, endLine: 3 }, {
+      ...TEST_TOOL_CONTEXT, authorize,
+    });
+    expect(authorize).toHaveBeenCalledExactlyOnceWith({
+      operations: [{ action: 'read', targets: [{ type: 'file', path: join(agentHome, 'note.txt') }] }],
+    });
     expect(result.outcome).toBe('success');
     expect(result.content).toContain('lines: 2-3 of 4');
     expect(result.content).toContain('\nb\nc');

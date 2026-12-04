@@ -49,7 +49,7 @@ function setup() {
     syncApprovalCards(states, pending);
     return result;
   };
-  const view = () => buildExecutionPresentation(states, 'root', pending);
+  const view = () => buildExecutionPresentation(states, 'root');
   return { states, root, pending, event, history, view };
 }
 
@@ -59,6 +59,26 @@ function texts(items: ConversationItem[]): string[] {
 }
 
 describe('recursive execution presentation', () => {
+  it('preserves current authorization and transformed input without backfilling legacy sources', () => {
+    const { event, history, view } = setup();
+    event({ type: 'tool_call_requested', sessionId: 'root', turnId: 'root-turn', callId: 'call', name: 'exec', input: { command: 'original' } });
+    event({
+      type: 'tool_use', sessionId: 'root', turnId: 'root-turn', callId: 'call', executionId: 'execution',
+      input: { command: 'transformed' }, authorization: { source: 'smart_rule' },
+    });
+    expect(view().items[0].segments![0]).toMatchObject({
+      input: { command: 'transformed' }, authorization: { source: 'smart_rule' },
+    });
+    history([assistant('entry', 'root', [
+      { type: 'tool_use', id: 'recorded', name: 'exec', authorization: { source: 'user' } },
+      { type: 'tool_use', id: 'legacy', name: 'exec' },
+    ])], [], true);
+    const recorded = view().items.flatMap(item => item.segments ?? []).find(segment => segment.callId === 'recorded');
+    const legacy = view().items.flatMap(item => item.segments ?? []).find(segment => segment.callId === 'legacy');
+    expect(recorded?.authorization).toEqual({ source: 'user' });
+    expect(legacy?.authorization).toBeUndefined();
+  });
+
   it.each(['success', 'error'])('collapses History completion once and preserves reopened %s details', status => {
     const { states, root, history, view } = setup();
     const records = (toolStatus: string) => [
@@ -468,27 +488,28 @@ describe('recursive execution presentation', () => {
     expect(view().itemsBySession.a[1].segments![0].resultContent).toBe('');
   });
 
-  it('moves a Root-addressed pending approval onto the exact nested Tool without duplication', () => {
+  it('attaches a Root-addressed pending approval only after its exact nested Tool is loaded', () => {
     const { states, root, pending, event, history, view } = setup();
     const request = {
       id: 'approval', sessionId: 'root', turnId: 'b-turn', callId: 'read',
-      toolName: 'read_file', input: { path: 'example' },
+      toolName: 'read_file', executionId: `execution-${'read'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: { path: 'example' } }],
     };
     pending.set(request.id, request);
-    expect(view().items[0].segments?.[0].type).toBe('approval');
+    expect(view().items).toEqual([]);
     history([
       assistant('parent', 'root', [task('a')]),
       assistant('a-entry', 'a', [task('b')]),
       assistant('b-entry', 'b', [{ type: 'tool_use', id: 'read', name: 'read_file', input: {} }]),
     ], [scope('a'), scope('b', 'a')]);
     expect(view().items.some(item => item.id === 'pending-approval')).toBe(false);
-    expect(view().itemsBySession.b[0].segments![0].approval)
-      .toMatchObject({ id: request.id, status: 'pending', input: request.input });
-    expect(root.historyItems[0].segments![0].approval).toBeUndefined();
+    expect(view().itemsBySession.b[0].segments![0].approvals)
+      .toMatchObject([{ id: request.id, status: 'pending', operations: request.operations }]);
+    expect(view().itemsBySession.b[0].segments![0].input).toEqual({});
+    expect(root.historyItems[0].segments![0].approvals).toBeUndefined();
     pending.delete(request.id);
-    markApprovalClosed(states.b, request.id, 'denied', 'user', 'b-turn', 'read');
+    markApprovalClosed(states.b, request.id, { code: 'user_denied', message: 'User denied.' });
     syncApprovalCards(states, pending);
-    expect(view().itemsBySession.b[0].segments![0].approval?.status).toBe('denied');
+    expect(view().itemsBySession.b[0].segments![0].approvals?.[0].status).toBe('user_denied');
     event({
       type: 'tool_result', sessionId: 'b', turnId: 'b-turn', callId: 'read',
       executionId: 'execution', result: { status: 'denied', content: 'denied' },
@@ -497,44 +518,32 @@ describe('recursive execution presentation', () => {
       .toMatchObject({ status: 'denied', resultContent: 'denied' });
   });
 
-  it('keeps unmatched approvals actionable and never activates closed historical requests', () => {
-    const { pending, history, view } = setup();
-    history([assistant('parent', 'root', [task('a')])], [scope('a')]);
-    pending.set('unmatched', {
-      id: 'unmatched', sessionId: 'root', turnId: 'not-loaded', callId: 'missing',
-      toolName: 'write_file', input: {},
-    });
-    pending.set('unrelated', {
-      id: 'unrelated', sessionId: 'other', turnId: 'other-turn', callId: 'other',
-      toolName: 'read_file', input: {},
-    });
-    expect(view().items.filter(item => item.label === 'Approval')).toHaveLength(1);
-    pending.clear();
-    expect(view().items.filter(item => item.label === 'Approval')).toHaveLength(0);
-    expect(view().items[0].segments![0].approval).toBeUndefined();
-  });
-
-  it.each([
-    ['approved', 'resolved', 'requested'],
-    ['denied', 'denied', 'denied'],
-    ['aborted', 'aborted', 'aborted'],
-    ['unavailable', 'unavailable', 'approval_unavailable'],
-    ['failed', 'failed', 'error'],
-  ])('closes nested approval %s without leaving an awaiting-decision badge', (outcome, approvalStatus, toolStatus) => {
+  it('closes same-Tool requests by ID without inferring the Tool outcome or another request result', () => {
     const { states, pending, history, view } = setup();
     pending.set('approval', {
       id: 'approval', sessionId: 'root', turnId: 'a-turn',
-      callId: 'read', toolName: 'read_file', input: {},
+      callId: 'read', toolName: 'read_file', executionId: `execution-${'read'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
     });
+    pending.set('second', { ...pending.get('approval')!, id: 'second' });
     history([
       assistant('parent', 'root', [task('a')]),
       assistant('a-entry', 'a', [{ type: 'tool_use', id: 'read', name: 'read_file' }]),
     ], [scope('a')]);
-    pending.clear();
-    markApprovalClosed(states.a, 'approval', outcome, 'user', 'a-turn', 'read');
+    const before = view().itemsBySession.a[0].segments![0];
+    const status = before.status;
+    pending.delete('approval');
+    markApprovalClosed(states.a, 'approval', { code: 'user_denied', message: 'User denied.' });
     syncApprovalCards(states, pending);
     expect(view().itemsBySession.a[0].segments![0])
-      .toMatchObject({ status: toolStatus, approval: { status: approvalStatus } });
+      .toMatchObject({
+        status, approvals: [{ id: 'approval', status: 'user_denied' }, { id: 'second', status: 'pending' }],
+      });
+    pending.clear();
+    markApprovalClosed(states.a, 'second', { code: 'approved', source: 'user' });
+    syncApprovalCards(states, pending);
+    expect(view().itemsBySession.a[0].segments![0]).toMatchObject({
+      status, approvals: [{ status: 'user_denied' }, { status: 'approved', result: { code: 'approved', source: 'user' } }],
+    });
   });
 
   it('renders every retained item of a complete Turn larger than the request maximum', () => {

@@ -4,7 +4,10 @@ This repository uses a spec-driven workflow. The authoritative process is [Devel
 
 ## Setup
 
-The project requires Node.js 22.
+The project requires Node.js 24 LTS, version 24.21.0 or later.
+Restore native dependencies for that runtime rather than reusing Node 22 ABI
+binaries, particularly `better-sqlite3`. MXC's Windows stdio binding requires
+this runtime floor; no machine-wide Node installation is performed by the agent.
 
 ```bash
 npm install
@@ -26,6 +29,19 @@ When changing either dependency, run the native image compatibility integration
 tests in both import orders, the attachment tests, and real local embedding
 inference. Check that the dependency tree remains deduplicated. Do not remove
 the override until the upstream dependency ranges and native libraries align.
+
+### ONNX protobuf dependency security
+
+The targeted `onnx-proto` override pins `protobufjs` to `6.11.6`, within ONNX's
+declared 6.x range, to fix
+[GHSA-xq3m-2v4x-88gg](https://github.com/advisories/GHSA-xq3m-2v4x-88gg).
+When changing this override, verify the resolved dependency tree and ONNX
+model encode/decode compatibility, including 64-bit integer and byte fields.
+This minimal fix does not resolve
+[GHSA-66ff-xgx4-vchm](https://github.com/advisories/GHSA-66ff-xgx4-vchm) or
+[GHSA-75px-5xx7-5xc7](https://github.com/advisories/GHSA-75px-5xx7-5xc7);
+their published fixes require a newer major version and separate compatibility
+validation.
 
 ## Before Changing Files
 

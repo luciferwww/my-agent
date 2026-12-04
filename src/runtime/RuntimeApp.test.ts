@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import type { CurrentCallApprovalCapability } from '../core/approval/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModelInvocationError } from '../core/model-invocation/index.js';
 import { unusedInvocationPort } from '../test-fixtures/provider.js';
@@ -54,6 +55,17 @@ import { SessionManager } from '../core/session/SessionManager.js';
 import { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
 import { ensureAgentContext } from '../core/agent-context/index.js';
 import { DEFAULT_MEMORY_CONFIG } from '../core/memory/index.js';
+
+async function requestApprovalForTest(
+  capability: CurrentCallApprovalCapability | undefined,
+  request: Parameters<CurrentCallApprovalCapability['request']>[0],
+  signal: AbortSignal,
+) {
+  if (!capability) throw new Error('Missing Approval capability.');
+  const candidate = await capability.request(request, signal);
+  capability.complete(request.id, candidate);
+  return candidate;
+}
 
 function testApplicationConfig(
   defaultModel: { readonly providerId: string; readonly modelId: string } | null = {
@@ -1001,6 +1013,7 @@ describe('RuntimeApp', () => {
           reportActivity: () => {},
           subagentDepth: 0,
           signal: params.signal,
+          authorize: async () => {},
         });
         return {
           text: taskResult.content,
@@ -1018,14 +1031,14 @@ describe('RuntimeApp', () => {
       if (!params.approvalCapability || !params.signal) {
         throw new Error('Child Approval capability is missing.');
       }
-      const approval = await params.approvalCapability.request({
+      const approval = await requestApprovalForTest(params.approvalCapability, {
         callId: 'child-tool-call',
         toolName: 'child_tool',
-        input: {},
+        id: randomUUID(), executionId: `execution-${'child-tool-call'}`, operations: [{ action: 'tool_call' as const, input: {} }],
         sessionId: params.sessionId,
         turnId: params.turnId,
       }, params.signal);
-      expect(approval).toEqual({ outcome: 'approved' });
+      expect(approval).toEqual({ code: 'approved', source: 'user' });
       return {
         text: 'child result',
         content: [{ type: 'text', text: 'child result' }],
@@ -1155,6 +1168,7 @@ describe('RuntimeApp', () => {
         sessionId: params.sessionId, turnId: params.turnId, callId: 'load-skill',
         executionId: 'execution', reportActivity: () => {},
         subagentDepth: params.subagentDepth ?? 0, signal: params.signal,
+                                                  authorize: async () => {},
       };
       if ((params.subagentDepth ?? 0) === 0 && ++roots === 1) {
         expect(params.systemPrompt).toContain('- root-skill: root-skill summary');
@@ -1235,6 +1249,7 @@ describe('RuntimeApp', () => {
           sessionId: params.sessionId, turnId: params.turnId, callId: 'delegate',
           executionId: 'execution', reportActivity: () => {},
           subagentDepth: 0, signal: params.signal,
+                            authorize: async () => {},
         })).toMatchObject({ outcome: 'success' });
       } else {
         if (!params.toolPolicy) throw new Error('Missing Child Tool policy.');
@@ -1272,7 +1287,7 @@ describe('RuntimeApp', () => {
       agents: {
         steeringEnabled: false, maxLlmCallsPerTurn: 7,
         maxSubagentDepth: 3,
-        defaults: { tools: { allow: ['demo_tool'], deny: ['write_file'] } },
+        defaults: { tools: { deny: ['write_file'] } },
         list: [{ id: 'reviewer', tools: { deny: ['exec'] } }, { id: 'missing', enabled: false }],
       },
     }));
@@ -1293,6 +1308,7 @@ describe('RuntimeApp', () => {
         sessionId: params.sessionId, turnId: params.turnId, callId: `task-${prompt}`,
         executionId: `execution-${prompt}`, reportActivity: () => {},
         subagentDepth: params.subagentDepth ?? 0, signal: params.signal,
+                                                  authorize: async () => {},
       });
     }
     const run = vi.fn(async (params: RunParams): Promise<RunResult> => {
@@ -1329,7 +1345,7 @@ describe('RuntimeApp', () => {
         expect(policy.isDenied('task')).toBe(params.subagentDepth === 2);
         expect(policy.isDenied('write_file')).toBe(false);
         expect(policy.isDenied('edit_file')).toBe(true);
-        expect(policy.decide('demo_tool', {}, true)).toBe('allow');
+        expect(policy.isDenied('demo_tool')).toBe(false);
         if (params.message === 'review') {
           expect(policy.isDenied('exec')).toBe(true);
           expect(await delegate(params, 'researcher', 'recursive')).toMatchObject({ outcome: 'success' });
@@ -1372,7 +1388,7 @@ describe('RuntimeApp', () => {
       const running = runRootTurnForTest(app, { sessionId: 'main', message: 'delegate', promptMode: 'full' });
       await entered.promise;
       await update('agents:execution', { steeringEnabled: true, maxSubagentDepth: 2, maxLlmCallsPerTurn: 2 });
-      await update('agents:defaults', { tools: { allow: ['demo_tool'], deny: ['edit_file'] } });
+      await update('agents:defaults', { tools: { deny: ['edit_file'] } });
       proceed.resolve();
       await expect(running).resolves.toMatchObject({ text: 'done' });
       expect(events.filter(event => event.type === 'subagent_start').map(event => event.subagentType))
@@ -1429,6 +1445,7 @@ describe('RuntimeApp', () => {
           sessionId: params.sessionId, turnId: params.turnId, callId,
           executionId: `execution-${depth}`, reportActivity: () => {},
           subagentDepth: depth, signal: params.signal,
+                                authorize: async () => {},
         });
         expect(result.outcome).toBe('success');
       }
@@ -1610,6 +1627,7 @@ describe('RuntimeApp', () => {
           reportActivity: () => {},
           subagentDepth: 0,
           signal: params.signal,
+          authorize: async () => {},
         });
         taskOutcome = result.outcome;
       } else if (params.sessionId === 'new-root') {
@@ -2203,7 +2221,7 @@ describe('RuntimeApp', () => {
     });
   });
 
-  it('cleans Memory exactly once after Builder-side Unit assembly failure', async () => {
+  it.each([false, true])('cleans Memory once after Unit assembly failure (async=$0)', async (asynchronous) => {
     const events: RuntimeEvent[] = [];
     const memoryClose = vi.fn();
     const startupError = new Error('tool assembly failed');
@@ -2215,6 +2233,7 @@ describe('RuntimeApp', () => {
       dependencies: createTestDependencies({
         createMemoryManager: async () => ({ close: memoryClose }) as never,
         getBuiltinContributionUnits: () => {
+          if (asynchronous) return Promise.reject(startupError);
           throw startupError;
         },
       }),
@@ -2741,15 +2760,15 @@ describe('RuntimeApp', () => {
           if (!params.approvalCapability || !params.signal) {
             throw new Error('Approval capability is missing.');
           }
-          const approval = await params.approvalCapability.request({
+          const approval = await requestApprovalForTest(params.approvalCapability, {
               callId: 'demo-call',
               toolName: 'demo_tool',
-              input: { approval: true },
+              id: randomUUID(), executionId: `execution-${'demo-call'}`, operations: [{ action: 'tool_call' as const, input: { approval: true } }],
               turnId: params.turnId,
               sessionId: params.sessionId,
             }, params.signal);
-          approvalDecision = approval.outcome;
-          if (approval.outcome === 'aborted') {
+          approvalDecision = approval.code;
+          if (approval.code === 'aborted') {
             return {
               text: '',
               content: [],
@@ -2849,7 +2868,7 @@ describe('RuntimeApp', () => {
           toolName: 'demo_tool',
           originClientId: 'client-2',
         }),
-        result: { outcome: 'aborted', reason: 'turn' },
+        result: { code: 'aborted', message: expect.any(String) },
       });
     } finally {
       vi.useRealTimers();
@@ -2862,16 +2881,13 @@ describe('RuntimeApp', () => {
       const capability = params.approvalCapability;
       if (!capability || !params.signal) throw new Error('Approval capability is missing.');
       decisions.push({
-        decision: params.toolPolicy.decide(
-          'unmatched_tool',
-          {},
-          params.approvalCapability !== undefined,
-        ),
+        denied: params.toolPolicy.isDenied('unmatched_tool'),
         hasApprovalCapability: params.approvalCapability !== undefined,
-        result: await capability.request({
+        result: await requestApprovalForTest(capability, {
+          id: randomUUID(), executionId: 'unmatched-execution',
           callId: 'unmatched-call',
           toolName: 'unmatched_tool',
-          input: {},
+          operations: [{ action: 'tool_call', input: {} }],
           sessionId: params.sessionId,
           turnId: params.turnId,
         }, params.signal),
@@ -2896,14 +2912,14 @@ describe('RuntimeApp', () => {
       agentHome: agentHome,
       loadedUnits: [testChannel.unit],
       applicationConfig: testApplicationConfig(),
-      cliOverrides: { tools: { allow: [], deny: [] } },
+      cliOverrides: { tools: { deny: [] } },
       dependencies: deps,
     });
     await testChannel.dispatch({ sessionId: 'main', message: 'first request' });
     const expected = {
-      decision: 'requires_approval',
+      denied: false,
       hasApprovalCapability: true,
-      result: { outcome: 'unavailable', reason: 'delivery_failed' },
+      result: { code: 'approval_unavailable', message: expect.stringContaining('delivery_failed') },
     };
     expect(decisions).toEqual([expected]);
 
@@ -2928,10 +2944,11 @@ describe('RuntimeApp', () => {
     let outcome: unknown;
     const run = vi.fn(async (params: RunParams): Promise<RunResult> => {
       if (!params.approvalCapability || !params.signal) throw new Error('Missing Approval capability.');
-      outcome = await params.approvalCapability.request({
+      outcome = await requestApprovalForTest(params.approvalCapability, {
         callId: 'fanout-call',
         toolName: 'demo_tool',
-        input: { nested: { value: 1 } },
+        id: randomUUID(), executionId: `execution-${'fanout-call'}`, operations: [{ action: 'tool_call' as const, input: { nested: { value: 1 } } }],
+        reason: 'Original Smart reason',
         sessionId: params.sessionId,
         turnId: params.turnId,
       }, params.signal);
@@ -2956,15 +2973,18 @@ describe('RuntimeApp', () => {
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(outcome).toBeUndefined();
     expect(capabilities!.approvals.getPending()).toHaveLength(1);
-    expect(capabilities!.approvals.getPending('main')).toMatchObject([{ id: requests[0].id }]);
+    expect(capabilities!.approvals.getPending('main')).toMatchObject([{
+      id: requests[0].id, reason: 'Original Smart reason',
+    }]);
+    expect(requests[0].reason).toBe('Original Smart reason');
     expect(requests[0].originChannelId).toBeUndefined();
     expect(requests[0].originClientId).toBeUndefined();
     accepting.respond({
       id: requests[0].id, kind: 'approval', outcome: 'submitted', decision: 'allow',
     });
     await pendingTurn;
-    expect(outcome).toEqual({ outcome: 'approved' });
-    expect(closures).toMatchObject([{ request: { id: requests[0].id }, result: { outcome: 'approved' } }]);
+    expect(outcome).toEqual({ code: 'approved', source: 'user' });
+    expect(closures).toMatchObject([{ request: { id: requests[0].id }, result: { code: 'approved', source: 'user' } }]);
     expect(capabilities!.approvals.getPending()).toEqual([]);
     await app.close();
   });
@@ -2979,11 +2999,13 @@ describe('RuntimeApp', () => {
     const other = createApprovalTestChannel('other-approval', { approvalRequests: otherRequests });
     let capabilities: ChannelRuntimeCapabilities | undefined;
     other.channel.bindRuntimeCapabilities = (value) => { capabilities = value; };
+    let originCapabilities: ChannelRuntimeCapabilities | undefined;
+    origin.channel.bindRuntimeCapabilities = value => { originCapabilities = value; };
     let outcome: unknown;
     const run = vi.fn(async (params: RunParams): Promise<RunResult> => {
       if (!params.approvalCapability || !params.signal) throw new Error('Missing Approval capability.');
-      outcome = await params.approvalCapability.request({
-        callId: 'origin-call', toolName: 'demo_tool', input: {},
+      outcome = await requestApprovalForTest(params.approvalCapability, {
+        callId: 'origin-call', toolName: 'demo_tool', id: randomUUID(), executionId: `execution-${'origin-call'}`, operations: [{ action: 'tool_call' as const, input: {} }],
         sessionId: params.sessionId, turnId: params.turnId,
       }, params.signal);
       return {
@@ -3003,17 +3025,19 @@ describe('RuntimeApp', () => {
     const pendingTurn = origin.dispatch({ sessionId: 'main', message: 'approve', clientId: 'client-a' });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(otherRequests).toEqual([]);
-    expect(capabilities!.approvals.getPending()).toMatchObject([{
-      originChannelId: 'origin-approval', originClientId: 'client-a',
-    }]);
+    expect(capabilities!.approvals.getPending()).toEqual([]);
     other.respond({ id: requests[0].id, kind: 'approval', outcome: 'submitted', decision: 'deny' });
     await Promise.resolve();
     expect(outcome).toBeUndefined();
-    expect(capabilities!.approvals.getPending()).toHaveLength(1);
+    const pending = originCapabilities!.approvals.getPending();
+    expect(pending).toMatchObject([{ id: requests[0].id, executionId: requests[0].executionId }]);
+    expect(pending[0]).not.toHaveProperty('originChannelId');
+    expect(pending[0]).not.toHaveProperty('originClientId');
+    expect(pending[0]).not.toHaveProperty('input');
     origin.respond({ id: requests[0].id, kind: 'approval', outcome: 'submitted', decision: 'allow' });
     await pendingTurn;
     other.respond({ id: requests[0].id, kind: 'approval', outcome: 'submitted', decision: 'deny' });
-    expect(outcome).toEqual({ outcome: 'approved' });
+    expect(outcome).toEqual({ code: 'approved', source: 'user' });
     expect(capabilities!.approvals.getPending()).toEqual([]);
     await app.close();
   });
@@ -3028,8 +3052,8 @@ describe('RuntimeApp', () => {
       let outcome: unknown;
       const run = vi.fn(async (params: RunParams): Promise<RunResult> => {
         if (!params.approvalCapability || !params.signal) throw new Error('Missing Approval capability.');
-        outcome = await params.approvalCapability.request({
-          callId: 'unavailable-call', toolName: 'demo_tool', input: {},
+        outcome = await requestApprovalForTest(params.approvalCapability, {
+          callId: 'unavailable-call', toolName: 'demo_tool', id: randomUUID(), executionId: `execution-${'unavailable-call'}`, operations: [{ action: 'tool_call' as const, input: {} }],
           sessionId: params.sessionId, turnId: params.turnId,
         }, params.signal);
         return {
@@ -3047,7 +3071,7 @@ describe('RuntimeApp', () => {
         }),
       });
       await runRootTurnForTest(app, { sessionId: 'main', message: 'no origin', promptMode: 'full' });
-      expect(outcome).toEqual({ outcome: 'unavailable', reason: 'delivery_failed' });
+      expect(outcome).toEqual({ code: 'approval_unavailable', message: expect.stringContaining('delivery_failed') });
       await app.close();
     },
   );
@@ -3059,11 +3083,11 @@ describe('RuntimeApp', () => {
     const second = createApprovalTestChannel('second-approval', { approvalRequests: secondRequests });
     const run = vi.fn(async (params: RunParams): Promise<RunResult> => {
       if (!params.approvalCapability || !params.signal) throw new Error('Missing Approval capability.');
-      const result = await params.approvalCapability.request({
-        callId: 'sync-call', toolName: 'demo_tool', input: {},
+      const result = await requestApprovalForTest(params.approvalCapability, {
+        callId: 'sync-call', toolName: 'demo_tool', id: randomUUID(), executionId: `execution-${'sync-call'}`, operations: [{ action: 'tool_call' as const, input: {} }],
         sessionId: params.sessionId, turnId: params.turnId,
       }, params.signal);
-      expect(result).toEqual({ outcome: 'approved' });
+      expect(result).toEqual({ code: 'approved', source: 'user' });
       return {
         text: 'done', content: [{ type: 'text', text: 'done' }], stopReason: 'end_turn',
         usage: { inputTokens: 1, outputTokens: 1 }, toolRounds: 0,
@@ -3095,14 +3119,14 @@ describe('RuntimeApp', () => {
         if (!params.approvalCapability || !params.signal) {
           throw new Error('Approval capability is missing.');
         }
-        const approval = await params.approvalCapability.request({
+        const approval = await requestApprovalForTest(params.approvalCapability, {
             callId: 'demo-call',
             toolName: 'demo_tool',
-            input: {},
+            id: randomUUID(), executionId: `execution-${'demo-call'}`, operations: [{ action: 'tool_call' as const, input: {} }],
             turnId: params.turnId,
             sessionId: params.sessionId,
           }, params.signal);
-        if (approval.outcome !== 'aborted') {
+        if (approval.code !== 'aborted') {
           throw new Error('approval unexpectedly settled without shutdown');
         }
         return {
@@ -3148,7 +3172,7 @@ describe('RuntimeApp', () => {
           toolName: 'demo_tool',
           originClientId: 'client-1',
         }),
-        result: { outcome: 'aborted', reason: 'shutdown' },
+        result: { code: 'aborted', message: 'Runtime shutdown.' },
       },
     ]);
   });
@@ -3780,6 +3804,72 @@ describe('RuntimeApp', () => {
       expect(Object.isFrozen(report.instanceStops.pendingInstanceIds)).toBe(true);
     });
 
+    it('queries actual Channel approval acceptance without creating a user request', async () => {
+      const approvalRequests: ApprovalRequest[] = [];
+      const testChannel = createApprovalTestChannel('not-interactive', { approvalRequests });
+      const accepts = vi.fn(() => false);
+      testChannel.channel.interaction.canAcceptApproval = accepts;
+      const run = vi.fn(async (params: RunParams): Promise<RunResult> => {
+        expect(params.canRequestToolApproval?.()).toBe(false);
+        return { text: 'ok', content: [], stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0 }, toolRounds: 0 };
+      });
+      const app = await RuntimeApp.create({
+        agentHome,
+        loadedUnits: [testChannel.unit],
+        applicationConfig: testApplicationConfig(),
+        dependencies: createTestDependencies({ createAgentRunner: () => ({ run }) as never }),
+      });
+      try {
+        await runRootTurnForTest(app, { sessionId: 'main', message: 'synthetic', promptMode: 'none' });
+        expect(accepts).toHaveBeenCalledTimes(1);
+        expect(approvalRequests).toEqual([]);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('rejects Smart and Allow All without applied Sandbox and preserves manual', async () => {
+      const app = await RuntimeApp.create({
+        agentHome,
+        applicationConfig: testApplicationConfig(),
+        dependencies: createTestDependencies(),
+      });
+      try {
+        const { sessionId } = await app.application.createSession();
+        for (const mode of ['smart', 'allow_all'] as const) {
+          expect(() => app.application.setSessionPermissionMode({ sessionId, mode }))
+            .toThrow('applied Sandbox');
+          expect(app.application.getSessionPermissionMode(sessionId).mode).toBe('manual');
+          await expect(app.application.createSession({ permissionMode: mode }))
+            .rejects.toThrow('applied Sandbox');
+        }
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('accepts Smart using applied Sandbox without changing configuration', async () => {
+      const configuration = testApplicationConfig();
+      const app = await RuntimeApp.create({
+        agentHome,
+        applicationConfig: {
+          ...configuration,
+          agents: {
+            ...configuration.agents,
+            sandbox: { enabled: true, network: 'none', read: [], write: [], deny: [] },
+          },
+        },
+        dependencies: createTestDependencies(),
+      });
+      try {
+        const { sessionId } = await app.application.createSession({ permissionMode: 'smart' });
+        expect(app.application.getSessionPermissionMode(sessionId).mode).toBe('smart');
+        expect(configuration.agents.sandbox).toBeUndefined();
+      } finally {
+        await app.close();
+      }
+    });
+
     // Channel activation receives unified Catalog, Abort, and Session capabilities.
     it('bindRuntimeCapabilities injects current Catalog, abort, and Session commands', async () => {
       let capturedCapabilities: ChannelRuntimeCapabilities | undefined;
@@ -3791,8 +3881,13 @@ describe('RuntimeApp', () => {
       const app = await RuntimeApp.create({
         agentHome: agentHome,
         loadedUnits: [testChannel.unit],
-        applicationConfig: testApplicationConfig(),
-
+        applicationConfig: {
+          ...testApplicationConfig(),
+          agents: {
+            ...testApplicationConfig().agents,
+            sandbox: { enabled: true, network: 'none', read: [], write: [], deny: [] },
+          },
+        },
         dependencies: createTestDependencies({ createMemoryManager: async () => null }),
       });
 

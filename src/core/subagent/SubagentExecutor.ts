@@ -3,6 +3,7 @@ import type { ChatToolDefinition } from '../model-invocation/index.js';
 import type { AgentRunner, RunResult } from '../runner/index.js';
 import type { HookProjection, ToolProjection } from '../registry/index.js';
 import type { ApplicationToolPolicy } from '../tools/index.js';
+import type { ToolAuthorizationPort } from '../tools/authorization.js';
 import type { SystemPromptBuilder } from '../prompt/SystemPromptBuilder.js';
 import type { ContextFile } from '../agent-context/types.js';
 import type { SkillSummary } from '../skills/types.js';
@@ -41,6 +42,7 @@ export interface SubagentExecutionRequest {
   readonly hookProjection: HookProjection;
   readonly approvalCapability: CurrentCallApprovalCapability;
   readonly getSessionPermissionMode: () => SessionPermissionMode;
+  readonly canRequestToolApproval?: () => boolean;
 }
 
 export interface PreparedSubagentExecution {
@@ -60,6 +62,7 @@ export interface PreparedSubagentExecution {
   readonly hookProjection: HookProjection;
   readonly approvalCapability: CurrentCallApprovalCapability;
   readonly getSessionPermissionMode: () => SessionPermissionMode;
+  readonly canRequestToolApproval?: () => boolean;
 }
 
 /** Internal executor for an already tracked and resolved Child Turn. */
@@ -103,10 +106,11 @@ export class SubagentExecutor {
       hookProjection: request.hookProjection,
       approvalCapability: request.approvalCapability,
       getSessionPermissionMode: request.getSessionPermissionMode,
+      canRequestToolApproval: request.canRequestToolApproval,
     };
   }
 
-  execute(request: PreparedSubagentExecution, resolvedModel: ResolvedModel): Promise<RunResult> {
+  execute(request: PreparedSubagentExecution, resolvedModel: ResolvedModel, toolAuthorization?: ToolAuthorizationPort): Promise<RunResult> {
     const {
       sessionId,
       profile: _profile,
@@ -117,6 +121,7 @@ export class SubagentExecutor {
       hookProjection,
       approvalCapability,
       getSessionPermissionMode,
+      canRequestToolApproval,
       ...runRequest
     } = request;
     return this.deps.agentRunner.run({
@@ -128,6 +133,8 @@ export class SubagentExecutor {
       toolPolicy,
       approvalCapability,
       getSessionPermissionMode,
+      canRequestToolApproval,
+      ...(toolAuthorization === undefined ? {} : { toolAuthorization }),
     });
   }
 

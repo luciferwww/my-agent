@@ -1,4 +1,5 @@
 import type { Tool } from '../../../../core/tools/types.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_CHARS = 50_000;
@@ -98,7 +99,7 @@ export const webFetchTool: Tool = {
     },
     required: ['url'],
   },
-  execute: async (params) => {
+  execute: async (params, context) => {
     try {
       if (typeof params.url !== 'string' || !params.url.trim()) {
         return {
@@ -117,58 +118,84 @@ export const webFetchTool: Tool = {
 
       const extractMode = parseExtractMode(params.extractMode);
       const maxChars = parseMaxChars(params.maxChars);
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
-
-      try {
-        const response = await fetch(targetUrl, {
-          method: 'GET',
-          signal: controller.signal,
-          redirect: 'follow',
-          headers: {
-            'user-agent': 'my-agent/0.1 web_fetch',
-            'accept-language': 'en-US,en;q=0.9',
-          },
+      let currentUrl = targetUrl;
+      let redirectedFrom: string | undefined;
+      let networkTimeLeft = DEFAULT_TIMEOUT_MS;
+      for (let redirects = 0; ; redirects += 1) {
+        await context.authorize({
+          operations: [{
+            action: 'webfetch', url: currentUrl.toString(),
+            ...(redirectedFrom === undefined ? {} : { redirectedFrom }),
+          }],
         });
+        context.signal.throwIfAborted();
+        const controller = new AbortController();
+        const signal = AbortSignal.any([context.signal, controller.signal]);
+        const startedAt = performance.now();
+        const timeout = setTimeout(() => controller.abort(), Math.max(0, networkTimeLeft));
+        try {
+          if (networkTimeLeft <= 0) throw new DOMException('Request timed out', 'AbortError');
+          const response = await fetch(currentUrl, {
+            method: 'GET',
+            signal,
+            redirect: 'manual',
+            headers: {
+              'user-agent': 'my-agent/0.1 web_fetch',
+              'accept-language': 'en-US,en;q=0.9',
+            },
+          });
+          const location = response.headers.get('location');
+          if ([301, 302, 303, 307, 308].includes(response.status) && location) {
+            await response.body?.cancel();
+            if (redirects >= 20) throw new Error('Redirect count exceeded 20.');
+            const nextUrl = new URL(location, currentUrl);
+            if (nextUrl.protocol !== 'http:' && nextUrl.protocol !== 'https:') {
+              throw new Error('Redirect target must use HTTP or HTTPS.');
+            }
+            redirectedFrom = currentUrl.toString();
+            currentUrl = nextUrl;
+            continue;
+          }
 
-        if (!response.ok) {
+          if (!response.ok) {
+            return {
+              content: `Error executing tool "web_fetch": request failed with status ${response.status}`,
+              outcome: 'failed',
+            };
+          }
+          const raw = await response.text();
+          const contentType = response.headers.get('content-type') ?? 'text/plain';
+          const extracted = extractReadableContent(raw, contentType, extractMode);
+          const truncated = extracted.length > maxChars;
           return {
-            content: `Error executing tool "web_fetch": request failed with status ${response.status}`,
+            outcome: 'success',
+            content: formatWebFetchResult({
+              url: targetUrl.toString(),
+              finalUrl: response.url || currentUrl.toString(),
+              extractMode,
+              content: truncated ? extracted.slice(0, maxChars) : extracted,
+              truncated,
+            }),
+          };
+        } catch (error) {
+          if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
+          if (error instanceof Error && error.name === 'AbortError') {
+            return {
+              content: `Error executing tool "web_fetch": request timed out after ${DEFAULT_TIMEOUT_MS / 1000} seconds`,
+              outcome: 'failed',
+            };
+          }
+          return {
+            content: `Error executing tool "web_fetch": ${error instanceof Error ? error.message : String(error)}`,
             outcome: 'failed',
           };
+        } finally {
+          clearTimeout(timeout);
+          networkTimeLeft -= performance.now() - startedAt;
         }
-
-        const raw = await response.text();
-        const contentType = response.headers.get('content-type') ?? 'text/plain';
-        const extracted = extractReadableContent(raw, contentType, extractMode);
-        const truncated = extracted.length > maxChars;
-
-        return {
-          outcome: 'success',
-          content: formatWebFetchResult({
-            url: targetUrl.toString(),
-            finalUrl: response.url || targetUrl.toString(),
-            extractMode,
-            content: truncated ? extracted.slice(0, maxChars) : extracted,
-            truncated,
-          }),
-        };
-      } catch (error) {
-        if (error instanceof Error && error.name === 'AbortError') {
-          return {
-            content: `Error executing tool "web_fetch": request timed out after ${DEFAULT_TIMEOUT_MS / 1000} seconds`,
-            outcome: 'failed',
-          };
-        }
-
-        return {
-          content: `Error executing tool "web_fetch": ${error instanceof Error ? error.message : String(error)}`,
-          outcome: 'failed',
-        };
-      } finally {
-        clearTimeout(timeout);
       }
     } catch (error) {
+      if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
       return {
         content: `Error executing tool "web_fetch": ${error instanceof Error ? error.message : String(error)}`,
         outcome: 'failed',

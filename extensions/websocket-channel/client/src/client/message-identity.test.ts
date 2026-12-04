@@ -149,7 +149,10 @@ describe('message identity reconciliation', () => {
     const tool = state.chatItems[0]?.segments?.[0];
     if (!tool) throw new Error('Expected tool overlay');
     tool.status = 'approval';
-    tool.approval = { id: 'approval', toolName: 'work', input: {}, status: 'pending' };
+    tool.approvals = [{
+      id: 'approval', sessionId: 'root', turnId: 'turn', callId: 'call', executionId: 'execution',
+      toolName: 'work', summary: 'Call work', operations: [{ action: 'tool_call', input: {} }], status: 'pending',
+    }];
     applyAgentEvent(state, {
       type: 'tool_result', turnId: 'turn', callId: 'call', executionId: 'execution',
       result: { status: 'success', content: 'done' },
@@ -162,7 +165,7 @@ describe('message identity reconciliation', () => {
     expect(segments).toHaveLength(1);
     expect(segments[0]).toMatchObject({
       callId: 'call', executionId: 'execution', status: 'success', resultContent: 'done',
-      approval: { status: 'resolved' },
+      approvals: [{ status: 'pending' }],
     });
   });
 

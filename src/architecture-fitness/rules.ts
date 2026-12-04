@@ -281,7 +281,8 @@ function classifyBoundary(sourcePath: string): Boundary | undefined {
     || sourcePath === 'src/core/agent-context/agent-definitions.ts'
     || sourcePath === 'src/core/skills/library.ts'
     || sourcePath === 'src/core/skills/index.ts'
-    || sourcePath === 'src/runtime/composition/agent-home-lock.ts') {
+    || sourcePath === 'src/runtime/composition/agent-home-lock.ts'
+    || sourcePath === 'src/runtime/policy/exec-fast-path.ts') {
     return 'Infrastructure';
   }
   if (
@@ -303,6 +304,9 @@ function classifyBoundary(sourcePath: string): Boundary | undefined {
   if (
     sourcePath.startsWith('src/runtime/settings/')
     || sourcePath === 'src/runtime/policy/agent-policy-state.ts'
+    || sourcePath === 'src/runtime/policy/reviewer-context.ts'
+    || sourcePath === 'src/runtime/policy/smart-approval.ts'
+    || sourcePath === 'src/runtime/policy/tool-authorization.ts'
     || sourcePath === 'src/runtime/composition/registry-builder.ts'
     || sourcePath === 'src/runtime/composition/channel-lifecycle.ts'
     || sourcePath === 'src/runtime/composition/composition-coordinator.ts'

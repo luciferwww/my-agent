@@ -8,7 +8,7 @@ import type {
 } from './history';
 import type { LlmCallBoundary } from './conversation';
 
-export type PermissionMode = 'manual' | 'allow_all';
+export type PermissionMode = 'manual' | 'smart' | 'allow_all';
 
 export interface SessionUiState {
   draft: string;

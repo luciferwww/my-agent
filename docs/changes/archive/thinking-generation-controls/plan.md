@@ -14,7 +14,6 @@
 
 - [Specification](specification.md)：本Change已接受的交付契约。
 - [验收矩阵与Gate记录](validation.md)：38项验收全部通过并记录最终Gate证据。
-- [研究草稿](../../../research/thinking-generation-and-display-controls-design-draft.md)：讨论与来源，不再作为交付契约owner。
 - [Development Workflow](../../../governance/development-workflow.md)：流程唯一权威。
 - [既有采集与展示交付](../../archive/thinking-capture-and-display/plan.md)：实现基线，不重做或改写归档结论。
 

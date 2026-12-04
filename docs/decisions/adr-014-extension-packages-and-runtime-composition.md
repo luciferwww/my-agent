@@ -101,4 +101,3 @@ Runtime Composition 统一观察已发布 Channel 的 completion，并以受控 
 | 稳定契约 | [Extension Acquisition](../specifications/extension-acquisition.md)、[Runtime Composition](../specifications/runtime-composition.md) |
 | 实现 | [Extension API](../../src/extension/api/index.ts)、[Acquisition Loader](../../src/extension/acquisition/loader.ts)、[Copilot package](../../extensions/copilot-provider/package.json) |
 | 测试 | [Loader tests](../../src/extension/acquisition/loader.test.ts)、[Copilot tests](../../extensions/copilot-provider/entry.test.ts)、[npm package verifier](../../scripts/verify-npm-package.mjs) |
-| 历史证据 | [AF-06 Extension Framework](../evidence/spikes/af-06-extension-framework.md) |

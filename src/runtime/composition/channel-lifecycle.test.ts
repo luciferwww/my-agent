@@ -186,7 +186,7 @@ describe('Channel candidate preparation', () => {
     await expect(preparation).resolves.toEqual(expect.objectContaining({ accepted: true }));
   });
 
-  it('binds the unified Runtime capabilities before Channel start', async () => {
+  it('binds Channel-scoped Runtime capabilities before Channel start', async () => {
     const calls: string[] = [];
     const fixture = channel('capabilities', {
       bindRuntimeCapabilities: vi.fn(() => { calls.push('bind'); }),
@@ -204,7 +204,10 @@ describe('Channel candidate preparation', () => {
 
     expect(calls).toEqual(['bind', 'start']);
     expect(fixture.instance.bindRuntimeCapabilities).toHaveBeenCalledWith(
-      runtimeHost.capabilities,
+      {
+        ...runtimeHost.capabilities,
+        approvals: { getPending: expect.any(Function) },
+      },
     );
   });
 

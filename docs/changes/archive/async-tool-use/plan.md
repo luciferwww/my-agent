@@ -9,7 +9,7 @@
 > Decision: [ADR-018](../../../decisions/adr-018-unified-async-tool-execution-and-completion-delivery.md)
 > Specification: [Async Tool Use Specification](specification.md)
 > Evidence: [Spike Results](spike-results.md)
-> Research: [Async Tool Use Design Draft](../../../research/async-tool-use-design-draft.md)
+> Research disposition: Historical draft retired; accepted design and bounded evidence remain in the Specification and Spike Results above.
 > Authorization: 项目所有者于 2026-10-01 批准进入 Delivery，并于 2026-10-02 确认最终验收通过
 
 ## 1. Outcome

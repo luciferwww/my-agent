@@ -30,6 +30,7 @@ export interface HistoryContentBlock {
   readonly tool_use_id?: string;
   readonly content?: unknown;
   readonly execution_id?: string;
+  readonly authorization?: unknown;
   readonly name?: string;
   readonly input?: unknown;
   readonly result_content?: unknown;
@@ -416,6 +417,7 @@ export function buildHistoryItems(
           id: `${record.entryId}-tool-${block.id}`,
           callId: block.id,
           executionId: block.execution_id,
+          authorization: block.authorization,
           name: block.name,
           input: block.input,
           status: block.status ?? unmatched?.status ?? 'running',

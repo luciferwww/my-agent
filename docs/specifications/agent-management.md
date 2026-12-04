@@ -1,12 +1,13 @@
 # Agent Management Specification
 
 > Status: Accepted
-> Contract status: Implemented, validated and owner-accepted on 2026-11-11
+> Contract status: Base owner-accepted; deny-only amendment implemented and locally verified, awaiting owner acceptance
 > Date: 2026-11-11
 > Owner: Project owner
 > Decision: [ADR-023](../decisions/adr-023-agent-definition-discovery-and-settings.md)
 > Authority: Named Agent discovery, startup definitions and Settings Tool-policy updates
-> Delivery status: Definition discovery, effective registry, dynamic Tool policy
+> Accepted amendment: 2026-12-03, [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
+> Historical delivery status: Definition discovery, effective registry, dynamic Tool policy
 > and the minimal Agents Settings editor are implemented and verified.
 
 ## Contract applicability
@@ -18,9 +19,12 @@ and [Subagent](subagent.md). Those documents describe the delivered behavior.
 Unchanged Model resolution,
 Provider-generation capture and Child lifecycle contracts remain in force.
 
-### Current delivery
+### Delivered baseline (2026-11-11)
 
-Implemented and verified:
+The following implementation/verification predates the accepted deny-only
+amendment. It does not certify removal of allow or the new authorization API.
+
+Implemented and verified at that delivery:
 
 - Seed the packaged reviewer, explorer and researcher templates only when Home
   `agents` is absent, using temporary-directory publication.
@@ -235,7 +239,7 @@ Configuration retains the existing array:
         "id": "researcher",
         "model": "inherit",
         "tools": {
-          "allow": ["read_file", "web_fetch"]
+          "deny": ["apply_patch"]
         }
       }
     ]
@@ -250,14 +254,15 @@ Supported override meanings:
 | `enabled` | Enabled | Boolean override |
 | `description` | Use MD description | Nonblank parent-facing override |
 | `model` | Use MD recommendation, otherwise inherit parent | `"inherit"` or native Model Reference |
-| `tools.allow` | Use the latest applied shared allow | Replace shared approval-bypass list, including explicit `[]` |
 | `tools.deny` | Use the latest applied shared deny | Append this Agent's deny entries to shared deny |
 
 Keep existing supported per-Agent capability/default fields; do not extend their
 Child semantics in this Change. Exclude new metadata fields from capability
 merging. Consume only supported Agent configuration fields; unrecognized content
-is ignored, not interpreted as a legacy form. Do not add legacy-field detection,
-mapping or cleanup. Duplicate IDs and invalid values/shapes in supported fields
+is ignored, not interpreted as a legacy form. The accepted exception is retired
+tools.allow: reject it explicitly before projection and on Settings save under
+[Configuration](configuration.md); do not map, repair or silently discard it.
+Duplicate IDs and invalid values/shapes in supported fields
 remain configuration errors.
 
 An override cannot repair a missing/invalid base definition or create a
@@ -308,14 +313,14 @@ not register config-only specialist definitions or introduce a separate
 known-invalid execution state. Fallback is profile selection, not a blanket
 retry for model-resolution or task-execution errors.
 
-Tool enforcement continues to use the current application policy: deny takes
-precedence; allow is approval bypass, not the available Tool set. Manual-mode
-rules for execution and external Home paths remain unchanged.
+Tool policy is deny-only availability filtering, not resource authorization.
+Submitted operations follow [Approval Lifecycle](approval-lifecycle.md);
+no Tool-name approval-bypass list or automatic entry Approval remains.
 
 For every new Child Turn, resolve Tool policy from one current applied-state
 selection: latest shared Tool defaults plus the selected Agent's own override.
-Missing allow uses shared allow; explicit allow replaces it. Shared deny and
-the selected Agent's own deny are combined, with deny precedence unchanged.
+Shared deny and the selected Agent's own deny are combined; local empty deny
+cannot remove shared entries.
 
 Do not merge the parent Turn's previously captured Tool policy into this
 selection, including during recursive delegation. A named parent's extra deny
@@ -356,7 +361,7 @@ saved feedback, with no duplicate running-policy view or subsequent-Turn notice.
 
 ### Shared Tool defaults
 
-`agents.defaults.tools.allow/deny` are not restart-required. A successful Settings
+`agents.defaults.tools.deny` is not restart-required. A successful Settings
 save updates the Runtime's applied shared Tool defaults for subsequent Turns,
 including the built-in `general-purpose` type. Resolve inherited policies and
 named-Agent overrides from the latest applied shared defaults, not from an old
@@ -383,9 +388,8 @@ Agent list contains the built-in general-purpose type, discovered definitions
 and unmatched saved overrides, with compact rows showing ID, effective
 description and enabled state. Selecting a named Agent opens:
 
-- **Configuration:** enabled, approval allow/deny and inherited/custom Skills controls. Label allow
-  as approval bypass, not exclusive Tool availability; explain deny precedence.
-  Distinguish use-shared-default allow from an explicit empty allow list. Show
+- **Configuration:** enabled, Tool deny and inherited/custom Skills controls.
+  Explain that deny disables Tools, not resources or operation approval. Show
   current shared deny read-only alongside the editable local deny entries.
 - **Context:** read-only tabs for the four supported MD files, with frontmatter
   visibly distinguished from body content and missing-file indication.
@@ -399,16 +403,15 @@ permissions, the sole editor for `agents.defaults.tools`. There is no independen
 apply to subsequent Turns without restart and preserve other `defaults` fields.
 Navigation between groups preserves unsaved drafts.
 
-Tool allow/deny editors use checkbox multiselects rather than requiring users to
+Tool deny editors use checkbox multiselects rather than requiring users to
 know Tool names. Settings load supplies a safe `toolCatalog` containing only name
 and description from the current registry, before per-Agent policy filtering.
 Denied Tools must remain visible so users can understand and edit policy.
 The catalog is a selection aid, not a declaration that all Tools are executable.
 
-An inheritance checkbox disables the named allow selector and displays current
-shared allow read-only. Clearing inheritance exposes an explicit selection,
-including an empty selection. Named views supply `sharedAllow`, `sharedDeny`
-and `sharedDeniedTools`; the last is computed using the existing wildcard
+Remove the allow selector, its inheritance checkbox and sharedAllow projection;
+do not retain a hidden approval-bypass setting. Named views supply sharedDeny
+and sharedDeniedTools; the latter is computed using the existing wildcard
 matcher against registered names. Shared-denied Tools appear checked and locked
 in the named deny selector; do not copy them into the local saved deny merely
 because they are displayed. Successful shared saves refresh these read-only
@@ -556,13 +559,13 @@ alter the owner's Home/config as a side effect of design or tests.
    invalidity; no disk-version comparison interface is required.
 7. Test all four model-precedence cases and unavailable selections; no silent
    fallback. Existing parent generation capture remains valid.
-8. Test missing versus empty allow, deny precedence and manual-mode protections.
+8. Test explicit retired allow rejection, combined deny and operation authorization.
    Shared Tool defaults saved through Settings apply to subsequent Root and
    Child Turns under the shared-default merge rules, without restart. Already
-   admitted Turns retain their Tool policy. An explicit named allow overrides
-   shared allow, and shared deny is not removed by clearing local deny.
+   admitted Turns retain their Tool policy. Shared deny is not removed by
+   clearing local deny.
    A pre-save parent keeps its old policy, but children started after the save
-   use the latest shared allow/deny plus their own overrides. Cover both adding
+   use the latest shared deny plus their own overrides. Cover both adding
    and removing shared rules. In recursive delegation, a named parent's extra
    deny is not implicitly merged into a different child's Tool policy.
 9. Save/remove editable overrides without modifying other Agent fields or
@@ -594,10 +597,16 @@ that its implementation tests have run or passed.
 
 ## 9. Acceptance and implementation status
 
-The owner accepted the reviewed design and authorized proceeding on 2026-11-11.
-Implementation and delivery validation are complete. After accepting the refined
+The owner accepted the original design and authorized proceeding on 2026-11-11.
+That baseline's implementation and delivery validation are complete. After accepting the refined
 Settings UX and the final independent review, the owner confirmed delivery and
 authorized archive/commit on 2026-11-11. The delivered scope covers
 enablement/Tool-policy controls, read-only MD, subsequent-Turn shared/named Tool
 policy application, current shared defaults rather than captured parent Tool
 policy, and direct cutover without compatibility or migration work.
+
+On 2026-12-03 the owner accepted removal of Tool allow, its inheritance controls
+and projections, with explicit rejection rather than unknown-field omission.
+This amendment is implemented and locally verified. It does not extend the
+earlier owner acceptance to the amendment or authorize real Model/environment
+operations or commit/push.

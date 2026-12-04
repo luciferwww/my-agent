@@ -27,19 +27,18 @@ export interface ConversationSegment {
   callId?: string;
   thinkingId?: string;
   executionId?: string;
+  authorization?: unknown;
   isError?: boolean;
   subagentSessionId?: string;
   subagentStatus?: 'running' | 'terminal';
   subagentOutcome?: string;
   subagentExpanded?: boolean;
   toolGroup?: ToolCallGroup;
-  approval?: {
-    id: string;
-    toolName: string;
+  approvals?: Array<PendingApproval & {
     status: string;
-    input: unknown;
-    closeReason?: string;
-  };
+    result?: AuthorizationResult;
+    expanded?: boolean;
+  }>;
 }
 
 export interface ConversationItem {
@@ -89,14 +88,7 @@ export interface ConversationPresentationState extends ConversationState {
   historyItems: ConversationItem[];
 }
 
-export interface PendingApproval {
-  readonly id: string;
-  readonly sessionId: string;
-  readonly turnId: string;
-  readonly callId: string;
-  readonly toolName: string;
-  readonly input: unknown;
-}
+export type PendingApproval = ApprovalRequestView;
 
 export interface AgentEvent {
   readonly type?: string;
@@ -113,6 +105,7 @@ export interface AgentEvent {
   readonly status?: string;
   readonly callId?: string;
   readonly executionId?: string;
+  readonly authorization?: unknown;
   readonly name?: string;
   readonly input?: unknown;
   readonly round?: number;
@@ -294,6 +287,12 @@ export function applyAgentEvent(
       } else {
         segment.text = event.text;
         segment.status = event.status;
+        const followingSegments = turn.segments!.slice(turn.segments!.indexOf(segment) + 1);
+        if (segment.status !== 'running' && followingSegments.some(
+          candidate => candidate.type === 'text' || candidate.type === 'tool_call',
+        )) {
+          segment.expanded = false;
+        }
       }
       scroll();
       break;
@@ -335,8 +334,9 @@ export function applyAgentEvent(
         break;
       }
       toolCall.executionId = event.executionId;
+      if (event.input !== undefined) toolCall.input = event.input;
+      if (event.authorization !== undefined) toolCall.authorization = event.authorization;
       toolCall.status = 'running';
-      if (toolCall.approval) toolCall.approval.status = 'resolved';
       pushEvent('tool_use', event.name ?? '');
       scroll();
       break;
@@ -379,7 +379,6 @@ export function applyAgentEvent(
         toolCall.subagentStatus = 'terminal';
       }
       if (event.executionId) toolCall.executionId = event.executionId;
-      if (toolCall.approval) toolCall.approval.status = 'resolved';
       scroll();
       break;
     }
@@ -622,19 +621,21 @@ export function syncApprovalCards(
       if (item.kind !== 'turn') continue;
       for (const segment of item.segments ?? []) {
         if (segment.type !== 'tool_call') continue;
-        const request = [...pendingApprovals.values()].find(candidate =>
+        const requests = [...pendingApprovals.values()].filter(candidate =>
           isAudience(sessionId, candidate.sessionId)
           && candidate.turnId === item.turnId
-          && candidate.callId === segment.callId);
-        const completed = segment.executionId
-          || ['success', 'error', 'denied', 'aborted'].includes(segment.status ?? '');
-        if (request && !completed) {
-          segment.input = request.input;
-          segment.status = 'approval';
-          segment.approval = { ...request, status: 'pending' };
-        } else if (segment.approval?.status === 'pending') {
-          segment.approval.status = 'resolved';
-          if (segment.status === 'approval') segment.status = 'requested';
+          && candidate.callId === segment.callId
+          && (segment.executionId === undefined || candidate.executionId === segment.executionId));
+        if (!segment.approvals && requests.length) segment.approvals = [];
+        for (const request of requests) {
+          const existing = segment.approvals?.find(approval => approval.id === request.id);
+          if (existing) Object.assign(existing, request, { status: 'pending' });
+          else segment.approvals?.push({ ...request, status: 'pending' });
+        }
+        for (const approval of segment.approvals ?? []) {
+          if (approval.status === 'pending' && !pendingApprovals.has(approval.id)) {
+            approval.status = 'unrecorded';
+          }
         }
       }
     }
@@ -644,23 +645,15 @@ export function syncApprovalCards(
 export function markApprovalClosed(
   state: ConversationPresentationState,
   approvalId: string,
-  outcome: string,
-  reason: string | undefined,
-  turnId: string,
-  callId: string,
+  result: AuthorizationResult,
 ): void {
   for (const item of [...state.historyItems, ...state.chatItems]) {
-    if (item.kind !== 'turn' || item.turnId !== turnId) continue;
-    const segment = item.segments?.find(
-      candidate => candidate.callId === callId && candidate.approval?.id === approvalId,
-    );
-    if (!segment?.approval) continue;
-    segment.approval.status = outcome === 'approved' ? 'resolved' : outcome;
-    segment.approval.closeReason = reason;
-    if (segment.status === 'approval') {
-      segment.status = outcome === 'approved' ? 'requested'
-        : outcome === 'unavailable' ? 'approval_unavailable'
-        : outcome === 'failed' ? 'error' : outcome;
+    if (item.kind !== 'turn') continue;
+    for (const segment of item.segments ?? []) {
+      const approval = segment.approvals?.find(candidate => candidate.id === approvalId);
+      if (!approval) continue;
+      approval.status = result.code;
+      approval.result = result;
     }
   }
 }
@@ -911,22 +904,6 @@ export function toolStatusLabel(status: string | undefined): string {
   }
 }
 
-export function approvalStatusClass(status: string): string {
-  return status === 'resolved' ? 'allowed' : status;
-}
-
-export function approvalStatusLabel(status: string): string {
-  switch (status) {
-    case 'pending': return 'Awaiting decision';
-    case 'resolved': return 'Allowed';
-    case 'denied': return 'Denied';
-    case 'aborted': return 'Turn stopped';
-    case 'unavailable': return 'Approval unavailable';
-    case 'failed': return 'Approval failed';
-    default: return status;
-  }
-}
-
 export function formatReasoningSummary(
   preference: ConversationItem['reasoning'],
 ): string {
@@ -951,3 +928,4 @@ function formatReasoningOption(value: string): string {
     : value.charAt(0).toUpperCase() + value.slice(1);
 }
 import type { SubagentScope } from './history';
+import type { ApprovalRequestView, AuthorizationResult } from 'my-agent/extension-api';

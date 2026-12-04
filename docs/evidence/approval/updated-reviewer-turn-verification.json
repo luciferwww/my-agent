@@ -1,0 +1,51 @@
+{
+  "verifiedAt": "2026-11-30T10:06:39.978Z",
+  "sessionId": "68975e1e-7034-4964-a151-466493a9e016",
+  "turnId": "bafd66c8-7b9a-48f3-a898-f40c58cc77d4",
+  "ownerReportedAutomaticAllow": true,
+  "scopeIdentification": "Sole completed Turn after updated dedicated instance startup; owner used a new Session rather than the earlier trial Session.",
+  "proposedCalls": [
+    {
+      "callId": "call_2a643f7455564eaa96b0ecb8ed53657f",
+      "name": "exec",
+      "exactCommand": true,
+      "cwdMatches": true,
+      "envKeys": []
+    }
+  ],
+  "admittedCalls": [
+    {
+      "callId": "call_2a643f7455564eaa96b0ecb8ed53657f",
+      "executionId": "c699fb9c-48d4-41a6-b0e3-0fa1e2e2a366",
+      "toolName": "exec",
+      "authorization": {
+        "source": "smart_reviewer",
+        "reason": "The invocation exactly matches the user's request and only reads note.txt in the specified working directory, without writing files or accessing the network."
+      }
+    }
+  ],
+  "terminals": [
+    {
+      "executionId": "c699fb9c-48d4-41a6-b0e3-0fa1e2e2a366",
+      "outcome": "success",
+      "outputMatchesPreparedNote": true
+    }
+  ],
+  "turnEndings": [
+    {
+      "stopReason": "end_turn",
+      "toolRounds": 1,
+      "durationMs": 15568
+    }
+  ],
+  "humanFallbackCreated": false,
+  "persistedMainAssistantInvocations": 2,
+  "userEffort": "low",
+  "actualReviewerAllowPathVerified": true,
+  "reviewerCallCount": "Not separately persisted or independently billed-count verified",
+  "realNegativeReasonCardObserved": false,
+  "previousNotAllowedTrialPreserved": true,
+  "newModelRequestsByVerifier": 0,
+  "ownerBrowserOperated": false,
+  "overallOwnerAdoptionAccepted": false
+}

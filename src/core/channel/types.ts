@@ -12,6 +12,10 @@ import type { ReasoningPreference } from '../model-invocation/index.js';
 import type { SessionErrorCode } from '../session/index.js';
 import type { ResolvedSession, SessionHistoryPage, SessionHistoryQuery } from '../session/index.js';
 import type { SettingsCapability } from '../settings/index.js';
+import type {
+  AuthorizationResult,
+  ToolAuthorizationOperation,
+} from '../tools/operation-authorization.js';
 
 export type { ApprovalResult } from '../approval/index.js';
 
@@ -67,12 +71,8 @@ interface TurnInteractionRequestBase<K extends TurnInteractionKind> {
   originClientId?: string;
 }
 
-export interface ApprovalInteractionRequest
-  extends TurnInteractionRequestBase<'approval'> {
-  originChannelId?: string;
-  callId: string;
-  toolName: string;
-  input: Record<string, unknown>;
+export interface ApprovalInteractionRequest extends ApprovalRequest {
+  readonly kind: 'approval';
 }
 
 export interface SelectInteractionRequest
@@ -112,21 +112,37 @@ export type SelectInteractionResponse =
 
 export type TurnInteractionResponse = ApprovalInteractionResponse | SelectInteractionResponse;
 
-export interface ApprovalRequest {
-  id: string;
-  callId: string;
-  toolName: string;
-  input: Record<string, unknown>;
-  sessionId: string;
-  turnId: string;
-  originChannelId?: string;
-  originClientId?: string;
+export interface ApprovalRequestView {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly callId: string;
+  readonly executionId: string;
+  readonly toolName: string;
+  readonly operations: readonly ToolAuthorizationOperation[];
+  readonly summary: string;
+  readonly reason?: string;
+}
+
+export type ApprovalRequestedEvent =
+  & { readonly type: 'approval_requested' }
+  & ApprovalRequestView;
+
+export interface ApprovalClosedEvent {
+  readonly type: 'approval_closed';
+  readonly id: string;
+  readonly result: AuthorizationResult;
+}
+
+export interface ApprovalRequest extends ApprovalRequestView {
+  readonly originChannelId?: string;
+  readonly originClientId?: string;
 }
 
 export type ApprovalDecision = 'allow' | 'deny';
 
 export interface ApprovalRequestOptions {
-  request: Omit<ApprovalRequest, 'id'>;
+  request: Omit<ApprovalRequest, 'id'> & { readonly id?: string };
   signal: AbortSignal;
 }
 
@@ -220,11 +236,12 @@ export interface ChannelRuntimeCapabilities {
   readonly chatSessions: ChatSessionCapability;
   readonly sessionObservation: SessionObservationCapability;
   readonly approvals: {
-    getPending(sessionId?: string): readonly ApprovalRequest[];
+    getPending(sessionId?: string): readonly ApprovalRequestView[];
   };
 }
 
 export interface ChannelInteractionTransport {
+  canAcceptApproval?(request: Pick<ApprovalRequest, 'originChannelId'>): boolean;
   sendInteractionRequest(request: TurnInteractionRequest): ApprovalDeliveryResult;
   sendInteractionClosed(request: TurnInteractionRequest, result: ApprovalClosedResult): void;
   onInteractionResponse(handler: (response: TurnInteractionResponse) => void): void;
@@ -267,6 +284,7 @@ export interface ChannelContribution {
 }
 
 export interface ChannelRuntimeInteraction {
+  canAcceptApproval?(request: Pick<ApprovalRequest, 'originChannelId'>): boolean;
   sendInteractionRequest(request: TurnInteractionRequest): ApprovalDeliveryResult;
   sendInteractionClosed(request: TurnInteractionRequest, result: ApprovalClosedResult): void;
 }
@@ -289,5 +307,9 @@ export interface ChannelCompletionObserver {
 export interface ChannelRuntimeHost {
   onMessage(binding: ChannelRuntimeBinding, request: ChannelRunRequest): Promise<void>;
   onInteractionResponse(binding: ChannelRuntimeBinding, response: TurnInteractionResponse): void;
-  readonly capabilities: ChannelRuntimeCapabilities;
+  readonly capabilities: Omit<ChannelRuntimeCapabilities, 'approvals'> & {
+    readonly approvals: {
+      getPending(sessionId?: string): readonly ApprovalRequest[];
+    };
+  };
 }

@@ -31,7 +31,15 @@ describe('running History observation timing', () => {
     await sessions.beginSubagentPresentation(identity);
     await sessions.createTransientSubagentTranscript(registration);
     const source = await sessions.appendMessage(identity.sessionId, {
-      turnId: identity.turnId, messageId: 'child-message', role: 'assistant', content: 'retained child', llmRound: 0,
+      turnId: identity.turnId, messageId: 'child-message', role: 'assistant', llmRound: 0,
+      content: [
+        { type: 'text', text: 'retained child' },
+        { type: 'tool_use', id: 'exec-call', name: 'exec', input: { command: 'synthetic' } },
+      ],
+    });
+    await sessions.appendToolExecutionAccepted(identity.sessionId, {
+      turnId: identity.turnId, callId: 'exec-call', executionId: 'execution', toolName: 'exec',
+      authorization: { source: 'smart_reviewer', reason: 'Current synthetic task' },
     });
     await sessions.endSubagentPresentation({
       ...identity, outcome: 'ok', durationMs: 1, usage: { inputTokens: 1, outputTokens: 1 },
@@ -48,7 +56,10 @@ describe('running History observation timing', () => {
       type: 'session_history', requestId: 'retained', hasMore: false, nextCursor: null,
       items: expect.arrayContaining([expect.objectContaining({
         sourceSessionId: identity.sessionId, sourceEntryId: source.id,
-        messageId: 'child-message', content: 'retained child', llmRound: 0,
+        messageId: 'child-message', llmRound: 0,
+        content: expect.arrayContaining([
+          expect.objectContaining({ type: 'tool_use', id: 'exec-call', authorization: { source: 'smart_reviewer', reason: 'Current synthetic task' } }),
+        ]),
       })]),
       scopes: [expect.objectContaining({ ...identity, status: 'terminal', outcome: 'ok' })],
     });
@@ -57,11 +68,13 @@ describe('running History observation timing', () => {
     const states = { [sessionId]: createSessionUiState() };
     beginHistoryRequest(states[sessionId], 'retained', { latest: true });
     applyExecutionHistoryPage(states, sessionId, page);
-    const presentation = buildExecutionPresentation(states, sessionId, new Map());
+    const presentation = buildExecutionPresentation(states, sessionId);
     expect(presentation.items).toHaveLength(1);
     expect(presentation.items[0].segments?.[0].callId).toBe('task');
     expect(presentation.itemsBySession[identity.sessionId][0].segments?.[0].text)
       .toBe('retained child');
+    expect(presentation.itemsBySession[identity.sessionId][0].segments?.[1].authorization)
+      .toEqual({ source: 'smart_reviewer', reason: 'Current synthetic task' });
   });
 
   it('mounts retained Child content from a reloaded fork without a task-result handle', async () => {
@@ -90,7 +103,7 @@ describe('running History observation timing', () => {
       const states = { [fork.sessionId]: createSessionUiState() };
       beginHistoryRequest(states[fork.sessionId], 'fork-history', { latest: true });
       applyExecutionHistoryPage(states, fork.sessionId, page);
-      const presentation = buildExecutionPresentation(states, fork.sessionId, new Map());
+      const presentation = buildExecutionPresentation(states, fork.sessionId);
       expect(presentation.scopes).toContainEqual(expect.objectContaining({
         sessionId: identity.sessionId, callerSessionId: fork.sessionId, status: 'unknown',
       }));

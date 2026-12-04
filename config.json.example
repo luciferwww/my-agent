@@ -61,15 +61,6 @@
 				"enabled": false
 			},
 			"tools": {
-				"allow": [
-					"list_dir",
-					"read_file",
-					"file_search",
-					"grep_search",
-					"write_file",
-					"edit_file",
-					"apply_patch"
-				],
 				"deny": []
 			}
 		}

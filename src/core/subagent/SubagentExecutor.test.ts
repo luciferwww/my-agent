@@ -48,11 +48,10 @@ describe('SubagentExecutor', () => {
       agentHome: '/agent-home',
       resolveToolPolicy: () => ({
         isDenied: () => true,
-        decide: () => 'deny',
       }),
     });
     const signal = new AbortController().signal;
-    const approvalCapability = { request: vi.fn() };
+    const approvalCapability = { request: vi.fn(), complete: vi.fn() };
 
     const prepared = await executor.prepare({
       requestId: 'request-1',
@@ -127,7 +126,6 @@ describe('SubagentExecutor', () => {
       agentHome: '/agent-home',
       resolveToolPolicy: () => ({
         isDenied: () => true,
-        decide: () => 'deny',
       }),
     });
 
@@ -150,7 +148,7 @@ describe('SubagentExecutor', () => {
       signal: new AbortController().signal,
       toolProjection,
       hookProjection,
-      approvalCapability: { request: vi.fn() },
+      approvalCapability: { request: vi.fn(), complete: vi.fn() },
       getSessionPermissionMode: () => 'manual',
     });
 
@@ -168,7 +166,6 @@ describe('SubagentExecutor', () => {
       agentHome: '/agent-home',
       resolveToolPolicy: () => ({
         isDenied: () => !visible,
-        decide: () => visible ? 'allow' : 'deny',
       }),
     });
     const request: SubagentExecutionRequest = {
@@ -182,7 +179,7 @@ describe('SubagentExecutor', () => {
         visibleDefinitions: () => visible ? [{ name: 'skill', description: 'Load Skill', inputSchema: {} }] : [],
       },
       hookProjection,
-      approvalCapability: { request: vi.fn() },
+      approvalCapability: { request: vi.fn(), complete: vi.fn() },
       getSessionPermissionMode: () => 'manual',
       getAvailableSkills,
     };

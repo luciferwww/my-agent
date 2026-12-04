@@ -26,6 +26,7 @@ AgentConfigDocument
 ├── agents.maxLlmCallsPerTurn?: number
 ├── agents.maxSubagentDepth?: number
 ├── agents.memory?: DeepPartial<MemoryConfig>
+├── agents.sandbox?: Partial<SandboxConfig>
 ├── agents.defaults?: DeepPartial<AgentDefaults>
 ├── agents.list?: AgentEntry[]
 ├── logger?: LoggerModuleConfig
@@ -68,7 +69,8 @@ Stages 3–5 apply only to Agent-scoped configuration. Global Agent execution po
 | `agents.steeringEnabled` | Global boolean; defaults to `true`; explicit `false` disables steering |
 | `agents.maxLlmCallsPerTurn` | Global optional positive integer applied independently to each Root or Child Turn; omitted means no Model-call count limit |
 | `agents.memory` | Global; enabled; local `Xenova/all-MiniLM-L6-v2`; chunk `1600/320`; search `6`, `0.25`, weights `0.7/0.3` |
-| `tools` | `allow=[]`; `deny=[]` |
+| `agents.sandbox` | Global startup-only opt-in; disabled; explicit paths and `network: none/outbound/outbound-and-loopback` (default `none`); Windows BaseContainer/Linux bubblewrap enforcement belongs to Builtins Environment |
+| `tools` | `deny=[]`; retired `allow` is explicitly rejected |
 | `skills` | `[]`; default names under `agents.defaults.skills`; optional `agents.list[].skills` completely replaces defaults, including explicit `[]` |
 | `context` | Agent Context budgets: `maxFileChars=20000`; `maxTotalChars=150000` |
 | `compaction` | Enabled; maximum desired output headroom `20000` when only a total Context limit is known; keep 3 turns; result share `0.5`; head/tail `10000/5000`; timeout 300 seconds |
@@ -76,7 +78,22 @@ Stages 3–5 apply only to Agent-scoped configuration. Global Agent execution po
 | `agents.list[]` | Sparse overrides of Home-discovered Agents; unique nonreserved `id`, optional `enabled`, description, model reference or `"inherit"`, and supported capability overrides; not a registration source |
 | `logger` | Global `info`; file always enabled; Console output selected by Host startup policy |
 
-### Global Memory
+### Global Sandbox and Memory
+
+Sandbox configuration is separately resolved by the Builtins-owned leaf validator.
+It is not an Agent capability or live execution setting; per-Agent placement is
+rejected. Runtime's asynchronous Builtin assembly prepares the SDK before Registry
+publication when enabled. Runtime's `agents:sandbox` Settings section edits the
+enabled flag, network mode and three path lists using the existing section
+editor. It compares resolved saved values with the actual startup configuration,
+reports current startup values and restart requirements, and never publishes
+live Sandbox changes. Other section saves preserve the leaf. No native probe
+or command is executed by a Sandbox save.
+Builtin assembly selects explicit dependency reads once and shares them between
+native Exec and software host file/search checks. User path lists are unchanged;
+backend/OS access and per-Exec temporary grants are not inferred for host tools.
+[Sandbox Execution](../specifications/sandbox-execution.md) owns
+the enforcement and lifecycle contract.
 
 Memory is composed by `resolveMemoryConfig()` separately from AgentDefaults.
 The `agents:memory` Settings section edits only its enabled flag, preserving
@@ -86,7 +103,7 @@ and saving the startup value clears the marker. It does not publish Agent policy
 
 ### Tool policy
 
-`tools.deny` removes matching definitions from the visible Tool projection and remains final at execution. The Runtime-owned Session permission mode is deliberately not configuration and does not alter these projected lists. In `manual`, structured targets outside Agent Home and all Exec calls require current-call Approval even when their Tool names are allowed; internal targets honor allow bypass, and other unmatched Tools request Approval. Missing required Approval fails closed. In process-local `allow_all`, every non-denied registered Tool is automatically authorized. Exact names and `*`/`?` globs are supported; `group:*` expansion is not.
+`tools.deny` removes matching definitions from the visible Tool projection and remains final at execution. It does not grant resource access. Retired shared/named `tools.allow` is explicitly rejected on startup and Settings save, without rewriting user files. The Runtime-owned Session permission mode is deliberately not configuration and does not alter these projected lists. Tools request operation authorization explicitly: Manual requests a human decision, Smart evaluates supported complete operation groups with human fallback, and process-local `allow_all` approves requests. Missing required Approval fails closed. Resource checks remain independent. Exact names and `*`/`?` globs are supported for deny; `group:*` expansion is not.
 
 ### Configured Agents and delegation
 
@@ -108,8 +125,8 @@ applies `agents.maxLlmCallsPerTurn`; remaining capacity is not inherited.
 
 Delegation enablement is ordinary effective Tool policy: denying `task` removes
 delegation for that Agent. Depth independently bounds recursion. Each new Child
-selects current shared Tool defaults plus only its own override: explicit allow
-replaces shared allow, while shared/local deny combine. It does not merge a named
+selects current shared Tool defaults plus only its own override: shared/local
+deny combine. It does not merge a named
 Parent's own denies or previously captured tools. Root/Child captures are immutable
 for admitted Turns; Runtime owns delegation and Provider-generation inheritance.
 Settings publishes global execution and shared/named Tool changes only after

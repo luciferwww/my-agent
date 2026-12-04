@@ -274,7 +274,7 @@ SiliconFlow 对照支持本轮机制目标：工具仍 pending 时可取得两�
 
 ## Decision impact
 
-本结果将供 [统一 Async Tool Use 草稿](../../../research/async-tool-use-design-draft.md) D1 决策，不授权生产实现。
+本结果用于统一 Async Tool Use 的 D1 上下文投影决策，原研究草稿已退役；实验本身不授权生产实现。
 
 项目所有者确认已取得可行方案并要求继续。正式方向现由 [Proposed Plan](plan.md)、[Accepted Specification](specification.md) 和 [Accepted ADR-018](../../../decisions/adr-018-unified-async-tool-execution-and-completion-delivery.md) 承接：统一 accepted receipt、Async Tool Execution Framework、trusted Host completion 与自动 Model continuation。Provisional Pass 保留 Spike 证据状态；不授权 Plan/Delivery 或生产实现。
 

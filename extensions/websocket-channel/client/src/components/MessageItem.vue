@@ -2,8 +2,6 @@
 import { computed } from 'vue';
 import { ChevronDown, ChevronUp } from '@lucide/vue';
 import {
-  approvalStatusClass,
-  approvalStatusLabel,
   formatBytes,
   formatReasoningSummary,
   formatTime,
@@ -82,7 +80,7 @@ function childSessionId(segment: ConversationSegment): string | undefined {
           @click="block.group.expanded = !block.group.expanded"
         >
           <span class="tool-group-title">{{ toolGroupTitle(block.segments) }}</span>
-          <span v-if="block.segments.some(segment => segment.approval?.status === 'pending')">
+          <span v-if="block.segments.some(segment => segment.approvals?.some(approval => approval.status === 'pending'))">
             Approval required
           </span>
           <component :is="block.group.expanded ? ChevronUp : ChevronDown" aria-hidden="true" />
@@ -200,44 +198,6 @@ function childSessionId(segment: ConversationSegment): string | undefined {
                 : 'No retained Subagent output.' }}</p>
             </div>
           </section>
-        </section>
-
-        <section
-          v-if="segment.type === 'approval' && segment.approval"
-          class="approval-card"
-          :class="[segment.approval.status, { collapsed: !segment.expanded }]"
-        >
-          <div class="tool-result-header">
-            <div>
-              <div class="eyebrow">Approval Required</div>
-              <div class="approval-title-row">
-                <h3>{{ segment.approval.toolName }}</h3>
-                <div
-                  class="approval-status"
-                  :class="approvalStatusClass(segment.approval.status)"
-                >{{ approvalStatusLabel(segment.approval.status) }}</div>
-              </div>
-            </div>
-            <button
-              class="tool-card-toggle"
-              type="button"
-              :aria-expanded="Boolean(segment.expanded)"
-              :aria-label="segment.expanded ? 'Collapse approval details' : 'Expand approval details'"
-              @click="segment.expanded = !segment.expanded"
-            ><component :is="segment.expanded ? ChevronUp : ChevronDown" aria-hidden="true" /></button>
-          </div>
-          <div
-            v-if="!segment.expanded"
-            class="tool-card-summary"
-            :title="toolInputSummary(segment.approval.input)"
-          >{{ toolInputSummary(segment.approval.input) }}</div>
-          <template v-else>
-            <div class="approval-meta">
-              <span>ID: {{ segment.approval.id }}</span>
-            </div>
-            <div class="tool-card-section-label">Input</div>
-            <pre class="approval-code">{{ prettyJson(segment.approval.input) }}</pre>
-          </template>
         </section>
         </template>
       </section>

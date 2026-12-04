@@ -16,7 +16,7 @@ describe('skill Tool', () => {
     controller = new AbortController();
     context = {
       sessionId: 'session', turnId: 'turn', subagentDepth: 0, callId: 'call',
-      executionId: 'execution', reportActivity: vi.fn(), signal: controller.signal,
+      executionId: 'execution', reportActivity: vi.fn(), signal: controller.signal, authorize: vi.fn(async () => {}),
     };
     source = '---\nname: review\ndescription: Review changes\ncompatibility: Python 3.11\n---\nDo the review.\n';
     await mkdir(join(home, 'skills', 'review'), { recursive: true });

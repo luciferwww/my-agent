@@ -630,6 +630,62 @@ describe('SessionManager lifecycle persistence', () => {
       .toEqual(expected);
   });
 
+  it('reloads independent authorization scopes and minimal final results without altering the Tool result', async () => {
+    const sessionId = await materialize();
+    await manager.appendToolExecutionAccepted(sessionId, {
+      turnId: 'turn', callId: 'call', executionId: 'execution', toolName: 'read_file',
+    });
+    const operations = [{ action: 'read' as const, targets: [{ type: 'file' as const, path: join(agentHome, 'file.txt') }] }];
+    for (const requestId of ['denied', 'approved']) {
+      await manager.appendToolAuthorizationRequest(sessionId, { requestId, executionId: 'execution', operations });
+      await manager.finalizeToolAuthorization(sessionId, { requestId, executionId: 'execution' }, record => {
+        record(requestId === 'approved'
+          ? { code: 'approved', source: 'smart_reviewer', message: 'Do not persist Reviewer details.' }
+          : { code: 'user_denied', message: 'Do not persist this message.' });
+        return true;
+      });
+    }
+    await manager.appendToolExecutionTerminal(sessionId, {
+      executionId: 'execution', outcome: 'success', content: 'Tool handled the first rejection.',
+    });
+    const reloaded = new SessionManager(agentHome);
+    try {
+      await reloaded.initialize();
+      expect(reloaded.getAsyncToolRecords(sessionId)).toEqual(manager.getAsyncToolRecords(sessionId));
+      const text = await readFile(join(agentHome, 'sessions', `${sessionId}.jsonl`), 'utf8');
+      expect(text).not.toContain('Do not persist');
+      expect(reloaded.getAsyncToolRecords(sessionId).filter(record => record.type === 'tool_authorization_result')
+        .map(record => record.result)).toEqual([
+        { code: 'user_denied' }, { code: 'approved', source: 'smart_reviewer' },
+      ]);
+    } finally {
+      await reloaded.close();
+    }
+  });
+
+  it('rejects authorization without acceptance, duplicate finalization and approval after execution ends', async () => {
+    const sessionId = await materialize();
+    const scope = {
+      requestId: 'request', executionId: 'execution',
+      operations: [{ action: 'read' as const, targets: [{ type: 'file' as const, path: join(agentHome, 'file.txt') }] }],
+    };
+    await expect(manager.appendToolAuthorizationRequest(sessionId, scope)).rejects.toThrow(/accepted execution/);
+    await manager.appendToolExecutionAccepted(sessionId, {
+      turnId: 'turn', callId: 'call', executionId: 'execution', toolName: 'read_file',
+    });
+    await manager.appendToolAuthorizationRequest(sessionId, scope);
+    await manager.appendToolExecutionTerminal(sessionId, { executionId: 'execution', outcome: 'success', content: 'done' });
+    await expect(manager.finalizeToolAuthorization(sessionId, scope, record => {
+      record({ code: 'approved', source: 'user' });
+      return true;
+    })).rejects.toThrow(/has ended/);
+    await manager.finalizeToolAuthorization(sessionId, scope, record => {
+      record({ code: 'aborted', message: 'Execution ended.' });
+      return true;
+    });
+    await expect(manager.finalizeToolAuthorization(sessionId, scope, () => true)).rejects.toThrow(/already finalized/);
+  });
+
   it('removes temporary and unindexed Transcript artifacts at initialization', async () => {
     const indexedId = await materialize();
     const orphanId = randomUUID();

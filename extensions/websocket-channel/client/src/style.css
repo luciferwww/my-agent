@@ -557,6 +557,24 @@
       .approval-deck-navigation button { padding: 4px 10px; }
       .approval-deck-request { min-width: 0; }
       .approval-deck-source { margin: 6px 0; font-size: 11px; overflow-wrap: anywhere; }
+      .approval-deck-reason { margin: 6px 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+      .approval-operation-list {
+        max-height: min(25vh, 220px); overflow: auto; margin: 10px 0;
+        font-size: 13px; line-height: 1.55; overflow-wrap: anywhere;
+      }
+      .approval-operation-group { margin: 0; padding-left: 22px; }
+      .approval-operation-list code {
+        padding: 1px 4px; border-radius: 4px; background: rgba(127, 127, 127, 0.1);
+        font-family: var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+      }
+      .approval-deck-command {
+        margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px;
+        background: rgba(127, 127, 127, 0.06); font-family: var(--mono); font-size: 12px;
+        line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+      }
+      .approval-operation-list > * + *, .approval-operation-group li + li { margin-top: 6px; }
+      .approval-deck-details { margin-top: 10px; font-size: 12px; }
+      .approval-deck-details summary { cursor: pointer; color: var(--muted); }
       .approval-deck-input {
         max-height: min(22vh, 180px); overflow: auto; margin: 8px 0 0;
         white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px;
@@ -610,53 +628,21 @@
         .composer-model-picker { max-width: none; }
         .composer-actions button { padding: 9px 12px; }
       }
-      /* Approval and tool cards */
-      .approval-card {
-        width: fit-content; min-width: var(--message-min-width); max-width: var(--message-max-width); padding: 17px;
-        background: #fffaf1; border: 1px solid #ece3cc; border-radius: 6px; box-shadow: none;
-        display: flex; flex-direction: column; gap: 12px;
-      }
-      .approval-card.pending {
-        border-color: rgba(239, 131, 84, 0.28);
-      }
-      .approval-card.collapsed {
-        padding: 14px 16px; gap: 10px; border-radius: 5px;
-      }
-      .approval-card.resolved {
-        border-color: #cfe0d6; background: #edf5ef;
-      }
-      .approval-card.aborted, .approval-card.unavailable, .approval-card.failed, .approval-card.denied {
-        background: #fff7f4;
-      }
-      .approval-card h3 {
-        margin: 0; color: var(--accent-strong); font-size: 15px; font-weight: 700;
-      }
-      .approval-title-row {
-        display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-      }
-      .approval-code {
-        margin: 0; padding: 14px; border-radius: 5px; background: #182321; color: #eef7f1;
-        border: 1px solid rgba(47, 36, 30, 0.16); max-width: 100%; overflow-x: auto; overflow-y: hidden;
-        white-space: pre; word-break: normal; font-family: var(--mono); font-size: 13px;
-        line-height: 1.55;
-      }
-      .approval-code, .tool-result-scroll {
+      /* Tool cards */
+      .tool-result-scroll {
         scrollbar-width: thin; scrollbar-color: rgba(122, 103, 80, 0.72) rgba(47, 36, 30, 0.08);
       }
-      .approval-code::-webkit-scrollbar, .tool-result-scroll::-webkit-scrollbar {
+      .tool-result-scroll::-webkit-scrollbar {
         height: 12px; width: 12px;
       }
-      .approval-code::-webkit-scrollbar-track, .tool-result-scroll::-webkit-scrollbar-track {
+      .tool-result-scroll::-webkit-scrollbar-track {
         background: rgba(47, 36, 30, 0.08); border-radius: 999px;
       }
-      .approval-code::-webkit-scrollbar-thumb, .tool-result-scroll::-webkit-scrollbar-thumb {
+      .tool-result-scroll::-webkit-scrollbar-thumb {
         background: rgba(122, 103, 80, 0.72); border-radius: 999px; border: 2px solid rgba(47, 36, 30, 0.08);
       }
-      .approval-code::-webkit-scrollbar-thumb:hover, .tool-result-scroll::-webkit-scrollbar-thumb:hover {
+      .tool-result-scroll::-webkit-scrollbar-thumb:hover {
         background: rgba(122, 103, 80, 0.9);
-      }
-      .approval-meta {
-        display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 10px;
       }
       .meta-tag {
         display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 3px;
@@ -749,22 +735,6 @@
       }
       .tool-result-body .tool-result-scroll {
         padding: 6px 8px 8px; font-family: var(--mono); max-height: min(60vh, 720px);
-      }
-      .approval-code {
-        max-height: min(50vh, 560px); overflow: auto;
-      }
-      .approval-status {
-        display: inline-flex; align-items: center; gap: 8px; width: fit-content; padding: 7px 10px;
-        border-radius: 3px; font-size: 10px; color: var(--muted); background: #f1f2ee;
-      }
-      .approval-status.pending {
-        color: #8c4d24; background: rgba(231, 164, 125, 0.2);
-      }
-      .approval-status.allowed {
-        color: #0f5b52; background: rgba(107, 179, 156, 0.18);
-      }
-      .approval-status.denied, .approval-status.aborted, .approval-status.unavailable, .approval-status.failed {
-        color: var(--danger); background: rgba(180, 35, 24, 0.1);
       }
       /* Motion and responsive */
       @keyframes rise {
@@ -905,7 +875,6 @@ html[data-theme='botanical'] .message.tool .bubble {
   border-color: #e0e1da;
   border-radius: 7px;
 }
-html[data-theme='botanical'] .approval-card,
 html[data-theme='botanical'] .tool-result-card {
   background: #fff;
   border-color: #dfe0d9;
@@ -1282,7 +1251,7 @@ html[data-theme='botanical'] .composer textarea {
       .rich-text code {
         border-radius: 6px; background: #eef0fa; color: #474aa8;
       }
-      .rich-text pre, .approval-code, .tool-result-body {
+      .rich-text pre, .tool-result-body {
         background: #181b2e; color: #f0f1ff;
       }
       .rich-text pre {
@@ -1307,26 +1276,14 @@ html[data-theme='botanical'] .composer textarea {
       .composer textarea {
         min-height: 82px; background: rgba(255, 255, 255, 0.9);
       }
-      .approval-card, .tool-result-card {
+      .tool-result-card {
         border-color: #e5e0f5; border-radius: 14px; background: #faf9ff;
         box-shadow: 0 8px 24px rgba(45, 49, 89, 0.05);
-      }
-      .approval-card.collapsed {
-        border-radius: 12px;
-      }
-      .approval-card.resolved {
-        border-color: #caeadc; background: #f0fbf6;
-      }
-      .approval-card.aborted, .approval-card.unavailable, .approval-card.failed, .approval-card.denied {
-        background: #fff4f6;
-      }
-      .approval-card h3 {
-        color: #30334b;
       }
       .meta-tag, .tool-result-badge {
         color: #5557bf; background: #e9eaff; border-radius: 999px;
       }
-      .tool-result-preview, .approval-status {
+      .tool-result-preview {
         background: #f1f2f8; color: #565a70;
       }
       .tool-result-preview, .tool-result-body {

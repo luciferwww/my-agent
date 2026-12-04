@@ -9,6 +9,8 @@ import type {
   ReasoningPreference,
 } from '../model-invocation/index.js';
 import type { SubagentTerminalFailure, SubagentTerminalResult } from '../subagent/types.js';
+import type { ToolAuthorizationMetadata } from '../approval/index.js';
+import type { ToolAuthorizationOperation } from '../tools/operation-authorization.js';
 
 // Session metadata stored in sessions.json.
 
@@ -112,6 +114,24 @@ export interface ToolExecutionAcceptedRecord extends TranscriptEntryBase {
   callId: string;
   executionId: string;
   toolName: string;
+  authorization?: ToolAuthorizationMetadata;
+}
+
+/** Captured request scope, not a recorded grant or execution result. */
+export interface ToolAuthorizationRequestRecord extends TranscriptEntryBase {
+  type: 'tool_authorization_request';
+  requestId: string;
+  executionId: string;
+  operations: readonly ToolAuthorizationOperation[];
+}
+
+export interface ToolAuthorizationResultRecord extends TranscriptEntryBase {
+  type: 'tool_authorization_result';
+  requestId: string;
+  executionId: string;
+  result:
+    | { readonly code: 'approved'; readonly source: import('../tools/operation-authorization.js').AuthorizationSource }
+    | { readonly code: import('../tools/operation-authorization.js').ToolAuthorizationErrorCode };
 }
 
 /** Immutable terminal fact for one accepted Tool invocation. */
@@ -135,6 +155,8 @@ export interface TurnAbortedRecord extends TranscriptEntryBase {
 
 export type AsyncToolTranscriptRecord =
   | ToolExecutionAcceptedRecord
+  | ToolAuthorizationRequestRecord
+  | ToolAuthorizationResultRecord
   | ToolExecutionTerminalRecord
   | HostTaskCompletionRecord
   | TurnAbortedRecord;
@@ -222,6 +244,7 @@ export type SessionHistoryContentBlock =
       execution_id?: string;
       status?: import('../tools/types.js').ToolResultStatus;
       result_content?: string;
+      authorization?: ToolAuthorizationMetadata;
     };
 
 export interface SessionHistoryQuery {

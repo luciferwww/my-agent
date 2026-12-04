@@ -111,7 +111,7 @@ function agentSection(id: string, settings: Record<string, unknown> = {}) {
     kind: builtIn ? 'agent-defaults' : 'agent', settings, restartRequired: false,
     form: { credentials: {} }, enabled: settings['enabled'] !== false, builtIn,
     description: 'Startup description', definitionAvailable: true, model: 'inherit',
-    sharedAllow: ['read_file'], sharedDeny: builtIn ? [] : ['exec'],
+    sharedDeny: builtIn ? [] : ['exec'],
     sharedDeniedTools: builtIn ? [] : ['exec'], missingFiles: ['SOUL.md', 'AGENTS.md', 'TOOLS.md'],
     metadata: { description: 'Startup description' },
     contextFiles: [{ path: 'IDENTITY.md', content: '---\ndescription: Startup description\n---\nStartup instructions' }],
@@ -127,6 +127,15 @@ function executionSection(settings: Record<string, unknown> = {}) {
     revision: 'execution-revision', settings, form: { credentials: {} },
     defaults, resolvedSettings: { ...defaults, ...settings },
     restartRequired: false,
+  };
+}
+
+function sandboxSection() {
+  const settings = { enabled: false, network: 'none', read: [], write: [], deny: [] };
+  return {
+    id: 'agents:sandbox', kind: 'sandbox', name: 'Execution Sandbox', revision: 'sandbox-revision',
+    settings, appliedSettings: settings, platform: 'linux', restartRequired: false,
+    applicationStatus: 'current', form: { credentials: {} },
   };
 }
 
@@ -189,11 +198,14 @@ async function mount(
           extra['restartRequired'] = false;
           extra['applicationStatus'] = 'current';
         }
+        if (sectionId === 'agents:sandbox') {
+          extra['restartRequired'] = JSON.stringify(extra['settings']) !== JSON.stringify(extra['appliedSettings']);
+          extra['applicationStatus'] = extra['restartRequired'] ? 'restart_required' : 'current';
+        }
         if (sectionId === 'agents:defaults') {
           const tools = object(object(input)['settings'])['tools'];
           const policy = tools === undefined ? {} : object(tools);
           for (const section of extraSections.filter(section => !section['builtIn'])) {
-            section['sharedAllow'] = policy['allow'] ?? [];
             section['sharedDeny'] = policy['deny'] ?? [];
             section['sharedDeniedTools'] = policy['deny'] ?? [];
           }
@@ -267,6 +279,44 @@ function deferredResult() {
 }
 
 describe('SettingsPanel', () => {
+  it('edits Sandbox under global settings, warns without blocking, and preserves startup state until restart', async () => {
+    const f = await mount(initialSettings(), [sandboxSection()]);
+    await category('Agents');
+    await click('Global settings');
+    await click('Configure Execution Sandbox');
+    expect(host.textContent).toContain('Sandbox disabled (host-direct Exec)');
+    await checkbox('Enable Sandbox');
+    await click('Network access');
+    await click('Outbound and host loopback');
+    expect(host.textContent).toContain('may trust localhost');
+    expect(host.textContent).toContain('Linux MXC 1.1.0 does not support');
+    await fill('Read paths', '/reference\n/other reference');
+    await fill('Write paths', '/work');
+    await fill('Deny paths', '/work/private');
+    await click('Back to Global settings');
+    expect(host.textContent).toContain('Unsaved');
+    await click('Configure Execution Sandbox');
+    await click('Save Execution Sandbox');
+    expect(latestUpdate(f.execute)).toEqual({
+      sectionId: 'agents:sandbox', expectedRevision: 'sandbox-revision',
+      settings: {
+        enabled: true, network: 'outbound-and-loopback', read: ['/reference', '/other reference'],
+        write: ['/work'], deny: ['/work/private'],
+      },
+    });
+    expect(host.textContent).toContain('Sandbox disabled (host-direct Exec)');
+    expect(host.textContent).toContain('Saved, not applied: restart required.');
+    await checkbox('Enable Sandbox');
+    await click('Network access');
+    await click('No external network');
+    await fill('Read paths', '');
+    await fill('Write paths', '');
+    await fill('Deny paths', '');
+    await click('Save Execution Sandbox');
+    expect(host.textContent).not.toContain('Restart required');
+    expect(host.textContent).not.toContain('Unsaved');
+  });
+
   it('edits Memory through Global settings with the shared checkbox, restart badge, and enabled-only save', async () => {
     const memory = {
       id: 'agents:memory', kind: 'memory', name: 'Memory', revision: 'memory-revision',
@@ -406,19 +456,19 @@ describe('SettingsPanel', () => {
 
   it('groups globals and Agents, and exposes only one shared permission editor', async () => {
     const f = await mount({}, [executionSection(), agentSection('general-purpose', {
-      tools: { allow: ['read_file'], deny: ['exec'] },
+      tools: { deny: ['exec'] },
     }), agentSection('reviewer')]);
     await category('Agents');
     expect(host.querySelector('[aria-label="Configure reviewer"]')).toBeNull();
     await click('Agent list');
     await click('View general-purpose');
-    expect(host.textContent).toContain('Shared approval bypass (read-only): read_file');
+    expect(host.textContent).not.toContain('Shared approval bypass');
     expect(host.textContent).toContain('Shared deny (read-only): exec');
     expect(host.querySelector('input')).toBeNull();
     expect(host.querySelector('.settings-savebar')).toBeNull();
     await click('Edit default Tool permissions');
     expect(host.textContent).toContain('Default Tool permissions');
-    expect(host.querySelector('[aria-label="Approval bypass tools"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Approval bypass tools"]')).toBeNull();
     await click('Back to Global settings');
     await click('Configure Execution policy');
     await click('Save Execution policy');
@@ -504,15 +554,13 @@ describe('SettingsPanel', () => {
       sectionId: 'agent:reviewer', expectedRevision: 'reviewer-revision', settings: {},
     });
     expect(host.textContent).toContain('Applied to subsequent Turns.');
-    expect(element<HTMLButtonElement>('button[aria-label="Approval bypass tools"]').disabled).toBe(true);
-    await checkbox('Inherit shared approval bypass');
+    expect(host.querySelector('[aria-label="Approval bypass tools"]')).toBeNull();
     await tool('edit_file', 'Additional prohibited tools');
     await checkbox('Enabled');
     await click('Save reviewer');
     expect(latestUpdate(f.execute)['settings']).toEqual({
-      enabled: false, tools: { allow: [], deny: ['edit_file'] },
+      enabled: false, tools: { deny: ['edit_file'] },
     });
-    await checkbox('Inherit shared approval bypass');
     await tool('edit_file', 'Additional prohibited tools');
     await checkbox('Enabled');
     await click('Save reviewer');
@@ -547,7 +595,7 @@ describe('SettingsPanel', () => {
     await click('Global settings');
     await click('Configure Default Tool permissions');
     expect([...host.querySelectorAll('.settings-checkbox')].map(label => label.textContent?.trim()))
-      .toEqual(['Use default approval rules (no bypass)']);
+      .toEqual([]);
     expect(host.querySelector('[aria-label="Context files"]')).toBeNull();
     await tool('edit_file', 'Shared prohibited tools');
     await click('Save Default Tool permissions');
@@ -591,20 +639,18 @@ describe('SettingsPanel', () => {
   });
 
   it('preserves saved patterns and unavailable names while editing exact Tool selections', async () => {
-    const saved = { tools: { allow: ['read_*', 'retired_tool', ' spaced_rule '], deny: ['write_*', 'old_deny'] } };
+    const saved = { tools: { deny: ['write_*', 'old_deny'] } };
     const f = await mount({}, [agentSection('reviewer', saved)]);
     await category('Agents');
     await click('Agent list');
     await click('Configure reviewer');
     expect(host.textContent).toContain('Saved patterns or unavailable names (read-only)');
     expect([...host.querySelectorAll('.tool-select-note code')].map(item => item.textContent))
-      .toEqual(['read_*', 'retired_tool', ' spaced_rule ', 'write_*', 'old_deny']);
-    await tool('read_file', 'Approval bypass tools');
+      .toEqual(['write_*', 'old_deny']);
     await tool('edit_file', 'Additional prohibited tools');
     await click('Save reviewer');
     expect(latestUpdate(f.execute)['settings']).toEqual({
       tools: {
-        allow: [...saved.tools.allow, 'read_file'],
         deny: [...saved.tools.deny, 'edit_file'],
       },
     });

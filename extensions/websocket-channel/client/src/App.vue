@@ -170,7 +170,7 @@ function createClientId() {
           },
           executionPresentation() {
             return buildExecutionPresentation(
-              this.sessionStates, this.form.sessionId, this.pendingApprovals,
+              this.sessionStates, this.form.sessionId,
             );
           },
           displayedChatItems() { return this.executionPresentation.items; },
@@ -539,9 +539,14 @@ function createClientId() {
             return [...this.pendingApprovals.values()].some(request => request.sessionId === sessionId);
           },
           validApproval(request) {
-            return ['id', 'sessionId', 'turnId', 'callId', 'toolName']
+            return ['id', 'sessionId', 'turnId', 'callId', 'executionId', 'toolName']
               .every(key => typeof request?.[key] === 'string' && request[key].length > 0)
-              && request.input !== null && typeof request.input === 'object';
+              && typeof request.summary === 'string'
+              && Array.isArray(request.operations) && request.operations.length > 0
+              && request.operations.every(operation => operation !== null && typeof operation === 'object'
+                && ['exec', 'read', 'write', 'webfetch', 'tool_call'].includes(operation.action))
+              && (request.reason === undefined
+                || (typeof request.reason === 'string' && request.reason.trim().length > 0));
           },
           syncApprovalCards() {
             syncConversationApprovalCards(this.sessionStates, this.pendingApprovals);
@@ -646,7 +651,7 @@ function createClientId() {
             });
           },
           changePermissionMode(mode) {
-            if (mode !== 'manual' && mode !== 'allow_all') return;
+            if (mode !== 'manual' && mode !== 'smart' && mode !== 'allow_all') return;
             if (mode === this.permissionMode) return;
             if (mode === 'allow_all' && !window.confirm(
               'Allow all tools for this Session?\n\n'
@@ -1082,7 +1087,7 @@ function createClientId() {
                   return;
                 }
                 const state = this.ensureSessionState(message.sessionId);
-                if ((message.mode !== 'manual' && message.mode !== 'allow_all')
+                if ((message.mode !== 'manual' && message.mode !== 'smart' && message.mode !== 'allow_all')
                   || !Number.isFinite(message.changedAt)
                   || message.changedAt < state.permissionChangedAt) {
                   this.pushEvent('permission', 'Ignored invalid or unrelated permission update');
@@ -1196,7 +1201,10 @@ function createClientId() {
                 return;
               }
               case 'approval_requested': {
-                if (!this.validApproval(message)) return;
+                if (!this.validApproval(message)) {
+                  this.pushEvent('error', 'Invalid Approval request.');
+                  return;
+                }
                 this.pendingApprovals.set(message.id, message);
                 this.syncApprovalCards();
                 this.scrollChatToBottom(message.sessionId);
@@ -1223,20 +1231,20 @@ function createClientId() {
                 this.pushEvent('error', `${message.code}: ${message.message}`);
                 return;
               case 'approval_closed': {
-                const request = this.pendingApprovals.get(message.id);
-                if (request && request.sessionId === message.sessionId
-                  && request.turnId === message.turnId && request.callId === message.callId) {
-                  this.pendingApprovals.delete(message.id);
+                const result = message.result;
+                if (typeof message.id !== 'string' || !result
+                  || (result.code === 'approved'
+                    ? !['user', 'session_allow_all', 'smart_rule', 'smart_reviewer'].includes(result.source)
+                    : !['policy_denied', 'user_denied', 'approval_unavailable', 'invalid_request',
+                      'execution_timeout', 'aborted', 'failed'].includes(result.code)
+                      || typeof result.message !== 'string')) {
+                  this.pushEvent('error', 'Invalid Approval closure.');
+                  return;
                 }
-                this.markApprovalClosed(
-                  message.id,
-                  message.outcome,
-                  message.reason,
-                  message.turnId,
-                  message.callId,
-                );
+                this.pendingApprovals.delete(message.id);
+                this.markApprovalClosed(message.id, result);
                 this.syncApprovalCards();
-                this.pushEvent('approval', `Approval ${message.outcome}: ${message.id}`);
+                this.pushEvent('approval', `Approval ${result.code}: ${message.id}`);
                 return;
               }
               case 'channel_error':
@@ -1332,9 +1340,9 @@ function createClientId() {
             return item;
           },
 
-          markApprovalClosed(approvalId, outcome, reason, turnId, callId) {
+          markApprovalClosed(approvalId, result) {
             for (const state of Object.values(this.sessionStates)) {
-              applyApprovalClosed(state, approvalId, outcome, reason, turnId, callId);
+              applyApprovalClosed(state, approvalId, result);
             }
           },
 

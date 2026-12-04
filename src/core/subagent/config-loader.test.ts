@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { loadAgentProfiles, buildGeneralPurposeProfile, type AgentProfileOverride } from './config-loader.js';
 import type { AgentDefinition } from '../agent-context/index.js';
 
-const registered = new Set(['read_file', 'write_file', 'exec', 'task']);
 const recommendation = { providerId: 'recommended', modelId: 'recommended-model' };
 const definition: AgentDefinition = {
   id: 'reviewer', description: 'MD description', model: recommendation,
@@ -11,7 +10,7 @@ const definition: AgentDefinition = {
   contextFiles: [], sourceFiles: [], missingFiles: [],
 };
 const load = (overrides: readonly AgentProfileOverride[] = [], definitions = [definition]) =>
-  loadAgentProfiles(definitions, overrides, registered);
+  loadAgentProfiles(definitions, overrides);
 
 describe('discovered Agent profiles', () => {
   it('registers a definition with no configuration entry', () => {
@@ -32,7 +31,7 @@ describe('discovered Agent profiles', () => {
   });
 
   it('applies sparse description and Tool overrides without requiring metadata duplication', () => {
-    const tools = { allow: [], deny: ['exec'] };
+    const tools = { deny: ['exec'] };
     expect(load([{ id: 'reviewer', description: 'Config description', tools }])[0])
       .toMatchObject({ description: 'Config description', model: recommendation, tools });
   });
@@ -64,11 +63,9 @@ describe('discovered Agent profiles', () => {
     expect(() => load([{ id: 'reviewer', description: ' ' }])).toThrow(/description/);
     expect(() => load([{ id: 'reviewer', model: { providerId: 'test', modelId: ' ' } }])).toThrow(/model/);
   });
-  it('validates exact allow names while preserving globs and explicit empty allow', () => {
-    expect(() => load([{ id: 'reviewer', tools: { allow: ['unknown'] } }])).toThrow(/unknown tool/);
-    expect(load([{ id: 'reviewer', tools: { allow: ['read_file', 'task', 'file_*', 'exec?'] } }])[0].tools?.allow)
-      .toEqual(['read_file', 'task', 'file_*', 'exec?']);
-    expect(load([{ id: 'reviewer', tools: { allow: [] } }])[0].tools?.allow).toEqual([]);
+  it('preserves Tool deny patterns without requiring a currently registered name', () => {
+    const deny = ['unknown', 'task', 'file_*', 'exec?'];
+    expect(load([{ id: 'reviewer', tools: { deny } }])[0].tools?.deny).toEqual(deny);
   });
 });
 

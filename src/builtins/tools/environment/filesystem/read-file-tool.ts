@@ -1,7 +1,9 @@
 import { readFile, stat } from 'node:fs/promises';
 
 import type { Tool } from '../../../../core/tools/types.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
+import type { FilesystemPolicy } from '../common/filesystem-policy.js';
 
 const DEFAULT_MAX_LINES = 200;
 
@@ -43,7 +45,7 @@ function formatReadResult(params: {
   return `${header.join('\n')}\n\n${params.selectedLines.join('\n')}`.trimEnd();
 }
 
-export function createReadFileTool(agentHome: string): Tool {
+export function createReadFileTool(agentHome: string, policy?: FilesystemPolicy): Tool {
   return {
     name: 'read_file',
     description: 'Read file contents, optionally limited to a 1-based line range.',
@@ -65,9 +67,10 @@ export function createReadFileTool(agentHome: string): Tool {
       },
       required: ['path'],
     },
-    execute: async (params) => {
+    execute: async (params, context) => {
       try {
         const target = resolveEnvironmentPath(params.path, agentHome);
+        await policy?.assert(target.resolvedPath, 'read');
         const startLine = normalizePositiveInteger(params.startLine, 'startLine');
         const endLine = normalizePositiveInteger(params.endLine, 'endLine');
 
@@ -86,7 +89,12 @@ export function createReadFileTool(agentHome: string): Tool {
           };
         }
 
-        const raw = await readFile(target.resolvedPath, 'utf8');
+        await context.authorize({
+          operations: [{ action: 'read', targets: [{ path: target.resolvedPath, type: 'file' }] }],
+        });
+        context.signal.throwIfAborted();
+        await policy?.assert(target.resolvedPath, 'read');
+        const raw = await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
         const lines = splitLines(raw);
         const totalLines = lines.length;
 
@@ -121,6 +129,7 @@ export function createReadFileTool(agentHome: string): Tool {
           }),
         };
       } catch (error) {
+        if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
         return {
           content: `Error executing tool "read_file": ${error instanceof Error ? error.message : String(error)}`,
           outcome: 'failed',

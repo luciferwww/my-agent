@@ -9,6 +9,7 @@ import { parseCredentialEnvironmentReference } from './credential-materializatio
 import { replaceAgentConfigFile } from './file-publication.js';
 import { extensionSettingsFields, prepareExtensionConfig } from '../../extension/acquisition/configuration.js';
 import { validateSkillSelection, SkillSelectionValidationError } from '../../core/skills/index.js';
+import { resolveSandboxConfig, SandboxConfigValidationError, type SandboxConfig } from '../../builtins/tools/environment/index.js';
 
 export type CredentialChange =
   | { readonly operation: 'keep' }
@@ -19,6 +20,7 @@ export type ConfigSectionEdit =
   | AgentPolicyEdit
   | AgentExecutionEdit
   | { readonly kind: 'memory'; readonly settings: unknown }
+  | { readonly kind: 'sandbox'; readonly settings: unknown }
   | {
       readonly kind: 'llm';
       readonly settings: unknown;
@@ -44,6 +46,7 @@ export interface AgentExecutionEdit {
 
 export type ConfigSectionPreimage =
   | { readonly kind: 'memory'; readonly enabled: boolean | undefined; readonly present: boolean }
+  | { readonly kind: 'sandbox'; readonly value: NonNullable<AgentConfigDocument['agents']>['sandbox'] }
   | { readonly kind: 'agent-policy'; readonly edit: AgentPolicyEdit }
   | { readonly kind: 'agent-execution'; readonly settings: Partial<AgentExecutionConfig> }
   | { readonly kind: 'llm'; readonly value: AgentConfigDocument['llm'] }
@@ -61,6 +64,19 @@ export function editAgentConfigSection(
   edit: ConfigSectionEdit,
 ): { document: AgentConfigDocument; previous: ConfigSectionPreimage } {
   const settings = object(edit.settings, '/settings');
+  if (edit.kind === 'sandbox') {
+    let sandbox: SandboxConfig;
+    try {
+      sandbox = resolveSandboxConfig(settings);
+    } catch (error) {
+      if (!(error instanceof SandboxConfigValidationError)) throw error;
+      throw new ConfigEditError(`/settings${error.fieldPath ? `/${error.fieldPath}` : ''}`);
+    }
+    const previous: ConfigSectionPreimage = { kind: 'sandbox', value: document.agents?.sandbox };
+    const candidate: AgentConfigDocument = { ...document, agents: { ...document.agents, sandbox } };
+    validateAgentConfigDocument(candidate);
+    return { document: candidate, previous };
+  }
   if (edit.kind === 'memory') {
     onlyKeys(settings, ['enabled'], '/settings');
     if (typeof settings['enabled'] !== 'boolean') throw new ConfigEditError('/settings/enabled');
@@ -111,6 +127,7 @@ export function editAgentConfigSection(
     return { document: candidate, previous };
   }
   if (edit.kind === 'agent' || edit.kind === 'agent-defaults' || edit.kind === 'agent-skills') {
+    validateAgentConfigDocument(document);
     return editAgentPolicy(document, edit, settings);
   }
   if (edit.kind === 'llm') {
@@ -230,6 +247,14 @@ export async function restoreAgentConfigSection(
     if (Object.keys(agents).length === 0) delete document.agents;
     else document.agents = agents;
     restored = document;
+  } else if (previous.kind === 'sandbox') {
+    const agents = { ...current.agents };
+    if (previous.value === undefined) delete agents.sandbox;
+    else agents.sandbox = previous.value;
+    const document = { ...current, agents: current.agents };
+    if (Object.keys(agents).length === 0) delete document.agents;
+    else document.agents = agents;
+    restored = document;
   } else if (previous.kind === 'agent-execution') {
     restored = editAgentConfigSection(current, { kind: 'agent-execution', settings: previous.settings }).document;
   } else if (previous.kind === 'agent-policy') {
@@ -265,7 +290,7 @@ function editAgentPolicy(
       validateToolPolicyConfig(incomingTools);
     } catch (error) {
       if (!(error instanceof ToolPolicyConfigValidationError)) throw error;
-      throw new ConfigEditError(`/settings/tools${error.fieldPath ? `/${error.fieldPath}` : ''}`);
+      throw new ConfigEditError(`/settings/tools${error.fieldPath ? `/${error.fieldPath}` : ''}`, error.message);
     }
   }
   const tools: ToolsConfig | undefined = incomingTools === undefined ? undefined : structuredClone(incomingTools);
@@ -324,11 +349,13 @@ function editAgentPolicy(
 export function getAgentPolicySettings(document: AgentConfigDocument, agentId?: string) {
   const entry = agentId === undefined ? undefined : document.agents?.list?.find(item => item.id === agentId);
   const tools = agentId === undefined ? document.agents?.defaults?.tools : entry?.tools;
+  if (tools !== undefined && Object.hasOwn(tools, 'allow')) {
+    throw new ConfigEditError('/settings/tools/allow', 'Tool allow is no longer supported.');
+  }
   return {
     ...(entry?.enabled === undefined ? {} : { enabled: entry.enabled }),
     ...(entry?.skills === undefined ? {} : { skills: [...entry.skills] }),
     ...(tools === undefined ? {} : { tools: {
-      ...(tools.allow === undefined ? {} : { allow: [...tools.allow] }),
       ...(tools.deny === undefined ? {} : { deny: [...tools.deny] }),
     } }),
   };
@@ -341,9 +368,7 @@ export function getDefaultSkillSettings(document: AgentConfigDocument) {
 
 function replaceTools(previous: ToolsConfig | undefined, incoming: ToolsConfig | undefined): ToolsConfig | undefined {
   const next = { ...previous };
-  delete next.allow;
   delete next.deny;
-  if (incoming?.allow !== undefined) next.allow = [...incoming.allow];
   if (incoming?.deny !== undefined) next.deny = [...incoming.deny];
   return Object.keys(next).length === 0 ? undefined : next;
 }
