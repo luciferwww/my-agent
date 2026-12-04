@@ -31,6 +31,7 @@ function makeCtx(overrides: Partial<ToolExecutionContext> = {}): ToolExecutionCo
     ...overrides,
     executionId: overrides.executionId ?? 'execution-42',
     reportActivity: overrides.reportActivity ?? (() => {}),
+    authorize: overrides.authorize ?? (async () => {}),
   };
 }
 

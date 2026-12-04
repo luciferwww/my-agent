@@ -15,15 +15,19 @@ export type DirectoryFileEntry = {
 export async function listDirectoryFiles(
   rootDir: string,
   canRead?: (path: string) => Promise<boolean>,
+  signal?: AbortSignal,
 ): Promise<DirectoryFileEntry[]> {
   const files: DirectoryFileEntry[] = [];
 
   async function walk(currentDir: string): Promise<void> {
+    signal?.throwIfAborted();
     if (canRead && !await canRead(currentDir)) return;
+    signal?.throwIfAborted();
     const entries = await readdir(currentDir, { withFileTypes: true });
     entries.sort((left, right) => left.name.localeCompare(right.name));
 
     for (const entry of entries) {
+      signal?.throwIfAborted();
       const absolutePath = join(currentDir, entry.name);
       if (!entry.isDirectory() && !entry.isFile()) continue;
       if (entry.isDirectory() && IGNORED_DIRECTORIES.has(entry.name)) continue;

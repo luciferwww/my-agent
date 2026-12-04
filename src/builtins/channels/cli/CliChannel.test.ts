@@ -951,7 +951,7 @@ describe('CliChannel model commands', () => {
         kind: 'approval',
         callId: 'call-selector',
         toolName: 'write_file',
-        input: { path: 'example.txt' },
+        executionId: `execution-${'call-selector'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: { path: 'example.txt' } }],
         sessionId: CLI_SESSION_ID,
         turnId: 'turn-selector',
       })).toEqual({ status: 'accepted' });
@@ -1301,7 +1301,7 @@ describe('CliChannel model commands', () => {
         kind: 'approval',
         callId: 'call-busy',
         toolName: 'write_file',
-        input: { path: 'busy.txt' },
+        executionId: `execution-${'call-busy'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: { path: 'busy.txt' } }],
         sessionId: CLI_SESSION_ID,
         turnId: 'approval-turn',
       })).toEqual({ status: 'accepted' });
@@ -1365,6 +1365,7 @@ describe('CliChannel approval lifecycle', () => {
     const { channel, captured } = makeChannel(enabled);
     let questionSignal: AbortSignal | undefined;
     let answerQuestion: ((answer: string) => void) | undefined;
+    const redrawPrompt = vi.fn();
     (channel as unknown as {
       rl: {
         question(
@@ -1372,12 +1373,14 @@ describe('CliChannel approval lifecycle', () => {
           options: { signal: AbortSignal },
           callback: (answer: string) => void,
         ): void;
+        prompt(preserveCursor?: boolean): void;
       };
     }).rl = {
       question(_prompt, options, callback) {
         questionSignal = options.signal;
         answerQuestion = callback;
       },
+      prompt: redrawPrompt,
     };
     const responseHandler = vi.fn();
     channel.interaction.onInteractionResponse(responseHandler);
@@ -1386,7 +1389,7 @@ describe('CliChannel approval lifecycle', () => {
       kind: 'approval' as const,
       callId: 'call-1',
       toolName: 'write_file',
-      input: {},
+      executionId: `execution-${'call-1'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }],
       sessionId: 'main',
       turnId: 'turn-1',
     };
@@ -1395,6 +1398,7 @@ describe('CliChannel approval lifecycle', () => {
       captured,
       request,
       responseHandler,
+      redrawPrompt,
       signal: () => questionSignal,
       answer: (value: string) => answerQuestion?.(value),
     };
@@ -1407,8 +1411,8 @@ describe('CliChannel approval lifecycle', () => {
     expect(signal()?.aborted).toBe(false);
 
     channel.interaction.sendInteractionClosed(request, {
-      outcome: 'aborted',
-      reason: 'turn',
+      code: 'aborted',
+      message: 'Turn aborted.',
     });
     expect(signal()?.aborted).toBe(true);
     answer('y');
@@ -1425,7 +1429,7 @@ describe('CliChannel approval lifecycle', () => {
     const { channel, request, signal } = approvalFixture();
     expect(channel.interaction.sendInteractionRequest({ ...request, ...origin }))
       .toEqual({ status: 'accepted' });
-    channel.interaction.sendInteractionClosed(request, { outcome: 'approved' });
+    channel.interaction.sendInteractionClosed(request, { code: 'approved', source: 'user' });
     expect(signal()?.aborted).toBe(true);
   });
 
@@ -1455,30 +1459,59 @@ describe('CliChannel approval lifecycle', () => {
     expect(channel.interaction.sendInteractionRequest(request))
       .toEqual({ status: 'unavailable', reason: 'delivery_failed' });
     channel.interaction.sendInteractionClosed(request, {
-      outcome: 'unavailable', reason: 'delivery_failed',
+      code: 'approval_unavailable', message: 'Delivery failed.',
     });
     expect(captured()).toBe('');
   });
 
-  it('keeps the active prompt when a rejected concurrent Approval closes, then closes its matching ID while busy', async () => {
+  it('prompts concurrent requests FIFO and keeps answered IDs until their own closure', async () => {
+    const { channel, request, signal, answer, responseHandler, captured, redrawPrompt } = approvalFixture();
+    const second = { ...request, id: 'approval-2' };
+    expect(channel.interaction.sendInteractionRequest(request)).toEqual({ status: 'accepted' });
+    expect(captured()).toContain('(1 pending)');
+    const firstSignal = signal();
+    expect(channel.interaction.sendInteractionRequest(second)).toEqual({ status: 'accepted' });
+    expect(signal()).toBe(firstSignal);
+    expect(captured()).toContain('[approval] pending: 2');
+    expect(redrawPrompt).toHaveBeenLastCalledWith(true);
+    answer('y');
+    await vi.waitFor(() => expect(signal()).not.toBe(firstSignal));
+    expect(responseHandler).toHaveBeenNthCalledWith(1, {
+      id: request.id, kind: 'approval', outcome: 'submitted', decision: 'allow',
+    });
+    const secondSignal = signal();
+    channel.interaction.sendInteractionClosed(request, { code: 'approved', source: 'user' });
+    expect(secondSignal?.aborted).toBe(false);
+    expect(captured()).toContain('[approval] closed (approved) [approval-1] (1 pending)');
+    answer('n');
+    await vi.waitFor(() => expect(responseHandler).toHaveBeenCalledTimes(2));
+    expect(responseHandler).toHaveBeenNthCalledWith(2, {
+      id: second.id, kind: 'approval', outcome: 'submitted', decision: 'deny',
+    });
+    channel.interaction.sendInteractionClosed(second, { code: 'user_denied', message: 'User denied.' });
+    expect(captured()).toContain('[approval] closed (user_denied) [approval-2] (0 pending)');
+  });
+
+  it('queues concurrent requests and closing a queued request does not interrupt the active prompt', async () => {
     const { channel, request, signal, answer, responseHandler, captured } = approvalFixture();
     const concurrent = { ...request, id: 'approval-2' };
     expect(channel.interaction.sendInteractionRequest(request)).toEqual({ status: 'accepted' });
     expect(channel.interaction.sendInteractionRequest(concurrent))
-      .toEqual({ status: 'unavailable', reason: 'delivery_failed' });
+      .toEqual({ status: 'accepted' });
     channel.interaction.sendInteractionClosed(concurrent, {
-      outcome: 'unavailable', reason: 'delivery_failed',
+      code: 'aborted', message: 'Execution ended.',
     });
     expect(signal()?.aborted).toBe(false);
-    expect(captured()).not.toContain('closed');
+    expect(captured()).toContain('[approval] pending: 2');
+    expect(captured()).toContain('[approval] closed (aborted) [approval-2] (1 pending)');
 
     channel.send({
       type: 'run_start', sessionId: request.sessionId,
       turnId: request.turnId, requestId: 'busy-turn',
     });
-    channel.interaction.sendInteractionClosed(request, { outcome: 'denied', reason: 'user' });
+    channel.interaction.sendInteractionClosed(request, { code: 'user_denied', message: 'User denied.' });
     expect(signal()?.aborted).toBe(true);
-    expect(captured()).toContain('[approval] closed (denied)');
+    expect(captured()).toContain('[approval] closed (user_denied) [approval-1]');
     answer('y');
     await Promise.resolve();
     expect(responseHandler).not.toHaveBeenCalled();

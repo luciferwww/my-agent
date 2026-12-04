@@ -1,10 +1,11 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { lstat, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 
 import type { Tool } from '../../../../core/tools/types.js';
+import { ToolAuthorizationError, type FileWriteChange } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
-import { applyUpdateHunk, type UpdateFileChunk } from './apply-patch-update.js';
+import { applyUpdateHunk, formatFileWriteDiff, type UpdateFileChunk } from './apply-patch-update.js';
 
 const BEGIN_PATCH_MARKER = '*** Begin Patch';
 const END_PATCH_MARKER = '*** End Patch';
@@ -30,7 +31,7 @@ type DeleteFileHunk = {
 type UpdateFileHunk = {
   kind: 'update';
   path: string;
-  movePath?: string;
+  moveTo?: string;
   chunks: UpdateFileChunk[];
 };
 
@@ -94,9 +95,9 @@ function parsePatchText(input: string): Hunk[] {
     if (current.startsWith(UPDATE_FILE_MARKER)) {
       const targetPath = current.slice(UPDATE_FILE_MARKER.length);
       index += 1;
-      let movePath: string | undefined;
+      let moveTo: string | undefined;
       if (index < lines.length - 1 && lines[index]!.startsWith(MOVE_TO_MARKER)) {
-        movePath = lines[index]!.slice(MOVE_TO_MARKER.length);
+        moveTo = lines[index]!.slice(MOVE_TO_MARKER.length);
         index += 1;
       }
 
@@ -119,7 +120,7 @@ function parsePatchText(input: string): Hunk[] {
         throw new Error(`Update hunk for '${targetPath}' does not contain any chunks.`);
       }
 
-      hunks.push({ kind: 'update', path: targetPath, movePath, chunks });
+      hunks.push({ kind: 'update', path: targetPath, moveTo, chunks });
       continue;
     }
 
@@ -244,7 +245,7 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
       },
       required: ['input'],
     },
-    execute: async (params) => {
+    execute: async (params, context) => {
       try {
         const input = typeof params.input === 'string' ? params.input : '';
         if (!input.trim()) {
@@ -274,9 +275,9 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
               await policy.assert(path, 'write', 'entry');
               removedPaths.add(pathKey(path));
             } else {
-              await policy.assert(path, hunk.movePath ? 'read' : 'write', preflightTarget(path));
-              if (hunk.movePath) {
-                const destination = resolveEnvironmentPath(hunk.movePath, agentHome).resolvedPath;
+              await policy.assert(path, hunk.moveTo ? 'read' : 'write', preflightTarget(path));
+              if (hunk.moveTo) {
+                const destination = resolveEnvironmentPath(hunk.moveTo, agentHome).resolvedPath;
                 await policy.assertWrite(destination, preflightTarget(destination));
                 await policy.assert(path, 'write', 'entry');
                 removedPaths.add(pathKey(path));
@@ -285,48 +286,121 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
           }
         }
         const summary: ApplyPatchSummary = { added: [], modified: [], deleted: [] };
+        const plans: Array<{ change: FileWriteChange; commit: () => Promise<void> }> = [];
+        const projected = new Map<string, string | null>();
+        const replacedEntries = new Set<string>();
+        const pathKey = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;
+        const missing = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOENT';
+        const entryKey = async (path: string): Promise<string> => {
+          try { return pathKey(join(await realpath(dirname(path)), basename(path))); }
+          catch (error) { if (!missing(error)) throw error; return pathKey(path); }
+        };
+        const contentKey = async (path: string): Promise<string> => {
+          if (replacedEntries.has(pathKey(path))) return entryKey(path);
+          try { return pathKey(await realpath(path)); }
+          catch (error) { if (!missing(error)) throw error; return entryKey(path); }
+        };
+        const removeProjectedEntry = async (path: string) => {
+          let link = false;
+          if (!replacedEntries.has(pathKey(path))) {
+            try { link = (await lstat(path)).isSymbolicLink(); }
+            catch (error) { if (!missing(error)) throw error; }
+          }
+          if (!link) projected.set(await contentKey(path), null);
+          replacedEntries.add(pathKey(path));
+          projected.set(await entryKey(path), null);
+        };
 
         for (const hunk of hunks) {
-          if (hunk.kind === 'add') {
-            const target = resolveEnvironmentPath(hunk.path, agentHome);
-            await policy?.assertWrite(target.resolvedPath);
-            await ensureParentDir(target.resolvedPath);
-            await policy?.assert(target.resolvedPath, 'write');
-            await writeFile(target.resolvedPath, hunk.contents, 'utf8');
-            recordSummary(summary, 'added', target.displayPath);
-            continue;
-          }
-
-          if (hunk.kind === 'delete') {
-            const target = resolveEnvironmentPath(hunk.path, agentHome);
-            await policy?.assert(target.resolvedPath, 'write', 'entry');
-            await rm(target.resolvedPath);
-            recordSummary(summary, 'deleted', target.displayPath);
-            continue;
-          }
-
+          context.signal.throwIfAborted();
           const target = resolveEnvironmentPath(hunk.path, agentHome);
-          await policy?.assert(target.resolvedPath, hunk.movePath ? 'read' : 'write');
-          const updatedContent = await applyUpdateHunk(target.resolvedPath, hunk.chunks, {
-            readFile: (filePath) => readFile(filePath, 'utf8'),
-          });
-
-          if (hunk.movePath) {
-            const moveTarget = resolveEnvironmentPath(hunk.movePath, agentHome);
-            await policy?.assertWrite(moveTarget.resolvedPath);
-            await policy?.assert(target.resolvedPath, 'write', 'entry');
-            await ensureParentDir(moveTarget.resolvedPath);
-            await policy?.assert(moveTarget.resolvedPath, 'write');
-            await writeFile(moveTarget.resolvedPath, updatedContent, 'utf8');
-            await policy?.assert(target.resolvedPath, 'write', 'entry');
-            await rm(target.resolvedPath);
-            recordSummary(summary, 'modified', moveTarget.displayPath);
+          const path = target.resolvedPath;
+          const policyTarget = replacedEntries.has(pathKey(path)) ? 'entry' : 'follow';
+          if (hunk.kind === 'delete') {
+            await policy?.assert(path, 'write', 'entry');
+            await removeProjectedEntry(path);
+            plans.push({
+              change: { operation: 'delete', path },
+              commit: async () => {
+                await policy?.assert(path, 'write', 'entry');
+                context.signal.throwIfAborted();
+                await rm(path);
+                recordSummary(summary, 'deleted', target.displayPath);
+              },
+            });
+            continue;
+          }
+          if (hunk.kind === 'add') {
+            await policy?.assertWrite(path, policyTarget);
+            const key = await contentKey(path);
+            let exists = projected.has(key) && projected.get(key) !== null;
+            if (!projected.has(key)) {
+              try { await stat(path); exists = true; }
+              catch (error) { if (!missing(error)) throw error; }
+            }
+            if (!exists) replacedEntries.add(pathKey(path));
+            projected.set(await contentKey(path), hunk.contents);
+            plans.push({
+              change: {
+                operation: exists ? 'edit' : 'create', path,
+                ...(!exists ? { diff: formatFileWriteDiff(path, '', hunk.contents) } : {}),
+              },
+              commit: async () => {
+                await policy?.assertWrite(path);
+                context.signal.throwIfAborted();
+                await ensureParentDir(path);
+                await policy?.assert(path, 'write');
+                await writeFile(path, hunk.contents, { encoding: 'utf8', signal: context.signal });
+                recordSummary(summary, 'added', target.displayPath);
+              },
+            });
             continue;
           }
 
-          await policy?.assert(target.resolvedPath, 'write');
-          await writeFile(target.resolvedPath, updatedContent, 'utf8');
-          recordSummary(summary, 'modified', target.displayPath);
+          await policy?.assert(path, hunk.moveTo ? 'read' : 'write', policyTarget);
+          const key = await contentKey(path);
+          let before = projected.get(key);
+          if (before === null) throw new Error(`File was removed by an earlier patch hunk: ${path}`);
+          const original = before ?? await readFile(path, { encoding: 'utf8', signal: context.signal });
+          const updatedContent = await applyUpdateHunk(path, hunk.chunks, { readFile: async () => original });
+          const destination = hunk.moveTo ? resolveEnvironmentPath(hunk.moveTo, agentHome) : target;
+          if (hunk.moveTo) {
+            await policy?.assertWrite(destination.resolvedPath,
+              replacedEntries.has(pathKey(destination.resolvedPath)) ? 'entry' : 'follow');
+            projected.set(await contentKey(destination.resolvedPath), updatedContent);
+            await removeProjectedEntry(path);
+          } else {
+            projected.set(key, updatedContent);
+          }
+          plans.push({
+            change: {
+              operation: 'edit', path,
+              ...(hunk.moveTo ? { moveTo: destination.resolvedPath }
+                : { diff: formatFileWriteDiff(path, original, updatedContent) }),
+            },
+            commit: async () => {
+              if (hunk.moveTo) {
+                await policy?.assertWrite(destination.resolvedPath);
+                await policy?.assert(path, 'write', 'entry');
+                context.signal.throwIfAborted();
+                await ensureParentDir(destination.resolvedPath);
+              }
+              await policy?.assert(destination.resolvedPath, 'write');
+              await writeFile(destination.resolvedPath, updatedContent, { encoding: 'utf8', signal: context.signal });
+              if (hunk.moveTo) {
+                await policy?.assert(path, 'write', 'entry');
+                context.signal.throwIfAborted();
+                await rm(path);
+              }
+              recordSummary(summary, 'modified', destination.displayPath);
+            },
+          });
+        }
+
+        await context.authorize({ operations: [{ action: 'write', files: plans.map(plan => plan.change) }] });
+        for (const plan of plans) {
+          context.signal.throwIfAborted();
+          await plan.commit();
         }
 
         return {
@@ -334,6 +408,7 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
           content: formatSummary(summary),
         };
       } catch (error) {
+        if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
         return {
           content: `Error executing tool "apply_patch": ${error instanceof Error ? error.message : String(error)}`,
           outcome: 'failed',

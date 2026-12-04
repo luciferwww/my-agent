@@ -7,24 +7,24 @@ These documents define durable contracts that must remain true across implementa
 
 ## Interaction and transport
 
-- [Approval Lifecycle](approval-lifecycle.md) — implemented contract; finite Reviewer and bounded Windows/WebSocket Root owner validation accepted within the [Smart Exec authorization](approval-lifecycle.md#smart-exec-authorization) limits
+- [Approval Lifecycle](approval-lifecycle.md) — implemented [operation authorization](approval-lifecycle.md#smart-operation-authorization) amendment; bounded validation and delivery acceptance, not all-scenario certification
 - [Attachments Support](attachments-support.md)
-- [Channel](channel.md), including [bundled WebSocket tool readability](channel.md#bundled-websocket-tool-readability)
+- [Channel](channel.md), including [bundled WebSocket tool readability](channel.md#bundled-websocket-tool-readability) and the implemented [Approval protocol](channel.md#approval-protocol)
 - [Multi-client User Messages](multi-client-user-messages.md)
 
 ## Execution and delegation
 
 - [Abort](abort.md)
 - [Runner Turn Flow](runner-turn-flow.md)
-- [Subagent](subagent.md) — implemented contract; [Smart authorization context](subagent.md#smart-authorization-context) controlled/synthetic validation accepted, live Child owner workflow unverified
+- [Subagent](subagent.md) — operation authorization/deny-only amendment implemented and locally verified; live Child owner workflow unverified
 - [Subagent Model Resolution](subagent-model-resolution.md)
-- [Agent Management](agent-management.md) — implemented, validated and owner-accepted discovery, sparse overrides, dynamic Tool policy and Settings
-- [Tools and Hooks](tools-and-hooks.md) — implemented [asynchronous authorization evaluation](tools-and-hooks.md#tool-authorization-evaluation) and source projections
+- [Agent Management](agent-management.md) — discovery/Settings baseline delivered; deny-only amendment implemented and locally verified
+- [Tools and Hooks](tools-and-hooks.md) — implemented public [operation authorization API](tools-and-hooks.md#tool-authorization-evaluation)
 - [Sandbox Execution](sandbox-execution.md) — implemented native Windows/Linux MXC contract; recorded automated/manual scope validated
 
 ## Host, configuration, and composition
 
-- [Configuration](configuration.md)
+- [Configuration](configuration.md) — deny-only/explicit old-allow rejection implemented and locally verified
 - [Extension Acquisition](extension-acquisition.md)
 - [Runtime Composition](runtime-composition.md)
 - [Standalone Service Host](standalone-service-host.md)

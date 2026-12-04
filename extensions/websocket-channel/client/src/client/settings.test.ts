@@ -82,28 +82,27 @@ describe('Settings client', () => {
     expect(() => executionPolicySettings(draft)).toThrow();
   });
 
-  it('parses read-only Agent views and preserves explicit empty allow and untouched sparse tools', () => {
+  it('parses read-only Agent views, preserves sparse deny and explicitly rejects retired allow', () => {
     const raw = {
       id: 'agent:reviewer', revision: 'revision', kind: 'agent', restartRequired: false,
       enabled: true, definitionAvailable: true, model: { providerId: 'relay', modelId: 'opaque/model' },
-      form: { credentials: {} }, settings: { tools: { allow: [], deny: [] } },
+      form: { credentials: {} }, settings: { tools: { deny: [] } },
       contextFiles: [], instructionFiles: [], metadata: { description: 'Review code' },
-      missingFiles: ['SOUL.md'], sharedAllow: ['read_file'], sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
+      missingFiles: ['SOUL.md'], sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
     };
     const section = parseSection(raw);
     expect(section.agent).toMatchObject({
       builtIn: false, enabled: true, missingFiles: ['SOUL.md'],
-      sharedAllow: ['read_file'], sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
+      sharedDeny: ['exec'], sharedDeniedTools: ['exec'],
       model: { providerId: 'relay', modelId: 'opaque/model' },
     });
-    expect(agentPolicySettings(section, { enabled: true, allowMode: 'explicit', allow: '', deny: '' }))
+    expect(agentPolicySettings(section, { enabled: true, deny: '' }))
       .toEqual(raw.settings);
     expect(agentPolicySettings(parseSection({ ...raw, settings: {} }), {
-      enabled: true, allowMode: 'inherit', allow: '', deny: '',
+      enabled: true, deny: '',
     })).toEqual({});
     expect(() => parseSection({ ...raw, sharedDeny: [false] })).toThrow();
-    expect(() => parseSection({ ...raw, sharedAllow: undefined })).toThrow();
-    expect(() => parseSection({ ...raw, sharedAllow: [false] })).toThrow();
+    expect(() => parseSection({ ...raw, settings: { tools: { allow: [] } } })).toThrow(/allow/i);
     expect(() => parseSection({ ...raw, sharedDeniedTools: [false] })).toThrow();
     expect(() => parseSection({ ...raw, instructionFiles: [{}] })).toThrow();
     expect(() => parseSection({ ...raw, settings: { tools: { allow: 'exec' } } })).toThrow();

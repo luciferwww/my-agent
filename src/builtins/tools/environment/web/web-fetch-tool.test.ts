@@ -1,15 +1,21 @@
 import { createServer } from 'node:http';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { webFetchTool } from './web-fetch-tool.js';
 import { TEST_TOOL_CONTEXT } from '../../../../core/tools/test-utils.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 
 let server: ReturnType<typeof createServer>;
 let baseUrl = '';
 
 beforeEach(async () => {
   server = createServer((req, res) => {
+    if (req.url === '/redirect') {
+      res.writeHead(302, { location: '/text' });
+      res.end();
+      return;
+    }
     if (req.url === '/html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end('<html><body><h1>Hello</h1><p>World</p></body></html>');
@@ -62,5 +68,35 @@ describe('webFetchTool', () => {
     const result = await webFetchTool.execute({ url: 'file:///tmp/example.txt' }, TEST_TOOL_CONTEXT);
     expect(result.outcome).toBe('failed');
     expect(result.content).toContain('only http and https');
+  });
+
+  it('performs no GET when the initial operation is denied', async () => {
+    const received = vi.fn();
+    server.on('request', received);
+    const authorize = vi.fn(async () => {
+      throw new ToolAuthorizationError('initial', 'user_denied', 'User denied.');
+    });
+    await expect(webFetchTool.execute({ url: `${baseUrl}/text` }, {
+      ...TEST_TOOL_CONTEXT, authorize,
+    })).rejects.toMatchObject({ code: 'user_denied' });
+    expect(received).not.toHaveBeenCalled();
+  });
+
+  it('authorizes a redirect target before following it', async () => {
+    const received: string[] = [];
+    server.on('request', request => {
+      received.push(request.url ?? '');
+    });
+    const authorize = vi.fn()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new ToolAuthorizationError('redirect', 'user_denied', 'User denied.'));
+    await expect(webFetchTool.execute({ url: `${baseUrl}/redirect` }, {
+      ...TEST_TOOL_CONTEXT, authorize,
+    })).rejects.toMatchObject({ code: 'user_denied' });
+    expect(authorize.mock.calls.map(([request]) => request)).toEqual([
+      { operations: [{ action: 'webfetch', url: `${baseUrl}/redirect` }] },
+      { operations: [{ action: 'webfetch', url: `${baseUrl}/text`, redirectedFrom: `${baseUrl}/redirect` }] },
+    ]);
+    expect(received).toEqual(['/redirect']);
   });
 });

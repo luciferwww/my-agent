@@ -53,7 +53,6 @@ function unit(
 
 const allowAll: ApplicationToolPolicy = {
   isDenied: () => false,
-  decide: () => 'allow',
 };
 
 function buildTestSnapshot(units: readonly RuntimeContributionUnit[]) {
@@ -256,7 +255,6 @@ describe('Registry staging and finalization', () => {
     ]);
     const policy: ApplicationToolPolicy = {
       isDenied: (name) => name === 'denied',
-      decide: () => 'deny',
     };
 
     expect(snapshot.tools.visibleDefinitions(policy).map((definition) => definition.name))

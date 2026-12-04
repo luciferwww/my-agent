@@ -7,7 +7,7 @@ import { createSSRApp, type Component } from 'vue';
 import { compileScript, parse } from 'vue/compiler-sfc';
 import { renderToString } from 'vue/server-renderer';
 import * as conversation from '../client/conversation';
-import type { ConversationItem } from '../client/conversation';
+import type { ConversationItem, PendingApproval } from '../client/conversation';
 import { buildHistoryItems } from '../client/history';
 import * as markdown from '../client/markdown';
 import * as toolPresentation from '../client/tool-presentation';
@@ -257,8 +257,20 @@ describe('Tool group presentation', () => {
   });
 
   it('renders one approval at the composer independently of loaded slots and disables disconnected actions', async () => {
-    const approvals = ['a', 'b'].map(id => ({
-      id, sessionId: 'root', turnId: id, callId: id, toolName: `tool-${id}`, input: { command: id },
+    const approvals = ['a', 'b'].map<PendingApproval>(id => ({
+      id, sessionId: 'root', turnId: id, callId: id, toolName: `tool-${id}`,
+      executionId: `execution-${id}`, summary: 'Authorize operation',
+      operations: [
+        { action: 'read', targets: [{ type: 'file', path: `C:\\work\\${id}-source.txt` }] },
+        { action: 'write', files: [
+          { operation: 'create', path: `C:\\work\\${id}-new.txt` },
+          { operation: 'edit', path: `C:\\work\\${id}-draft.txt`, moveTo: `C:\\work\\${id}-final.txt`, diff: '+updated' },
+          { operation: 'delete', path: `C:\\work\\${id}-old.txt` },
+        ] },
+        { action: 'exec', command: 'echo FIRST &&\necho SECOND', cwd: 'C:\\work',
+          env: {}, mode: 'foreground', timeoutMs: 1000 },
+        { action: 'tool_call', input: { task: 'fallback-input' } },
+      ],
     }));
     const props = { sessionId: 'root', approvals, sources: { a: 'Child A' }, isConnected: true };
     const html = await renderToString(createSSRApp(ApprovalPanel, props));
@@ -268,6 +280,18 @@ describe('Tool group presentation', () => {
     expect(html).toContain('Child A');
     expect(html).toContain('Allow</button>');
     expect(html).toContain('Deny</button>');
+    expect(html).toContain('<details class="approval-deck-details">');
+    const summary = html.slice(0, html.indexOf('<details'));
+    expect(summary).toContain('Read file <code>C:\\work\\a-source.txt</code>');
+    expect(summary).toContain('Create file <code>C:\\work\\a-new.txt</code>');
+    expect(summary).toContain('Move file <code>C:\\work\\a-draft.txt</code> to <code>C:\\work\\a-final.txt</code>');
+    expect(summary).toContain('Delete file <code>C:\\work\\a-old.txt</code>');
+    expect(summary).toContain('<pre class="approval-deck-command">echo FIRST &amp;&amp;\necho SECOND</pre>');
+    expect(summary).not.toContain('Run command');
+    expect(summary).not.toContain('+updated');
+    expect(summary).toContain('tool-a');
+    expect(summary).toContain('Authorize operation');
+    expect(summary).toContain('fallback-input');
     const offline = await renderToString(createSSRApp(ApprovalPanel, { ...props, isConnected: false }));
     expect(offline).toContain('Reconnect to respond');
     expect(offline).toMatch(/disabled[^>]*>Allow<\/button>/u);
@@ -318,7 +342,10 @@ describe('Tool group presentation', () => {
     const segment = item.segments![0];
     if (!segment.toolGroup) throw new Error('Historical LLM group is missing');
     segment.toolGroup.expanded = false;
-    segment.approval = { id: 'approval', toolName: 'read_file', status: 'pending', input: {} };
+    segment.approvals = [{
+      id: 'approval', sessionId: 'root', turnId: 'turn', callId: 'call', executionId: 'execution',
+      toolName: 'read_file', summary: 'Read file', operations: [{ action: 'tool_call', input: {} }], status: 'pending',
+    }];
     segment.status = 'approval';
     const html = await render(item);
     expect(html).toContain('class="tool-group-header"');
@@ -330,6 +357,11 @@ describe('Tool group presentation', () => {
     expect(html).toContain('1 file read');
     expect(html).not.toContain('1 tool');
     expect(segment.toolGroup.expanded).toBe(false);
+    segment.toolGroup.expanded = true;
+    const expanded = await render(item);
+    expect(expanded).toContain('data-tool-call-id="tool-0"');
+    expect(expanded).toContain('Approval required');
+    expect(expanded).not.toContain('class="approval-card');
   });
 
   it('retains the group header and both cards for multiple historical tools', async () => {

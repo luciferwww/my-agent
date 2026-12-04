@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Tool } from '../../../../core/tools/types.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
 
@@ -31,7 +32,7 @@ export function createListDirTool(agentHome: string, policy?: FilesystemPolicy):
       },
       required: ['path'],
     },
-    execute: async (params) => {
+    execute: async (params, context) => {
       try {
         const target = resolveEnvironmentPath(params.path, agentHome);
         await policy?.assert(target.resolvedPath, 'read');
@@ -43,9 +44,19 @@ export function createListDirTool(agentHome: string, policy?: FilesystemPolicy):
           };
         }
 
+        await context.authorize({
+          operations: [{
+            action: 'read',
+            targets: [{ path: target.resolvedPath, type: 'directory', access: 'entries', recursive: false }],
+          }],
+        });
+        context.signal.throwIfAborted();
+        await policy?.assert(target.resolvedPath, 'read');
+        context.signal.throwIfAborted();
         const entries = await readdir(target.resolvedPath, { withFileTypes: true });
         const visible = [];
         for (const entry of entries) {
+          context.signal.throwIfAborted();
           if (!policy || await policy.canRead(join(target.resolvedPath, entry.name))) visible.push(entry);
         }
         const normalizedEntries = visible
@@ -60,6 +71,7 @@ export function createListDirTool(agentHome: string, policy?: FilesystemPolicy):
           content: formatDirectoryListing(target.displayPath, normalizedEntries),
         };
       } catch (error) {
+        if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
         return {
           content: `Error executing tool "list_dir": ${error instanceof Error ? error.message : String(error)}`,
           outcome: 'failed',

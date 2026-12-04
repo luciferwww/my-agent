@@ -17,6 +17,8 @@ retaining a Change record.
 
 ## Archived
 
+- [工具主动授权](archive/tool-owned-authorization/plan.md)、[契约承接](archive/tool-owned-authorization/specification.md)及[Change内接受记录](archive/tool-owned-authorization/proposed-adr.md) — TA-0至TA-4为Completed；本地验证、8例真实Reviewer合成评审、本批owner试用反馈及最终review已收口，owner在结果报告后回复“继续”，按已报告边界确认交付。已物理归档；[ADR-030](../decisions/adr-030-tool-owned-authorization.md)与Stable Spec拥有长久契约，不扩大未验证场景，不包含额外模型/环境操作或推送。
+
 - [Smart Approval历史评估](archive/smart-approval-evaluation/plan.md) - 33项有限评估/路线决策Completed，3项未执行helper工作Cancelled；方法与Results留在归档，早期原始数据按owner选择仅留Git历史。关闭不代表候选合格，不恢复实验预算。当前选择由[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md)拥有，Evidence仅保留[最终验收](../evidence/approval/README.md)。
 
 - [Approval改造Accepted Plan](archive/approval-modernization/plan.md)、[已接受设计快照与验收](archive/approval-modernization/specification.md)及[Change内接受记录](archive/approval-modernization/proposed-adr.md) - AP-0至AP-5按有限验收范围Completed，当前交付Change已物理归档；工程、六例真实Reviewer及Windows/WebSocket Root owner试用已接受，旧未放行和未验证项保留。[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md)与[审批主契约](../specifications/approval-lifecycle.md#smart-exec-authorization)拥有当前契约；[最小验收证据](../evidence/approval/README.md)、[parser Results](archive/approval-modernization/parser-spike-results.md)及[规则Results](archive/approval-modernization/fast-path-spike-results.md)保留观察，不称全范围Validated。运行实例按原许可保留，当前产品契约不依赖这些归档记录。

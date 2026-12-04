@@ -12,7 +12,7 @@ import {
 } from '../../platform/config/index.js';
 import type { AgentConfigDocument, AgentsConfig, AppConfig } from '../../platform/config/types.js';
 import { createApplicationToolPolicy } from './tool-approval-policy.js';
-import { getAgentPolicySettings, getDefaultSkillSettings, ConfigEditError } from '../../platform/config/agent-config-editor.js';
+import { getAgentPolicySettings, getDefaultSkillSettings } from '../../platform/config/agent-config-editor.js';
 import { DEFAULT_SKILLS } from '../../core/skills/index.js';
 import { matchesAny } from './glob-match.js';
 
@@ -55,14 +55,6 @@ export class AgentPolicyState {
 
   prepare(edit: AgentPolicyEdit | AgentExecutionEdit): () => void {
     const candidate = editAgentConfigSection({ agents: this.applied.agents }, edit).document.agents;
-    if (edit.kind === 'agent') {
-      const tools = candidate?.list?.find(entry => entry.id === edit.agentId)?.tools;
-      for (const name of tools?.allow ?? []) {
-        if (!/[*?]/u.test(name) && !this.getToolNames().has(name)) {
-          throw new ConfigEditError('/settings/tools/allow', `Unknown Tool "${name}".`);
-        }
-      }
-    }
     const agents = {
       ...this.applied.agents,
       ...(edit.kind === 'agent-execution' ? resolveAgentExecutionConfig(candidate) : {}),
@@ -117,7 +109,6 @@ export class AgentPolicyState {
       model: current?.model ?? definition?.model ?? 'inherit',
       enabled: !applied.disabledIds.has(agentId),
       settings,
-      sharedAllow: [...applied.agents.defaults.tools.allow ?? []],
       sharedDeny: [...applied.agents.defaults.tools.deny ?? []],
       sharedDeniedTools: [...this.getToolNames()]
         .filter(name => matchesAny(name, applied.agents.defaults.tools.deny ?? [])),
@@ -155,19 +146,19 @@ export class AgentPolicyState {
     const profiles = new Map<string, SubagentProfile>();
     for (const profile of [
       buildGeneralPurposeProfile(this.config.agentHome),
-      ...loadAgentProfiles(this.definitions.definitions, agents.list, this.getToolNames()),
+      ...loadAgentProfiles(this.definitions.definitions, agents.list),
     ]) {
-      const tools = resolveSubagentTools(profile, shared.allow ?? [], shared.deny ?? []);
+      const tools = resolveSubagentTools(profile, shared.deny ?? []);
       profiles.set(profile.id, Object.freeze({
         ...profile,
         model: profile.model === 'inherit' ? 'inherit' : Object.freeze({ ...profile.model }),
-        tools: Object.freeze({ allow: Object.freeze(tools.allow), deny: Object.freeze(tools.deny) }),
+        tools: Object.freeze({ deny: Object.freeze(tools.deny) }),
       }));
     }
     const resolvedRoot = resolveAgentConfig({ ...this.config, agents }, this.rootOptions);
     const root = resolvedRoot.tools;
     const rootTools = agents.maxSubagentDepth === 0
-      ? { allow: root.allow, deny: [...root.deny ?? [], 'task'] } : root;
+      ? { deny: [...root.deny ?? [], 'task'] } : root;
     return Object.freeze({
       agents: freeze(agents),
       profiles,

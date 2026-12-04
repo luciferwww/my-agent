@@ -4,6 +4,7 @@ import { appendFile, rename, unlink, writeFile } from 'fs/promises';
 import { isCanonicalSessionId, SessionDataError } from './store.js';
 import { withFileLock } from './lock.js';
 import { isToolAuthorizationMetadata } from '../approval/index.js';
+import { captureToolAuthorizationRequest } from '../tools/operation-authorization.js';
 import type { CompactionRecord, TranscriptEntry, TranscriptState } from './types.js';
 import {
   normalizeReasoningPreference,
@@ -14,6 +15,8 @@ const TRANSCRIPT_RECORD_TYPES = new Set<string>([
   'message',
   'compaction',
   'tool_execution_accepted',
+  'tool_authorization_request',
+  'tool_authorization_result',
   'tool_execution_terminal',
   'host_task_completion',
   'turn_aborted',
@@ -262,6 +265,43 @@ function assertTranscriptEntry(
         );
       }
 
+      return;
+    case 'tool_authorization_result': {
+      assertNonEmptyString(entry.requestId, `authorization "${id}" request identity`);
+      assertNonEmptyString(entry.executionId, `authorization "${id}" execution identity`);
+      const request = [...priorEntries.values()].find(record => record.type === 'tool_authorization_request'
+        && record.requestId === entry.requestId && record.executionId === entry.executionId);
+      const result = entry.result;
+      const valid = isRecord(result) && (
+        result.code === 'approved'
+          ? ['user', 'session_allow_all', 'smart_rule', 'smart_reviewer'].includes(String(result.source))
+            && Object.keys(result).every(key => key === 'code' || key === 'source')
+          : ['policy_denied', 'user_denied', 'approval_unavailable', 'invalid_request',
+            'execution_timeout', 'aborted', 'failed'].includes(String(result.code))
+            && Object.keys(result).every(key => key === 'code')
+      );
+      if (!request || !valid || [...priorEntries.values()].some(record => (
+        record.type === 'tool_authorization_result' && record.requestId === entry.requestId
+      ))) {
+        throw new SessionDataError(`Authorization result "${id}" has an invalid or duplicate request result.`);
+      }
+      return;
+    }
+    case 'tool_authorization_request':
+      assertNonEmptyString(entry.requestId, `authorization "${entry.id}" request identity`);
+      assertNonEmptyString(entry.executionId, `authorization "${entry.id}" execution identity`);
+      if (![...priorEntries.values()].some(record => record.type === 'tool_execution_accepted'
+        && record.executionId === entry.executionId)
+        || [...priorEntries.values()].some(record => (
+          record.type === 'tool_execution_terminal' && record.executionId === entry.executionId
+        ) || (record.type === 'tool_authorization_request' && record.requestId === entry.requestId))) {
+        throw new SessionDataError(`Authorization request "${entry.id}" has invalid lifecycle correlation.`);
+      }
+      try {
+        captureToolAuthorizationRequest({ operations: entry.operations }, entry.requestId);
+      } catch (cause) {
+        throw new SessionDataError(`Authorization request "${entry.id}" has invalid operations.`, { cause });
+      }
       return;
     case 'tool_execution_terminal':
       assertNonEmptyString(

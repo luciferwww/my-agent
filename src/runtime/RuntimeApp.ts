@@ -75,6 +75,7 @@ import { PendingSessionRegistry } from './session/PendingSessionRegistry.js';
 import { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
 import type { ActiveParentTurn } from './subagent-orchestration.js';
 import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './policy/smart-approval.js';
+import { createToolAuthorizationPort, formatAuthorizationSummary } from './policy/tool-authorization.js';
 import { discoverSkills } from '../core/skills/index.js';
 import {
   collectAvailableSubagents,
@@ -588,7 +589,7 @@ export class RuntimeApp {
       let accepted = false;
       for (const channel of this.approvalTargets(request)) {
         // An adapter can decide synchronously while receiving the request.
-        if (!this.turnInteractionManager.getPending().some((pending) => pending.id === request.id)) {
+        if (!this.turnInteractionManager.isAwaitingDecision(request.id)) {
           break;
         }
         try {
@@ -645,9 +646,12 @@ export class RuntimeApp {
     const capability: CurrentCallApprovalCapability = {
       request: async (request, signal) => this.turnInteractionManager.request({
         request: {
+          id: request.id,
           callId: request.callId,
+          executionId: request.executionId,
           toolName: request.toolName,
-          input: { ...request.input },
+          operations: request.operations,
+          summary: formatAuthorizationSummary(request.operations),
           ...(request.reason === undefined ? {} : { reason: request.reason }),
           sessionId: audienceSessionId,
           turnId: request.turnId,
@@ -656,6 +660,7 @@ export class RuntimeApp {
         },
         signal,
       }),
+      complete: (id, result, beforeComplete) => this.turnInteractionManager.settle(id, result, beforeComplete),
     };
     return Object.freeze(capability);
   }
@@ -718,16 +723,16 @@ export class RuntimeApp {
     }
 
     if (response.outcome === 'cancelled') {
-      this.turnInteractionManager.settle(response.id, {
-        outcome: 'denied',
-        reason: 'user_cancelled',
+      this.turnInteractionManager.propose(response.id, {
+        code: 'user_denied',
+        message: 'User cancelled this authorization request.',
       });
       return;
     }
 
-    this.turnInteractionManager.settle(response.id, {
-      outcome: 'aborted',
-      reason: 'turn',
+    this.turnInteractionManager.propose(response.id, {
+      code: 'aborted',
+      message: 'Authorization interaction was aborted.',
     });
   }
 
@@ -1449,12 +1454,16 @@ export class RuntimeApp {
         registerChild: () => this.registerChild(params.turnId, tree),
       });
       this.activeParentTurns.set(params.turnId, parentRecord);
-      const toolAuthorization = createToolAuthorizationEvaluator({
+      const evaluator = createToolAuthorizationEvaluator({
         model: resolvedModel, policy: toolPolicy, agentHome: this.resources.agentHome,
         sandboxEnabled: this.resources.appConfig.agents.sandbox?.enabled === true,
         resourceConstraints: this.resources.appConfig.agents.sandbox,
         sessionManager: this.resources.sessionManager, currentTask: params.message, child: false,
-        hasApprovalCapability: true, getMode: getPermissionState, getUserAuthorization: userAuthorization.get,
+        getMode: getPermissionState, getUserAuthorization: userAuthorization.get,
+      });
+      const toolAuthorization = createToolAuthorizationPort({
+        evaluator, approval: approvalCapability, canRequestApproval: canRequestToolApproval,
+        sessionManager: this.resources.sessionManager,
       });
 
       const result = await this.resources.agentRunner.run({

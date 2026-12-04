@@ -6,6 +6,7 @@
 > Specification: [Agent Management](../specifications/agent-management.md)
 > Partially supersedes: [ADR-021](adr-021-shared-configured-agent-registry.md), configuration-only registration and definition-loading behavior
 > Implementation status: Implemented, validated and owner-accepted on 2026-11-11. Current delivery and verification are recorded in the Specification.
+> Partially superseded: [ADR-030](adr-030-tool-owned-authorization.md) removes Tool allow, its inheritance/Settings controls and silent omission of that retired field. This amendment is accepted, not implemented; other discovery and publication decisions remain.
 
 ## Context
 

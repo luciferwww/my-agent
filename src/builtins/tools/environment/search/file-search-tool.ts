@@ -1,4 +1,5 @@
 import type { Tool } from '../../../../core/tools/types.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
 import { buildPathMatcher, listDirectoryFiles } from '../common/directory-walk.js';
@@ -45,7 +46,7 @@ export function createFileSearchTool(agentHome: string, policy?: FilesystemPolic
       },
       required: ['query'],
     },
-    execute: async (params) => {
+    execute: async (params, context) => {
       try {
         if (typeof params.query !== 'string' || !params.query.trim()) {
           return {
@@ -58,7 +59,15 @@ export function createFileSearchTool(agentHome: string, policy?: FilesystemPolic
         await policy?.assert(root.resolvedPath, 'read');
         const matcher = buildPathMatcher(params.query);
         const maxResults = parseMaxResults(params.maxResults);
-        const files = await listDirectoryFiles(root.resolvedPath, policy?.canRead);
+        await context.authorize({
+          operations: [{
+            action: 'read',
+            targets: [{ path: root.resolvedPath, type: 'directory', access: 'entries', recursive: true }],
+          }],
+        });
+        context.signal.throwIfAborted();
+        await policy?.assert(root.resolvedPath, 'read');
+        const files = await listDirectoryFiles(root.resolvedPath, policy?.canRead, context.signal);
         const matches = files
           .map((entry) => entry.relativePath)
           .filter((candidate) => matcher(candidate))
@@ -69,6 +78,7 @@ export function createFileSearchTool(agentHome: string, policy?: FilesystemPolic
           content: formatResults(params.query, matches),
         };
       } catch (error) {
+        if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
         return {
           content: `Error executing tool "file_search": ${error instanceof Error ? error.message : String(error)}`,
           outcome: 'failed',

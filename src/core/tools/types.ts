@@ -1,3 +1,5 @@
+import type { ToolAuthorizationRequest } from './operation-authorization.js';
+
 /**
  * Tool execution context, passed to every tool invocation.
  *
@@ -35,16 +37,14 @@ export interface ToolExecutionContext {
    * terminate. Reason: MCP / third-party tools are heterogeneous and cannot
    * be forced to implement signal handling.
    *
-   * v1 actual behavior:
-   *  - `exec` tool: reads `ctx.signal` and forwards to `child_process` → killed
-   *  - other builtins (`web_fetch` / `search` / `fs` / `apply_patch`): v1 does
-   *    not respond; runs to completion
-   *  - MCP / third-party tools: response is up to the implementation
+   * Builtin external-effect tools observe this signal during authorization
+   * and access. Third-party response remains implementation-owned.
    *
    * Third-party tool authors: for long operations (>500ms) please check
    * `if (ctx.signal?.aborted)` around await points and throw `AbortError`.
    */
   readonly signal: AbortSignal;
+  authorize(request: ToolAuthorizationRequest): Promise<void>;
 }
 
 export type ToolResultStatus = 'success' | 'error' | 'denied' | 'aborted';
@@ -110,15 +110,8 @@ export interface ToolDefinition {
   readonly inputSchema: Readonly<Record<string, unknown>>;
 }
 
-export type ToolPolicyDecision = 'allow' | 'deny' | 'requires_approval';
 export type { SessionPermissionMode } from '../approval/index.js';
 
 export interface ApplicationToolPolicy {
   isDenied(toolName: string): boolean;
-  decide(
-    toolName: string,
-    input: Readonly<Record<string, unknown>>,
-    hasApprovalCapability: boolean,
-    permissionMode?: import('../approval/index.js').SessionPermissionMode,
-  ): ToolPolicyDecision;
 }

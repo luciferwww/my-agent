@@ -8,6 +8,7 @@
 > Validation limits: Native Linux Smart flow, live Child owner use, owner-UI mode changes during pending Approval, and full installed-Host startup remain unverified
 > Related Specifications: [Approval Lifecycle](../specifications/approval-lifecycle.md#smart-exec-authorization), [Tools and Hooks](../specifications/tools-and-hooks.md#tool-authorization-evaluation), [Subagent](../specifications/subagent.md#smart-authorization-context)
 > Supersedes: None; mode/Sandbox amendments are defined by the current accepted Specifications
+> Partially superseded: [ADR-030](adr-030-tool-owned-authorization.md) replaces invocation entry, Exec-only scope, call-level noninteractive disposition and authorization metadata. Its amendment is accepted, not implemented; this ADR's delivery evidence remains historical.
 
 ## Context
 

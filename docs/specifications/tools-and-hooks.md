@@ -1,13 +1,16 @@
 # Tools and Hooks Specification
 
 > Status: Stable Authority
-> Contract status: Implemented
-> Accepted: 2026-11-30
-> Validation status: Controlled engineering and bounded Windows/WebSocket Smart Root owner scope accepted; not full platform/Tool adoption certification
+> Contract status: Implemented; tool-owned authorization locally verified
+> Accepted: 2026-12-03
+> Validation status: Local regression, types and build verified; real Reviewer evidence remains limited to the earlier Exec-only implementation
 > Authority: Stable Tool and Hook contract
+> Decision: [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
 
-This document owns the implemented Tool/Hook contract, including Runtime-bound
-asynchronous authorization and optional Host source projections.
+This document owns the Tool/Hook contract and public authorization API.
+The tool-owned amendment is implemented and locally verified; new-action real
+Reviewer quality and owner acceptance remain unverified. Current implementation
+facts remain in [Runner](../architecture/runner.md).
 
 ## Scope
 
@@ -27,6 +30,7 @@ interface ToolExecutionContext {
   readonly executionId: string;
   readonly signal: AbortSignal;
   reportActivity(): void;
+  authorize(request: ToolAuthorizationRequest): Promise<void>;
 }
 ```
 
@@ -43,10 +47,10 @@ Hook kinds are `before_tool_call`, `after_tool_call`, `before_compaction`, and `
 1. Decode and resolve the Tool Call.
 2. Pair unknown/malformed calls without entering before hooks.
 3. Run each complete before-interceptor chain serially in Provider call order.
-4. After a call leaves that ordered stage, validate and apply final deny and the Runtime-composed asynchronous authorization evaluation using Root live mode, independently of sibling calls.
-5. Use a current automatic grant or request user Approval when required; Smart negative/failure without interaction returns the call unexecuted. One review/pending Approval does not block an independently admitted sibling.
-6. Submit an authorized call to the Async Tool Execution Framework. Accepted persistence and `executionId` precede implementation start.
-7. Let Framework-owned implementation Promises run and settle concurrently under fixed activity, total, and cancellation-grace deadlines.
+4. Validate the complete effective input and apply final Tool deny, cancellation and necessary binding checks independently of sibling calls. Do not generate an automatic invocation-level Approval.
+5. Submit the captured input/implementation to the Async Tool Execution Framework. Accepted persistence and `executionId` precede implementation start; acceptance does not authorize later operations.
+6. Framework supplies the execution-bound authorization capability and actual signal. Tools or controlled adapters submit necessary operations and await authorization before performing them.
+7. Let implementations and independent authorization requests run concurrently under the existing activity, total, and cancellation-grace deadlines. Waiting does not pause or reset deadlines.
 8. Persist one canonical terminal fact, run bounded after observers, and deliver one trusted Host completion. The original call ID receives no second Provider Tool Result.
 9. After Abort, do not start later Tools; close unstarted calls as `not_executed`, and isolate a noncooperative started execution in quarantine after grace.
 
@@ -54,17 +58,17 @@ A real terminal Tool result wins an Abort race. `signal.aborted` alone does not 
 
 ## Policy and visibility
 
-Explicit deny removes matching Provider-visible definitions and rejects
-stale/hallucinated calls at execution. Deny is final in all three modes.
-In legal Allow All, every other registered Tool is authorized.
-Manual requires current-call Exec approval even when statically allowed;
-other allowed Tools bypass approval regardless of Home-relative/external
-targets, while unmatched Tools request approval. Smart changes only Exec,
-using the [authorization contract](approval-lifecycle.md#smart-exec-authorization);
-non-Exec behavior remains manual. Missing interaction does not pre-disable
-Smart review. Required human approval fails closed through its existing
-classification. Resource checks are never bypassed. Session permission does
-not grant Hook authority, provide confinement or verify executable integrity.
+Tool-name policy has only deny. It removes matching Provider-visible definitions
+and rejects stale/hallucinated calls in every mode; it is not resource permission.
+The old allow field and its approval-bypass semantics are removed with explicit
+configuration errors, not compatibility or automatic file repair.
+
+Modes apply to submitted operation requests under
+[Approval Lifecycle](approval-lifecycle.md#session-permission-mode).
+No request is forced on a Tool with no new authorization need, including existing
+process-management, Memory and task capabilities. Their Session, resource,
+depth and cancellation checks remain. This cooperative API is not transparent
+I/O enforcement or isolation of same-process extensions/remote services.
 
 ## Observer settlement
 
@@ -73,89 +77,170 @@ For `after_tool_call`, `before_compaction`, and `after_compaction`, each handler
 ## Acceptance scenarios
 
 Cover portable-schema validation, deterministic contribution conflict/order, transformed-input validation, malformed/unknown pairing, visibility plus runtime deny, approval classifications, sequential interceptors, concurrent observers, timeout/Abort, late isolation, persistence before next invocation, controlled Abort closure, and unknown next-Turn repair.
+For the accepted amendment, also cover public type/Schema agreement, whole-request
+authorization, shared errors, exact planned execution and absence of an extra
+entry Approval. Local tests cover these engineering boundaries; existing
+Exec-only real Reviewer results do not validate new-action semantic quality.
 
 ## Tool authorization evaluation
 
-The
-[Approval Lifecycle contract](approval-lifecycle.md#smart-exec-authorization)
-owns mode, finite rules, Reviewer input/result, disposition and Host metadata.
-This section owns the minimum Core/Runtime boundary and pipeline integration.
-It introduces no public Extension/resource-access API.
-
-Runtime composes a Turn-bound asynchronous evaluation capability. Core calls
-it after before-interceptors and schema validation, retaining the captured
-contribution/implementation. A minimum private request is:
+Tools and controlled adapters use the following shared public types and matching
+runtime Schemas. [Approval Lifecycle](approval-lifecycle.md) owns mode, evaluation,
+settlement and source semantics; [Channel](channel.md#approval-protocol) owns the
+public human-request projection. Core depends only on shared types and the
+Runtime-injected abstraction, never concrete Provider SDKs or Tree-sitter.
 
 ```ts
-interface ValidatedToolAuthorizationCall {
-  readonly sessionId: string;
-  readonly turnId: string;
-  readonly callId: string;
-  readonly toolName: string;
-  readonly unitId: string;
+type ExecAuthorizationOperation = {
+  readonly action: 'exec';
+  readonly command: string;
+  readonly cwd: string;
+  readonly env: Readonly<Record<string, string>>;
+} & (
+  | { readonly mode: 'foreground'; readonly timeoutMs: number }
+  | { readonly mode: 'background'; readonly timeoutMs?: number }
+  | { readonly mode: 'yield'; readonly yieldMs: number; readonly timeoutMs?: number }
+);
+
+type ReadTarget =
+  | { readonly path: string; readonly type: 'file' }
+  | {
+      readonly path: string;
+      readonly type: 'directory';
+      readonly access: 'entries' | 'contents';
+      readonly recursive: boolean;
+    };
+
+interface ReadAuthorizationOperation {
+  readonly action: 'read';
+  readonly targets: readonly ReadTarget[];
+}
+
+type FileWriteChange =
+  | {
+      readonly operation: 'create' | 'delete';
+      readonly path: string;
+      readonly diff?: string;
+    }
+  | {
+      readonly operation: 'edit';
+      readonly path: string;
+      readonly moveTo?: string;
+      readonly diff?: string;
+    };
+
+interface WriteAuthorizationOperation {
+  readonly action: 'write';
+  readonly files: readonly FileWriteChange[];
+}
+
+interface WebFetchAuthorizationOperation {
+  readonly action: 'webfetch';
+  readonly url: string;
+  readonly redirectedFrom?: string;
+}
+
+interface ToolCallAuthorizationOperation {
+  readonly action: 'tool_call';
   readonly input: Readonly<Record<string, unknown>>;
+}
+
+type ToolAuthorizationOperation =
+  | ExecAuthorizationOperation
+  | ReadAuthorizationOperation
+  | WriteAuthorizationOperation
+  | WebFetchAuthorizationOperation
+  | ToolCallAuthorizationOperation;
+
+interface ToolAuthorizationRequest {
+  readonly operations: readonly ToolAuthorizationOperation[];
+}
+
+type ToolAuthorizationErrorCode =
+  | 'policy_denied'
+  | 'user_denied'
+  | 'approval_unavailable'
+  | 'invalid_request'
+  | 'execution_timeout'
+  | 'aborted'
+  | 'failed';
+
+type AuthorizationSource =
+  | 'user'
+  | 'session_allow_all'
+  | 'smart_rule'
+  | 'smart_reviewer';
+
+type AuthorizationResult =
+  | {
+      readonly code: 'approved';
+      readonly source: AuthorizationSource;
+      readonly message?: string;
+    }
+  | {
+      readonly code: ToolAuthorizationErrorCode;
+      readonly message: string;
+    };
+
+class ToolAuthorizationError extends Error {
+  constructor(
+    readonly requestId: string,
+    readonly code: ToolAuthorizationErrorCode,
+    message: string,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = 'ToolAuthorizationError';
+  }
 }
 ```
 
-The input is the complete effective invocation, not the original Provider
-arguments. Host supplies IDs/unit binding; payload strings cannot assign
-provenance. Core retains the captured executable implementation outside any
-Model prompt and submits the same validated input/binding.
-The active Turn signal is passed directly to asynchronous evaluation.
+Use native Promise/Error: approved resolves `void`; every nonapproval rejects
+the shared Error with Runtime-assigned requestId and one code. Tools inspect the
+type/code, not message text; message/cause explain or diagnose, and cause is not
+directly serialized. Tools supply no summary/note or self-assigned source.
 
-The capability retains the execution Turn's actual Model binding, Root live
-mode/current user authorization, Child current task input, own-Session bounded
-history and concrete Shell/cwd/resource/trust facts in Runtime. Core neither
-resolves Models again nor imports concrete Provider/parser implementations.
-Runtime evaluates names/modes; Core does not infer arbitrary Tool parameters.
-Only eligible Smart Exec may call Reviewer; other Tools preserve manual
-semantics, and ordinary allowed/denied calls short-circuit.
+operations and targets/files must be nonempty; invalid/unknown fields fail
+explicitly. Tools resolve actual absolute paths against their real execution
+base. Host captures the snapshot and binds Session/Turn/Call/Execution, Unit,
+effective Tool input/implementation, Origin, actual Model and signal. Tools
+cannot replace that identity, Root authority or execution cancellation.
 
-The minimum Host result categories are:
+### Operation semantics
 
-| Category | Required information and disposition |
+| Action | Required meaning |
 | --- | --- |
-| allow | Host authorization source/reason; not directly executable until revalidated |
-| requires_approval | Existing manual-policy requirement; retain its normal lifecycle/classification |
-| not_allowed | Smart negative/insufficient-facts reason; user fallback or unexecuted result by interaction capability |
-| review_failed | Explicit service/protocol/parser/context failure, not a Model false; same interactive fallback policy |
-| blocked | Hard policy or required binding/constraint failure with denied/failed classification; no user/Model override |
+| exec | Actual normalized command, cwd, explicit env overrides and run mode. Host verifies implementation/Shell; claiming exec does not confer Builtin rule eligibility. |
+| read | File contents, or directory entries/contents with explicit recursive scope. Content search belongs here, not a separate glob/grep action or per-file prompt. |
+| write | One or more create/edit/delete items, decided together. Only edit has moveTo: path is source and moveTo destination; assess both. diff is optional. |
+| webfetch | HTTP(S) GET target and optional redirectedFrom, for pages, API queries, status and downloads. No new headers/auth fields, response-format restriction or unauthenticated-only rule. |
+| tool_call | Opaque invocation's effective input, validated against its public Schema; Host binds real Tool/service identity. |
 
-These are Host control results, not extra fields or a third decision in the
-Model's two-field JSON. Method/result tag spellings are private implementation
-details; category separation, information and behavior are the contract.
-Cancellation uses the existing Abort path, not review_failed or user refusal.
-An evaluator cannot invent user authorization; that source requires actual
-settlement by the existing human capability.
+A file is the minimum resource unit regardless of lines read or characters
+changed. diff helps review, not line/byte permission; absent diff means unknown
+content, not no change. Decide the whole request once; never execute a locally
+allowed subset first. Permission covers no other target or future unknown work.
 
-Each assessment retains a Host-only way to recheck its captured call/mode/Root
-authorization binding, such as an ephemeral callback or binding reference.
-Core checks current validity after await and before using an automatic
-candidate or starting human fallback; obsolete review is discarded and
-re-evaluated under the new legal mode/context. Final user authorization
-continues through its existing lifecycle plus current call/policy/constraint/
-signal checks, not a cached Model decision. The validity mechanism is not
-serialized, persisted, self-reported or a new permission-token framework.
+Tools decide overwrite behavior and must describe the real plan; add no global
+overwrite switch. GET is not inherently safe. Request newly followed redirect
+targets as needed before following; saving is a separate write operation.
+Existing authentication remains Tool-owned; URL permission grants no credentials.
+Resource and signal checks still apply at actual access.
 
-Effective name deny, invalid input, Hook rejection or cancellation already
-known before evaluation starts neither Reviewer nor implementation.
-Cancellation after review begins still prevents implementation submission;
-it does not pretend the earlier Model attempt never happened. Missing user
-interaction cannot act as a hard-deny prefilter for Smart Exec. Preserve
-non-Exec/manual behavior; distinguish a named hard deny from unavailable
-interaction instead of allowing Model to override denial.
+### Builtin read and patch integration
 
-After final authorization, carry the optional authorization metadata defined
-by Approval Lifecycle through existing tool_use, execution-accepted journal
-and required history projections. Framework does not assess risk or generate
-that source; existing record ownership, accepted-before-start, terminalization
-and crash repair remain unchanged. Optional fields do not by themselves prove
-compatibility; validate current consumers and leave old missing data unknown.
+read_file awaits file-content authorization before reading, even for a line
+range. Refusal reads no content. Authorization errors must be explicitly handled
+or propagated, never swallowed by a broad catch into a completed operation.
 
-This occupies admission steps 4-6 of the single pipeline, not a second Tool
-executor, Reviewer queue or pending registry. Real execution activity/total/
-grace and observer deadlines remain execution/observer concerns, not Reviewer
-timeouts or synthetic heartbeat permissions.
+Builtin patch may read only the necessary targets within existing resource limits
+to prepare its preview; it does not add a mandatory separate read Approval.
+Preparation performs no mkdir/write/delete and accesses no unrelated data.
+Prepare an ordered whole write plan, authorize it once, then commit that same
+plan with resource/signal checks. Later hunks see earlier planned state; repeated
+paths, delete-then-add and moves retain order and entry/follow semantics.
+Report partial failure truthfully; whole-request approval promises neither
+business atomicity nor automatic rollback.
 
 ## Related authority
 

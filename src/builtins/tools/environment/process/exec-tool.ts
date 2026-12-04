@@ -1,6 +1,7 @@
 import { resolve as resolvePath } from 'node:path';
 
 import type { Tool } from '../../../../core/tools/types.js';
+import type { ExecAuthorizationOperation } from '../../../../core/tools/operation-authorization.js';
 import type {
   NormalizedExecRequest,
   ProcessRecord,
@@ -144,6 +145,18 @@ export function normalizeExecRequest(params: Readonly<Record<string, unknown>>, 
   };
 }
 
+export function toExecAuthorizationOperation(request: NormalizedExecRequest): ExecAuthorizationOperation {
+  const facts = { action: 'exec' as const, command: request.command, cwd: request.cwd, env: request.env };
+  if (request.mode === 'foreground') {
+    if (request.timeoutMs === undefined) throw new Error('Foreground execution timeout is missing.');
+    return { ...facts, mode: 'foreground', timeoutMs: request.timeoutMs };
+  }
+  const timeout = request.timeoutMs === undefined ? {} : { timeoutMs: request.timeoutMs };
+  if (request.mode === 'background') return { ...facts, mode: 'background', ...timeout };
+  if (request.yieldMs === undefined) throw new Error('Yield execution interval is missing.');
+  return { ...facts, mode: 'yield', yieldMs: request.yieldMs, ...timeout };
+}
+
 function startManagedCommand(
   request: NormalizedExecRequest,
   runId: string,
@@ -249,6 +262,7 @@ export function createExecTool(agentHome: string, runner: CommandRunner = runCom
     }
 
     const { request } = normalized;
+    await context.authorize({ operations: [toExecAuthorizationOperation(request)] });
     if (context.signal.aborted) return { outcome: 'failed', content: 'Process aborted before startup' };
 
     if (request.mode === 'foreground') {

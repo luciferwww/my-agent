@@ -10,7 +10,6 @@ export interface AgentProfileOverride {
   readonly description?: string;
   readonly model?: 'inherit' | ModelReference;
   readonly tools?: {
-    readonly allow?: readonly string[];
     readonly deny?: readonly string[];
   };
 }
@@ -18,7 +17,6 @@ export interface AgentProfileOverride {
 export function loadAgentProfiles(
   definitions: readonly AgentDefinition[],
   overrides: readonly AgentProfileOverride[],
-  registeredToolNames: ReadonlySet<string>,
 ): SubagentProfile[] {
   const byId = new Map<string, AgentProfileOverride>();
   for (const entry of overrides) {
@@ -40,11 +38,6 @@ export function loadAgentProfiles(
     }
     if (entry.tools !== undefined) {
       validateToolPolicyConfig(entry.tools);
-      for (const name of entry.tools.allow ?? []) {
-        if (!/[*?]/u.test(name) && !registeredToolNames.has(name)) {
-          throw new Error(`agents.list["${entry.id}"]: allow references unknown tool "${name}"`);
-        }
-      }
     }
     byId.set(entry.id, entry);
   }

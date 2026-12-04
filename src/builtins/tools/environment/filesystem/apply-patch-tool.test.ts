@@ -1,12 +1,13 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApplyPatchTool } from './apply-patch-tool.js';
 import type { Tool } from '../../../../core/tools/types.js';
 import { TEST_TOOL_CONTEXT } from '../../../../core/tools/test-utils.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 
 let agentHome = '';
 let applyPatchTool: Tool;
@@ -54,5 +55,57 @@ describe('applyPatchTool', () => {
 
     expect(result.outcome).toBe('success');
     expect(result.content).toContain('D obsolete.txt');
+  });
+
+  it('does not create directories, move, overwrite or delete any part of a rejected group', async () => {
+    await writeFile(join(agentHome, 'source.txt'), 'old\n');
+    await writeFile(join(agentHome, 'target.txt'), 'keep target\n');
+    await writeFile(join(agentHome, 'delete.txt'), 'keep delete\n');
+    const authorize = vi.fn(async () => {
+      throw new ToolAuthorizationError('request', 'user_denied', 'User denied.');
+    });
+    await expect(applyPatchTool.execute({
+      input: [
+        '*** Begin Patch', '*** Add File: nested/new.txt', '+new',
+        '*** Update File: source.txt', '*** Move to: target.txt', '@@', '-old', '+changed',
+        '*** Delete File: delete.txt', '*** End Patch',
+      ].join('\n'),
+    }, { ...TEST_TOOL_CONTEXT, authorize })).rejects.toMatchObject({ code: 'user_denied' });
+    expect(authorize).toHaveBeenCalledExactlyOnceWith({
+      operations: [{
+        action: 'write', files: [
+          expect.objectContaining({ path: join(agentHome, 'nested', 'new.txt'), operation: 'create' }),
+          expect.objectContaining({ path: join(agentHome, 'source.txt'), moveTo: join(agentHome, 'target.txt'), operation: 'edit' }),
+          { path: join(agentHome, 'delete.txt'), operation: 'delete' },
+        ],
+      }],
+    });
+    await expect(access(join(agentHome, 'nested'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(join(agentHome, 'source.txt'), 'utf8')).toBe('old\n');
+    expect(await readFile(join(agentHome, 'target.txt'), 'utf8')).toBe('keep target\n');
+    expect(await readFile(join(agentHome, 'delete.txt'), 'utf8')).toBe('keep delete\n');
+  });
+
+  it('prepares repeated paths in order and commits the exact authorized bytes', async () => {
+    const authorize = vi.fn(async () => {});
+    const result = await applyPatchTool.execute({
+      input: [
+        '*** Begin Patch', '*** Add File: repeated.txt', '+one',
+        '*** Update File: repeated.txt', '@@', '-one', '+two',
+        '*** Delete File: repeated.txt', '*** Add File: repeated.txt', '+final', '*** End Patch',
+      ].join('\n'),
+    }, { ...TEST_TOOL_CONTEXT, authorize });
+    expect(result.outcome).toBe('success');
+    expect(authorize).toHaveBeenCalledExactlyOnceWith({
+      operations: [{
+        action: 'write', files: [
+          expect.objectContaining({ operation: 'create' }),
+          expect.objectContaining({ operation: 'edit', diff: expect.stringContaining('+two') }),
+          expect.objectContaining({ operation: 'delete' }),
+          expect.objectContaining({ operation: 'create', diff: expect.stringContaining('+final') }),
+        ],
+      }],
+    });
+    expect(await readFile(join(agentHome, 'repeated.txt'), 'utf8')).toBe('final\n');
   });
 });

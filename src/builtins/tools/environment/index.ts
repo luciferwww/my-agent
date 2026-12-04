@@ -6,7 +6,7 @@ export { createWriteFileTool } from './filesystem/write-file-tool.js';
 export { createFileSearchTool } from './search/file-search-tool.js';
 export { createGrepSearchTool } from './search/grep-search-tool.js';
 export { webFetchTool } from './web/web-fetch-tool.js';
-export { createExecTool } from './process/exec-tool.js';
+export { createExecTool, normalizeExecRequest, toExecAuthorizationOperation } from './process/exec-tool.js';
 export { processTool } from './process/process-tool.js';
 export { processRegistry } from './process/process-registry.js';
 export { resolveEnvironmentPath } from './common/path-policy.js';

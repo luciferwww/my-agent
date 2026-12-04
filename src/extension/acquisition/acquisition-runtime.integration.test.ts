@@ -144,10 +144,10 @@ describe('Extension acquisition to Runtime integration', () => {
               type: 'settings_action', requestId: 'save-tools', action: 'update',
               input: {
                 sectionId: 'agents:defaults', expectedRevision: defaults.revision,
-                settings: { tools: { allow: ['read_file'], deny: ['exec'] } },
+                settings: { tools: { deny: ['exec'] } },
               },
             })).toMatchObject({ ok: true, output: { section: {
-              restartRequired: false, effectiveTools: { allow: ['read_file'], deny: ['exec'] },
+              restartRequired: false, effectiveTools: { deny: ['exec'] },
             } } });
             const reloaded = await request({ type: 'settings_action', requestId: 'reload', action: 'load', input: {} });
             expect(reloaded.output.sections.find((section: { id: string }) => section.id === 'agents:execution'))
@@ -155,7 +155,7 @@ describe('Extension acquisition to Runtime integration', () => {
             const restartProjection = await loadAgentConfig({ agentHome: freshHome, environment: {} });
             expect(restartProjection.application.agents).toMatchObject({
               steeringEnabled: false, maxSubagentDepth: 0, maxLlmCallsPerTurn: 3,
-              defaults: { tools: { allow: ['read_file'], deny: ['exec'] } },
+              defaults: { tools: { deny: ['exec'] } },
             });
             expect(await request({
               type: 'settings_action', requestId: 'reset-execution', action: 'update',

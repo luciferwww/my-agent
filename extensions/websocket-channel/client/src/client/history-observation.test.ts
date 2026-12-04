@@ -68,7 +68,7 @@ describe('running History observation timing', () => {
     const states = { [sessionId]: createSessionUiState() };
     beginHistoryRequest(states[sessionId], 'retained', { latest: true });
     applyExecutionHistoryPage(states, sessionId, page);
-    const presentation = buildExecutionPresentation(states, sessionId, new Map());
+    const presentation = buildExecutionPresentation(states, sessionId);
     expect(presentation.items).toHaveLength(1);
     expect(presentation.items[0].segments?.[0].callId).toBe('task');
     expect(presentation.itemsBySession[identity.sessionId][0].segments?.[0].text)
@@ -103,7 +103,7 @@ describe('running History observation timing', () => {
       const states = { [fork.sessionId]: createSessionUiState() };
       beginHistoryRequest(states[fork.sessionId], 'fork-history', { latest: true });
       applyExecutionHistoryPage(states, fork.sessionId, page);
-      const presentation = buildExecutionPresentation(states, fork.sessionId, new Map());
+      const presentation = buildExecutionPresentation(states, fork.sessionId);
       expect(presentation.scopes).toContainEqual(expect.objectContaining({
         sessionId: identity.sessionId, callerSessionId: fork.sessionId, status: 'unknown',
       }));

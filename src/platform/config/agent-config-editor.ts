@@ -127,6 +127,7 @@ export function editAgentConfigSection(
     return { document: candidate, previous };
   }
   if (edit.kind === 'agent' || edit.kind === 'agent-defaults' || edit.kind === 'agent-skills') {
+    validateAgentConfigDocument(document);
     return editAgentPolicy(document, edit, settings);
   }
   if (edit.kind === 'llm') {
@@ -289,7 +290,7 @@ function editAgentPolicy(
       validateToolPolicyConfig(incomingTools);
     } catch (error) {
       if (!(error instanceof ToolPolicyConfigValidationError)) throw error;
-      throw new ConfigEditError(`/settings/tools${error.fieldPath ? `/${error.fieldPath}` : ''}`);
+      throw new ConfigEditError(`/settings/tools${error.fieldPath ? `/${error.fieldPath}` : ''}`, error.message);
     }
   }
   const tools: ToolsConfig | undefined = incomingTools === undefined ? undefined : structuredClone(incomingTools);
@@ -348,11 +349,13 @@ function editAgentPolicy(
 export function getAgentPolicySettings(document: AgentConfigDocument, agentId?: string) {
   const entry = agentId === undefined ? undefined : document.agents?.list?.find(item => item.id === agentId);
   const tools = agentId === undefined ? document.agents?.defaults?.tools : entry?.tools;
+  if (tools !== undefined && Object.hasOwn(tools, 'allow')) {
+    throw new ConfigEditError('/settings/tools/allow', 'Tool allow is no longer supported.');
+  }
   return {
     ...(entry?.enabled === undefined ? {} : { enabled: entry.enabled }),
     ...(entry?.skills === undefined ? {} : { skills: [...entry.skills] }),
     ...(tools === undefined ? {} : { tools: {
-      ...(tools.allow === undefined ? {} : { allow: [...tools.allow] }),
       ...(tools.deny === undefined ? {} : { deny: [...tools.deny] }),
     } }),
   };
@@ -365,9 +368,7 @@ export function getDefaultSkillSettings(document: AgentConfigDocument) {
 
 function replaceTools(previous: ToolsConfig | undefined, incoming: ToolsConfig | undefined): ToolsConfig | undefined {
   const next = { ...previous };
-  delete next.allow;
   delete next.deny;
-  if (incoming?.allow !== undefined) next.allow = [...incoming.allow];
   if (incoming?.deny !== undefined) next.deny = [...incoming.deny];
   return Object.keys(next).length === 0 ? undefined : next;
 }

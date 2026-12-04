@@ -4,6 +4,7 @@ import {
   TOOL_CANCELLATION_GRACE_MS,
   TOOL_IDLE_TIMEOUT_MS,
   TOOL_TOTAL_TIMEOUT_MS,
+  ToolAuthorizationError,
   type ExecutionCancelReason,
   type ExecutionTerminalFact,
   type ToolExecutionOutput,
@@ -96,7 +97,6 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         callId: call.callId,
         executionId,
         toolName: call.toolName,
-        ...(call.authorization === undefined ? {} : { authorization: call.authorization }),
       });
     } catch (error) {
       slot.release();
@@ -192,7 +192,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
 
     let promise: Promise<ToolExecutionOutput>;
     try {
-      promise = entry.call.execute(entry.call.input, bindToolTurnAuthority({
+      promise = entry.call.execute(structuredClone(entry.call.input), bindToolTurnAuthority({
         sessionId: entry.context.sessionId,
         subagentDepth: entry.context.subagentDepth,
         turnId: entry.context.turnId,
@@ -200,6 +200,14 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         executionId: entry.executionId,
         signal: entry.controller.signal,
         reportActivity: () => this.reportActivity(entry),
+        authorize: (request) => {
+          if (!entry.context.authorize) {
+            return Promise.reject(new ToolAuthorizationError(
+              randomUUID(), 'approval_unavailable', 'Tool authorization capability is unavailable.',
+            ));
+          }
+          return entry.context.authorize(request, entry.executionId, entry.controller.signal);
+        },
       }, entry.context.signal));
     } catch (error) {
       promise = Promise.reject(error);
@@ -232,6 +240,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     fact: ExecutionTerminalFact,
   ): Promise<void> {
     entry.promiseSettled = true;
+    if (!entry.controller.signal.aborted) entry.controller.abort('execution_finished');
     if (entry.location === 'detached') {
       entry.slot.release();
       entry.location = 'done';

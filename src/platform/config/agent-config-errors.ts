@@ -41,6 +41,15 @@ export function removedGlobalExtensionsSwitch(): AgentConfigError {
   );
 }
 
+export function removedToolAllow(fieldPath: string): AgentConfigError {
+  const boundedPath = boundFieldPath(fieldPath);
+  return new AgentConfigError(
+    'NAMESPACE_INVALID',
+    `Tool allow at ${JSON.stringify(boundedPath)} is no longer supported. Remove it; Tool deny controls availability, not approval.`,
+    boundedPath,
+  );
+}
+
 export function unknownAgentConfigNamespace(namespace: string): AgentConfigError {
   const boundedNamespace = boundFieldPath(namespace);
   return new AgentConfigError(

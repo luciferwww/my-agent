@@ -1,6 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 
 import type { Tool } from '../../../../core/tools/types.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
+import { formatFileWriteDiff } from './apply-patch-update.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
 
@@ -49,7 +51,7 @@ export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy)
       },
       required: ['path', 'oldText', 'newText'],
     },
-    execute: async (params) => {
+    execute: async (params, context) => {
       try {
         if (typeof params.oldText !== 'string' || params.oldText.length === 0) {
           return {
@@ -67,7 +69,7 @@ export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy)
 
         const target = resolveEnvironmentPath(params.path, agentHome);
         await policy?.assert(target.resolvedPath, 'write');
-        const original = await readFile(target.resolvedPath, 'utf8');
+        const original = await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
         const occurrences = countOccurrences(original, params.oldText);
 
         if (occurrences === 0) {
@@ -85,14 +87,22 @@ export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy)
         }
 
         const updated = original.replace(params.oldText, params.newText);
+        await context.authorize({
+          operations: [{
+            action: 'write',
+            files: [{ operation: 'edit', path: target.resolvedPath, diff: formatFileWriteDiff(target.resolvedPath, original, updated) }],
+          }],
+        });
+        context.signal.throwIfAborted();
         await policy?.assert(target.resolvedPath, 'write');
-        await writeFile(target.resolvedPath, updated, 'utf8');
+        await writeFile(target.resolvedPath, updated, { encoding: 'utf8', signal: context.signal });
 
         return {
           outcome: 'success',
           content: formatEditResult(target.displayPath, 1),
         };
       } catch (error) {
+        if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
         return {
           content: `Error executing tool "edit_file": ${error instanceof Error ? error.message : String(error)}`,
           outcome: 'failed',

@@ -1,10 +1,11 @@
 # Subagent Specification
 
 > Status: Stable Authority
-> Contract status: Implemented
-> Accepted: 2026-11-30
-> Validation status: Controlled Child checks and finite synthetic Reviewer context accepted; live Child owner workflow unverified
+> Contract status: Implemented; tool-owned authorization and deny-only amendment locally verified
+> Accepted: 2026-12-03
+> Validation status: Local Root/Child binding and regression verified; new-action real Reviewer quality and live Child owner workflow remain unverified
 > Authority: Stable base Subagent contract
+> Decision amendment: [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
 > Related contract: [Agent Management](agent-management.md) owns profile
 > discovery, startup Context snapshots and subsequent-Turn Tool-policy updates.
 
@@ -22,7 +23,7 @@ interface SubagentProfile {
   description: string;
   agentDir: string;
   model: 'inherit' | ModelReference;
-  tools?: { allow?: string[]; deny?: string[] };
+  tools?: { deny?: string[] };
 }
 ```
 
@@ -50,8 +51,8 @@ Models fail resolution rather than falling back. Recognized invalid override
 values fail startup validation; unknown Agent fields are ignored.
 
 Each task selects current shared Tool defaults plus only its own Agent override:
-missing allow inherits shared allow, explicit allow (including `[]`) replaces it,
-and shared/local deny combine. Recursive delegation does not inherit the named
+shared/local deny combine and tools.allow is explicitly rejected under
+[Configuration](configuration.md). Recursive delegation does not inherit the named
 Parent's extra denies or its earlier Tool-policy snapshot. Root admission captures
 its own current policy; already admitted Root/Child Turns retain their selections.
 Settings persistence precedes synchronous publication, and unrelated startup-only
@@ -129,10 +130,10 @@ Cover general-purpose and named profiles; partial Child context with Parent fall
 ## Smart authorization context
 
 The
-[Approval Lifecycle contract](approval-lifecycle.md#smart-exec-authorization)
+[Approval Lifecycle contract](approval-lifecycle.md#smart-operation-authorization)
 owns the common authorization behavior and budget.
 
-For Child Exec review, keep two separate current facts:
+For Child operation review, keep two separate current facts:
 
 - The Child current input is its direct task context, originating in the
   Parent Agent's delegation. Its initial Turn message is normally this same
@@ -152,7 +153,7 @@ It adds no cross-Session search, summary or independent source registry.
 Each Child Reviewer uses its own actual execution Turn ResolvedModel/
 InvocationPort, never the Root Model merely because user facts are shared.
 Root live mode remains shared as before. Root user/steering changes invalidate
-corresponding in-flight review; stale results do not launch execution.
+corresponding in-flight review; stale results do not release operations.
 Missing necessary trusted authorization means no automatic release, not
 promotion of delegation text into a user request.
 
@@ -160,8 +161,9 @@ Pass the Child's active execution signal and retain Parent/Framework-derived
 cancellation and existing lifetime limits. Do not add a Reviewer timeout,
 fake Tool activity or a separate pending mechanism. Human fallback uses the
 existing correlated route; records/events retain the actual Child identity
-and final authorization source. Started execution is not replayed or stopped
-retroactively because mode changed.
+and final authorization source. Already-started operations are not replayed or
+stopped retroactively because mode changed; later requests within the same
+Tool still use current authorization.
 
 Focused validation must distinguish direct Child task context from Root user
 authority even when both arrived in user-role messages; retain the current

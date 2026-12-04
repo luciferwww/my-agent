@@ -19,7 +19,7 @@ This directory contains durable architectural decisions. It does not own current
 | [ADR-009](adr-009-host-boundaries-and-standalone-npm-distribution.md) | Accepted | Environment Host source boundaries and standalone npm distribution |
 | [ADR-010](adr-010-install-and-agent-home-ownership.md) | Accepted; separate working context and fixed selection superseded by ADR-012 | Immutable `installDir` and writable `agentHome` ownership |
 | [ADR-011](adr-011-standalone-agent-home-configuration-bootstrap.md) | Accepted; selected-path semantics refined by ADR-012 | Standalone materialization of the missing selected Agent Home configuration document before Runtime state initialization |
-| [ADR-012](adr-012-agent-home-path-unification.md) | Accepted | Two-path Agent Home model, Environment Tool relative-path defaults, structured external-path Approval, and Exec semantics |
+| [ADR-012](adr-012-agent-home-path-unification.md) | Accepted; approval triggers superseded by ADR-030 | Two-path Agent Home model and Environment Tool relative-path defaults |
 | [ADR-013](adr-013-standalone-host-arguments-and-channels.md) | Accepted | Standalone Host arguments, argument-selected Builtin Channels, and Host-neutral global configuration |
 | [ADR-014](adr-014-extension-packages-and-runtime-composition.md) | Accepted | Extension packages, unified Jiti loading, public API, and Runtime composition lifecycle |
 | [ADR-015](adr-015-session-identity-and-materialization.md) | Accepted | Canonical Session identity, Pending first-message materialization, and clean-format cutover |
@@ -28,13 +28,14 @@ This directory contains durable architectural decisions. It does not own current
 | [ADR-018](adr-018-unified-async-tool-execution-and-completion-delivery.md) | Accepted | Unified Async Tool Execution Framework replacing Runner direct-await invocation |
 | [ADR-020](adr-020-session-addressed-presentation-subscription-and-ephemeral-child-observation.md) | Accepted | Explicit Session presentation subscription, read-only transient Child observation, and bounded terminal retention |
 | [ADR-021](adr-021-shared-configured-agent-registry.md) | Accepted; configuration-only registration superseded by ADR-023 | Shared Agent identity, `agents/<agentId>/` Context, and removal of public `subagents` profile configuration |
-| [ADR-023](adr-023-agent-definition-discovery-and-settings.md) | Accepted; implemented and validated | Directory-discovered definitions, startup MD snapshots, sparse config overrides and subsequent-Turn shared/named Tool-policy updates |
+| [ADR-023](adr-023-agent-definition-discovery-and-settings.md) | Accepted; Tool allow controls superseded by ADR-030 | Directory-discovered definitions, startup MD snapshots, sparse config overrides and subsequent-Turn shared/named Tool-policy updates |
 | [ADR-024](adr-024-settings-contract-and-model-test-ownership.md) | Accepted | Transport-neutral Settings contract ownership and Runtime-owned model Test lifecycle extraction |
 | [ADR-025](adr-025-private-session-message-scheduler.md) | Accepted | One private Runtime owner for existing Session FIFO, Root busy state, and steering waiters; bounded amendment to ADR-017 |
 | [ADR-026](adr-026-held-agent-home-pid-file-lock.md) | Accepted; implemented and Windows-validated | Held OS lock on an inspectable PID file, with fail-closed incomplete cleanup; Linux/macOS pre-release validation remains open |
 | [ADR-027](adr-027-provider-owned-model-catalog.md) | Accepted | Provider-owned async model discovery/catalogs, no Core cache, stable Turn-bound invocation |
 | [ADR-028](adr-028-mxc-windows-exec.md) | Accepted; recorded Windows/Linux scope validated | Opt-in native MXC Exec, platform-specific environment/PID handling and retained process ownership; Linux delivery accepted |
-| [ADR-029](adr-029-layered-exec-smart-approval.md) | Accepted; implemented, bounded validation accepted | Exec-only finite rules plus one Turn-bound Reviewer, truthful Root/Child context, Host authorization metadata and actual-Sandbox mode prerequisite |
+| [ADR-029](adr-029-layered-exec-smart-approval.md) | Accepted; entry/scope/authorization expression superseded by ADR-030; prior bounded delivery retained | Finite Exec forms, actual Reviewer binding, truthful Root/Child context, accepted risk and actual-Sandbox mode prerequisite |
+| [ADR-030](adr-030-tool-owned-authorization.md) | Accepted; implemented, bounded delivery accepted | Tool-submitted typed operations, Runtime decisions, deny-only availability, execution-bound requests/results and 1:N Channel protocol |
 
 ## Authority rules
 

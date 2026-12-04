@@ -5,10 +5,13 @@ import type { AddressInfo } from 'node:net';
 
 import {
   ChannelOperationError,
+  projectApprovalRequest,
   type AgentEvent,
   type ApprovalClosedResult,
   type ApprovalDecision,
   type ApprovalRequest,
+  type ApprovalRequestedEvent,
+  type ApprovalClosedEvent,
   type Channel,
   type ChannelCompletion,
   type ChannelInteractionAdapter,
@@ -139,27 +142,8 @@ type ClientMessage =
 
 type OutboundMessage =
   | { type: 'hello_ack'; clientId: string }
-  | {
-      type: 'approval_requested';
-      id: string;
-      sessionId: string;
-      turnId: string;
-      callId: string;
-      toolName: string;
-      input: Record<string, unknown>;
-      reason?: string;
-      originChannelId?: string;
-      originClientId?: string;
-    }
-  | {
-      type: 'approval_closed';
-      id: string;
-      sessionId: string;
-      turnId: string;
-      callId: string;
-      outcome: ApprovalClosedResult['outcome'];
-      reason: string;
-    }
+  | ApprovalRequestedEvent
+  | ApprovalClosedEvent
   | { type: 'channel_error'; code: ChannelErrorCode; message: string; requestId?: string }
   | Record<string, unknown>;
 
@@ -1072,8 +1056,8 @@ export class WebSocketChannel implements Channel {
       if (!this.runtimeCapabilities) {
         throw new ProtocolError('SERVER_NOT_READY', 'Runtime Approvals are not bound.');
       }
-      const approvals = this.runtimeCapabilities.approvals.getPending(sessionId)
-        .filter((request) => this.isAcceptableApproval(request));
+      const approvals = this.isAcceptableApproval({})
+        ? this.runtimeCapabilities.approvals.getPending(sessionId).map(projectApprovalRequest) : [];
       this.sendJson(socket, {
         type: 'session_approvals',
         requestId: message.requestId,
@@ -1360,10 +1344,7 @@ export class WebSocketChannel implements Channel {
   }
 
   private sendApprovalRequestMessage(
-    request: Pick<
-      ApprovalRequest,
-      'id' | 'sessionId' | 'turnId' | 'callId' | 'toolName' | 'input' | 'reason' | 'originClientId' | 'originChannelId'
-    >,
+    request: ApprovalRequest,
   ): { status: 'accepted' } | { status: 'unavailable'; reason: 'delivery_failed' } {
     if (!this.isAcceptableApproval(request)) {
       return { status: 'unavailable', reason: 'delivery_failed' };
@@ -1372,15 +1353,7 @@ export class WebSocketChannel implements Channel {
       const socket = this.clients.get(clientId);
       if (socket) this.sendJson(socket, {
         type: 'approval_requested',
-        id: request.id,
-        sessionId: request.sessionId,
-        turnId: request.turnId,
-        callId: request.callId,
-        toolName: request.toolName,
-        input: request.input,
-        ...(request.reason === undefined ? {} : { reason: request.reason }),
-        ...(request.originChannelId === undefined ? {} : { originChannelId: request.originChannelId }),
-        ...(request.originClientId === undefined ? {} : { originClientId: request.originClientId }),
+        ...projectApprovalRequest(request),
       });
     }
     return { status: 'accepted' };
@@ -1395,15 +1368,7 @@ export class WebSocketChannel implements Channel {
     for (const socket of this.clients.values()) this.sendJson(socket, {
       type: 'approval_closed',
       id: request.id,
-      sessionId: request.sessionId,
-      turnId: request.turnId,
-      callId: request.callId,
-      outcome: result.outcome,
-      reason: result.outcome === 'approved'
-        ? ('source' in result ? result.source : 'user')
-        : 'reason' in result
-          ? result.reason
-          : result.message,
+      result,
     });
   }
 

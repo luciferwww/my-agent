@@ -2,6 +2,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import type { Tool } from '../../../../core/tools/types.js';
+import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
+import { formatFileWriteDiff } from './apply-patch-update.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
 
@@ -34,7 +36,7 @@ export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy
       },
       required: ['path', 'content'],
     },
-    execute: async (params) => {
+    execute: async (params, context) => {
       try {
         if (typeof params.content !== 'string') {
           return {
@@ -46,16 +48,32 @@ export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy
         const target = resolveEnvironmentPath(params.path, agentHome);
         await policy?.assertWrite(target.resolvedPath);
         let created = false;
+        let before = '';
 
         try {
-          await readFile(target.resolvedPath, 'utf8');
-        } catch {
+          before = await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
+        } catch (error) {
+          if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
           created = true;
         }
 
+        await context.authorize({
+          operations: [{
+            action: 'write',
+            files: [{
+              operation: created ? 'create' : 'edit',
+              path: target.resolvedPath,
+              diff: formatFileWriteDiff(target.resolvedPath, before, params.content),
+            }],
+          }],
+        });
+        context.signal.throwIfAborted();
+        await policy?.assertWrite(target.resolvedPath);
+        context.signal.throwIfAborted();
         await mkdir(dirname(target.resolvedPath), { recursive: true });
+        context.signal.throwIfAborted();
         await policy?.assert(target.resolvedPath, 'write');
-        await writeFile(target.resolvedPath, params.content, 'utf8');
+        await writeFile(target.resolvedPath, params.content, { encoding: 'utf8', signal: context.signal });
 
         return {
           outcome: 'success',
@@ -66,6 +84,7 @@ export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy
           }),
         };
       } catch (error) {
+        if (error instanceof ToolAuthorizationError || context.signal.aborted) throw error;
         return {
           content: `Error executing tool "write_file": ${error instanceof Error ? error.message : String(error)}`,
           outcome: 'failed',

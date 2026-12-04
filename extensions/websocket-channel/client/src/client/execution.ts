@@ -1,4 +1,4 @@
-import type { ConversationItem, PendingApproval } from './conversation';
+import type { ConversationItem } from './conversation';
 import {
   applyHistoryPage,
   buildHistoryItems,
@@ -61,7 +61,6 @@ export interface ExecutionPresentation {
 export function buildExecutionPresentation(
   states: SessionUiStateMap,
   sessionId: string,
-  pendingApprovals: ReadonlyMap<string, PendingApproval>,
 ): ExecutionPresentation {
   const root = states[sessionId];
   if (!root) return { items: [], itemsBySession: {}, scopes: [] };
@@ -113,21 +112,5 @@ export function buildExecutionPresentation(
     }
   };
   inspect(sessionId);
-  for (const request of pendingApprovals.values()) {
-    if (request.sessionId !== sessionId) continue;
-    const attached = [...visible].some(source =>
-      itemsBySession[source].some(item =>
-        item.turnId === request.turnId && item.segments?.some(segment =>
-          segment.type === 'tool_call' && segment.callId === request.callId)));
-    if (attached) continue;
-    items.push({
-      kind: 'turn', id: `pending-${request.id}`, turnId: request.turnId,
-      label: 'Approval', timestamp: 0,
-      segments: [{
-        type: 'approval', id: `pending-${request.id}`,
-        approval: { ...request, status: 'pending' }, expanded: true,
-      }],
-    });
-  }
   return { items, itemsBySession, scopes: [...scopes.values()] };
 }

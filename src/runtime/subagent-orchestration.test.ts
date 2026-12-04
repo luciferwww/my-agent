@@ -80,7 +80,7 @@ function setup(options: {
   });
   const releaseChild = vi.fn();
   const registerChild = vi.fn(() => releaseChild);
-  const approvalCapability = { request: vi.fn() };
+  const approvalCapability = { request: vi.fn(), complete: vi.fn() };
   const parent: ActiveParentTurn = {
     requestId: 'request-parent',
     sessionId: '5cb8b687-f263-4355-9d09-7749064e3318',

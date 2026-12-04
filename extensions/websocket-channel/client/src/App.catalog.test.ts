@@ -104,7 +104,7 @@ async function prepareApprovalSession(models = [{ modelId: 'model', capabilities
 function approval(id: string, sessionId = 'root', reason?: string) {
   const request = {
     id, sessionId, turnId: `turn-${id}`,
-    callId: `call-${id}`, toolName: 'exec', input: { command: `echo ${id}` },
+    callId: `call-${id}`, toolName: 'exec', executionId: `execution-${`call-${id}`}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: { command: `echo ${id}` } }],
     ...(reason === undefined ? {} : { reason }),
   };
   receive({ type: 'approval_requested', ...request });
@@ -223,6 +223,7 @@ describe('approval composer mode', () => {
     const composer = host.querySelector('.composer')!;
     const card = composer.querySelector('.approval-deck')!;
     expect(card).not.toBeNull();
+    expect(host.querySelector('[data-chat-item-id="pending-a"]')).toBeNull();
     expect(card.querySelector('.approval-deck-reason')?.textContent).toContain('Original Smart reason');
     receive({
       type: 'session_approvals', requestId: lastRequest('get_session_approvals').requestId,
@@ -250,8 +251,7 @@ describe('approval composer mode', () => {
     button('.approval-actions button', 'Allow').click();
     expect(socket.send).toHaveBeenCalledWith({ type: 'approval_resolve', id: 'b', decision: 'allow' });
     receive({
-      type: 'approval_closed', id: 'b', sessionId: 'root', turnId: 'turn-b', callId: 'call-b',
-      outcome: 'approved', reason: 'user',
+      type: 'approval_closed', id: 'b', result: { code: 'approved', source: 'user' },
     });
 
     await nextTick();
@@ -260,8 +260,7 @@ describe('approval composer mode', () => {
     expect(socket.send).toHaveBeenCalledWith({ type: 'abort_turn', sessionId: 'root' });
     expect(composer.querySelector('textarea')).toBeNull();
     receive({
-      type: 'approval_closed', id: 'a', sessionId: 'root', turnId: 'turn-a', callId: 'call-a',
-      outcome: 'cancelled', reason: 'abort',
+      type: 'approval_closed', id: 'a', result: { code: 'aborted', message: 'Turn aborted.' },
     });
     await nextTick();
     expect(composer.querySelector('.approval-deck')).toBeNull();
@@ -274,7 +273,7 @@ describe('approval composer mode', () => {
     await prepareApprovalSession();
     receive({
       type: 'approval_requested', id: 'invalid', sessionId: 'root', turnId: 'turn-invalid',
-      callId: 'call-invalid', toolName: 'exec', input: {}, reason: 42,
+      callId: 'call-invalid', toolName: 'exec', executionId: `execution-${'call-invalid'}`, summary: 'Authorize operation', operations: [{ action: 'tool_call' as const, input: {} }], reason: 42,
     });
     await nextTick();
     expect(host.querySelector('.approval-deck')).toBeNull();
@@ -302,8 +301,7 @@ describe('approval composer mode', () => {
       type: 'approval_resolve', id: 'other-approval', decision: 'deny',
     });
     receive({
-      type: 'approval_closed', id: 'other-approval', sessionId: 'other',
-      turnId: 'turn-other-approval', callId: 'call-other-approval', outcome: 'denied', reason: 'user',
+      type: 'approval_closed', id: 'other-approval', result: { code: 'user_denied', message: 'User denied.' },
     });
     await nextTick();
     expect(host.querySelector('.composer textarea')).not.toBeNull();

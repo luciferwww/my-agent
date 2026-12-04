@@ -55,6 +55,10 @@ src/runtime/
 ├── policy/
 │   ├── agent-policy-state.ts
 │   ├── tool-approval-policy.ts
+│   ├── tool-authorization.ts
+│   ├── smart-approval.ts
+│   ├── reviewer-context.ts
+│   ├── exec-fast-path.ts
 │   └── glob-match.ts
 ├── runtime-deadline.ts
 ├── scheduling/
@@ -476,11 +480,11 @@ Detailed Child execution remains owned by [Runner](runner.md), while Runtime own
 
 ## 10. Approval and interaction routing
 
-The generation-bound `before_tool_call` Hook projection and the current-call human approval capability are separate inputs to Runner's Tool pipeline.
+The generation-bound `before_tool_call` Hook projection and the execution-bound operation authorization Port are separate inputs to Runner's Tool pipeline.
 
-Runtime policy applies final Tool-name deny and Root live `manual`/`smart`/`allow_all` mode before authorization. Manual requires Exec approval even when statically allowed; other allowed Tools are path-independent. Smart changes only Exec, using finite Shell rules then one invocation through that execution Turn's existing Model binding. Runtime supplies actual Root user/steering facts, separate Child current task and own-Session bounded history; no Root conversation history is inherited for review. Smart and Allow All selection require enabled applied Sandbox facts, not merely saved Settings. Runner revalidates stale assessment and cancellation before submission. Reviewer negatives/failures retain existing user fallback when interaction is available or return the call unexecuted. Existing request/closure routing remains Origin Channel scoped or fans out to candidate Channels; failures are explicit and isolated.
+After Tool-name deny admission, a Tool may submit complete operation groups through `context.authorize()`. Runtime validates and snapshots them, assigns independent request IDs and journals scope under accepted execution ownership. Manual requests human approval. Smart evaluates exec/read/write/webfetch together, using finite Exec rules only when they cover the whole request, otherwise one shared Reviewer invocation through that execution Turn's existing Model binding; opaque `tool_call` requests go directly to a human. Runtime supplies actual Root user/steering facts, separate Child current task and own-Session bounded history; no Root conversation history is inherited for review. Smart and Allow All selection require enabled applied Sandbox facts, not merely saved Settings. Runtime rechecks cancellation and live mode at final release, records the final result and completes any human request before resolving or rejecting the Tool's Promise. Reviewer negatives/failures fall back to a human when available. Request rejection does not itself determine the Tool terminal, and authorization waits do not pause execution deadlines.
 
-`SessionPermissionRegistry` is Runtime-owned process-local state keyed by root Session ID. The mode is read for every Tool authorization and inherited by Child execution. It survives client disconnect and later Turns, but restart/resume, fork, and unarchive use `manual`; archive/delete clear it. `TurnInteractionManager` is the canonical pending registry and exposes detached global or Session-filtered requests through `ChannelRuntimeCapabilities.approvals`. Requests retain Runtime-supplied Origin Channel/Client IDs; response callbacks carry the source binding for validation. Client disconnection does not settle requests, and the dedicated unavailable callback chain is removed. Every settlement notifies closure, including user choices, Turn Abort, and Shutdown. Elevation to `allow_all` settles only that Session's pending approvals with the `session_allow_all` source. There is no elapsed-time approval expiry in this layer. Client refresh cycles, caches, and Session indicators remain outside Runtime.
+`SessionPermissionRegistry` is Runtime-owned process-local state keyed by root Session ID. The mode is read for every request and inherited by Child execution. It survives client disconnect and later Turns, but restart/resume, fork, and unarchive use `manual`; archive/delete clear it. `TurnInteractionManager` remains the sole pending registry. Human responses and Session elevation to `allow_all` propose candidates; Runtime owns final authorization settlement. Stale human approval can be re-presented under the same request ID. Channel capabilities filter pending requests by the bound Origin Channel before projecting detached public views; Origin fields remain Host-internal. Response callbacks retain source-binding validation. Client disconnection does not settle requests. Final closure uses only request ID and result, and is emitted only for requests actually delivered to a human Channel; Shutdown force-closes remaining delivered requests. There is no elapsed-time approval expiry in this layer. Client refresh cycles, caches, and Session indicators remain outside Runtime.
 
 ## 11. Abort and bounded Shutdown
 

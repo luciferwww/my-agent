@@ -2,25 +2,18 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ApprovalRequest } from '../../core/channel/index.js';
 import { TurnInteractionManager } from './TurnInteractionManager.js';
 
-const testLog = {
-  debug: vi.fn(),
-  info: vi.fn(),
-  warn: vi.fn(),
-  error: vi.fn(),
-};
+const testLog = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
-function createManager(): TurnInteractionManager {
-  return new TurnInteractionManager(testLog);
-}
-
-function requestApproval(manager: TurnInteractionManager, signal: AbortSignal) {
+function requestApproval(
+  manager: TurnInteractionManager,
+  signal: AbortSignal,
+  overrides: Partial<Omit<ApprovalRequest, 'id'>> = {},
+) {
   return manager.request({
     request: {
-      callId: 'call-1',
-      toolName: 'demo_tool',
-      input: {},
-      sessionId: 'main',
-      turnId: 'turn-1',
+      callId: 'call-1', executionId: 'execution-1', toolName: 'demo_tool',
+      operations: [{ action: 'tool_call', input: { nested: { value: 1 } } }],
+      summary: 'Call demo_tool', sessionId: 'main', turnId: 'turn-1', ...overrides,
     },
     signal,
   });
@@ -28,147 +21,108 @@ function requestApproval(manager: TurnInteractionManager, signal: AbortSignal) {
 
 describe('TurnInteractionManager approval lifecycle', () => {
   it.each([
-    ['allow', { outcome: 'approved' }],
-    ['deny', { outcome: 'denied', reason: 'user' }],
-  ] as const)('settles %s exactly once and ignores a late competing result', async (decision, expected) => {
-    const manager = createManager();
+    ['allow', { code: 'approved', source: 'user' }],
+    ['deny', { code: 'user_denied', message: 'User denied this authorization request.' }],
+  ] as const)('retains the %s proposal until final settlement and closes exactly once', async (decision, expected) => {
+    const manager = new TurnInteractionManager(testLog);
+    const closed = vi.fn();
+    manager.onRequest(() => ({ status: 'accepted' }));
+    manager.onClose((request, result) => {
+      expect(manager.getPending()).toEqual([]);
+      closed(request.id, result);
+    });
+
+    const candidate = requestApproval(manager, new AbortController().signal);
+    const [request] = manager.getPending();
+    manager.resolve(request.id, decision);
+    await expect(candidate).resolves.toEqual(expected);
+    expect(manager.getPending()).toHaveLength(1);
+    expect(closed).not.toHaveBeenCalled();
+    expect(manager.settle(request.id, expected)).toBe(true);
+    expect(manager.settle(request.id, { code: 'aborted', message: 'late' })).toBe(false);
+    expect(closed).toHaveBeenCalledExactlyOnceWith(request.id, expected);
+  });
+
+  it('keeps same-execution requests independent and returns detached query snapshots', async () => {
+    const manager = new TurnInteractionManager(testLog);
+    manager.onRequest(() => ({ status: 'accepted' }));
+    const controller = new AbortController();
+    const first = requestApproval(manager, controller.signal, {
+      originChannelId: 'websocket', originClientId: 'client-a',
+    });
+    const second = requestApproval(manager, controller.signal);
+    const [one, two] = manager.getPending('main');
+    expect(one.id).not.toBe(two.id);
+    const operation = one.operations[0];
+    if (operation.action !== 'tool_call') throw new Error('Expected opaque request.');
+    Object.assign(operation.input, { nested: { value: 99 } });
+    expect(manager.getPending('main')[0].operations[0]).toEqual({
+      action: 'tool_call', input: { nested: { value: 1 } },
+    });
+    manager.resolve(one.id, 'deny');
+    await expect(first).resolves.toMatchObject({ code: 'user_denied' });
+    manager.settle(one.id, { code: 'user_denied', message: 'User denied.' });
+    expect(manager.getPending().map(request => request.id)).toEqual([two.id]);
+    controller.abort('idle_timeout');
+    await expect(second).resolves.toMatchObject({ code: 'execution_timeout' });
+    expect(manager.getPending()).toHaveLength(1);
+    manager.settle(two.id, { code: 'execution_timeout', message: 'Execution timed out.' });
+    expect(manager.getPending()).toEqual([]);
+  });
+
+  it('does not turn a candidate into approval when execution times out during finalization', async () => {
+    const manager = new TurnInteractionManager(testLog);
     const controller = new AbortController();
     const closed = vi.fn();
-    manager.onClose((value, outcome) => {
-      expect(manager.getPending()).toEqual([]);
-      closed(value, outcome);
-    });
-    let request: ApprovalRequest | undefined;
-    manager.onRequest((value) => {
-      request = value;
-      return { status: 'accepted' };
-    });
-
-    const result = requestApproval(manager, controller.signal);
-    manager.resolve(request!.id, decision);
-    expect(manager.settle(request!.id, { outcome: 'aborted', reason: 'turn' })).toBe(false);
-    await expect(result).resolves.toEqual(expected);
-    expect(closed).toHaveBeenCalledExactlyOnceWith(request, expected);
-  });
-
-  it('queries global or exact Session pending state with isolated nested inputs and origin context', async () => {
-    const manager = createManager();
-    const controller = new AbortController();
     manager.onRequest(() => ({ status: 'accepted' }));
-    const first = manager.request({
-      request: {
-        callId: 'first-call',
-        toolName: 'demo_tool',
-        input: { nested: { value: 1 } },
-        sessionId: 'main',
-        turnId: 'first-turn',
-        originChannelId: 'websocket',
-        originClientId: 'client-a',
-      },
-      signal: controller.signal,
-    });
-    const second = manager.request({
-      request: {
-        callId: 'second-call',
-        toolName: 'demo_tool',
-        input: {},
-        sessionId: 'other',
-        turnId: 'second-turn',
-      },
-      signal: controller.signal,
-    });
-    expect(manager.getPending()).toHaveLength(2);
-    expect(manager.getPending('missing')).toEqual([]);
-    const [snapshot] = manager.getPending('main');
-    expect(snapshot).toMatchObject({
-      originChannelId: 'websocket',
-      originClientId: 'client-a',
-    });
-    expect(snapshot.input.nested).not.toBe(manager.getPending('main')[0].input.nested);
-    snapshot.input.nested = { value: 99 };
-    snapshot.sessionId = 'changed';
-    expect(manager.getPending('main')[0].input).toEqual({ nested: { value: 1 } });
-    manager.resolve(snapshot.id, 'allow');
-    expect(manager.getPending('main')).toEqual([]);
-    await expect(first).resolves.toEqual({ outcome: 'approved' });
-    manager.close();
-    expect(manager.getPending()).toEqual([]);
-    await expect(second).resolves.toEqual({ outcome: 'aborted', reason: 'shutdown' });
-  });
-
-  it('keeps unanswered approval pending after 120 seconds', async () => {
-    vi.useFakeTimers();
-    const manager = createManager();
-    const controller = new AbortController();
-    let settled = false;
-    manager.onRequest(() => ({ status: 'accepted' }));
-
-    const result = requestApproval(manager, controller.signal).then((value) => {
-      settled = true;
-      return value;
-    });
-
-    await vi.advanceTimersByTimeAsync(120_000);
-    expect(settled).toBe(false);
-
-    controller.abort('turn');
-    await expect(result).resolves.toEqual({ outcome: 'aborted', reason: 'turn' });
-    vi.useRealTimers();
-  });
-
-  it('settles exactly once when a decision races Turn abort', async () => {
-    const manager = createManager();
-    const controller = new AbortController();
-    let request: ApprovalRequest | undefined;
-    manager.onRequest((value) => {
-      request = value;
-      return { status: 'accepted' };
-    });
-
+    manager.onClose(closed);
     const result = requestApproval(manager, controller.signal);
-    expect(request).toBeDefined();
-
-    controller.abort('shutdown');
-    expect(manager.resolve(request!.id, 'allow')).toBeUndefined();
-    await expect(result).resolves.toEqual({ outcome: 'aborted', reason: 'shutdown' });
+    const [request] = manager.getPending();
+    manager.resolve(request.id, 'allow');
+    await expect(result).resolves.toMatchObject({ code: 'approved' });
+    controller.abort('total_timeout');
+    expect(closed).not.toHaveBeenCalled();
+    expect(manager.settle(request.id, { code: 'approved', source: 'user' })).toBe(true);
+    expect(closed).toHaveBeenCalledExactlyOnceWith(request, expect.objectContaining({ code: 'execution_timeout' }));
   });
 
-  it('contains close handler failures after settlement', async () => {
-    const manager = createManager();
-    const controller = new AbortController();
-    manager.onRequest(() => ({ status: 'accepted' }));
-    manager.onClose(() => {
-      throw new Error('closure transport failed');
-    });
-
-    const result = requestApproval(manager, controller.signal);
-    expect(() => controller.abort('turn')).not.toThrow();
-    await expect(result).resolves.toEqual({ outcome: 'aborted', reason: 'turn' });
-  });
-
-  it('authorizes only pending approvals in the selected Session', async () => {
-    const manager = createManager();
+  it('proposes Allow All only for the selected Session and permits a stale candidate to be reassessed', async () => {
+    const manager = new TurnInteractionManager(testLog);
     const controller = new AbortController();
     manager.onRequest(() => ({ status: 'accepted' }));
     const first = requestApproval(manager, controller.signal);
-    const other = manager.request({
-      request: {
-        callId: 'call-2',
-        toolName: 'demo_tool',
-        input: {},
-        sessionId: 'other',
-        turnId: 'turn-2',
-      },
-      signal: controller.signal,
-    });
-
+    const other = requestApproval(manager, controller.signal, { sessionId: 'other' });
+    const [request] = manager.getPending('main');
     expect(manager.authorizeSession('main')).toBe(1);
-    await expect(first).resolves.toEqual({
-      outcome: 'approved',
-      source: 'session_allow_all',
-    });
+    await expect(first).resolves.toEqual({ code: 'approved', source: 'session_allow_all' });
+    expect(manager.getPending()).toHaveLength(2);
+    const next = manager.request({ request, signal: controller.signal });
+    manager.resolve(request.id, 'deny');
+    await expect(next).resolves.toMatchObject({ code: 'user_denied' });
+    manager.close();
+    await expect(other).resolves.toMatchObject({ code: 'aborted' });
+  });
 
-    controller.abort('turn');
-    await expect(other).resolves.toEqual({ outcome: 'aborted', reason: 'turn' });
+  it('keeps unanswered requests pending without its own timer and contains closure failures', async () => {
+    vi.useFakeTimers();
+    try {
+      const manager = new TurnInteractionManager(testLog);
+      manager.onRequest(() => ({ status: 'accepted' }));
+      manager.onClose(() => { throw new Error('transport failed'); });
+      const controller = new AbortController();
+      let answered = false;
+      const result = requestApproval(manager, controller.signal).then(value => {
+        answered = true;
+        return value;
+      });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(answered).toBe(false);
+      controller.abort('shutdown');
+      await expect(result).resolves.toMatchObject({ code: 'aborted' });
+      manager.settle(manager.getPending()[0].id, { code: 'aborted', message: 'Execution aborted.' });
+      expect(testLog.error).toHaveBeenCalledWith('interaction close handler failed', expect.any(Object));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

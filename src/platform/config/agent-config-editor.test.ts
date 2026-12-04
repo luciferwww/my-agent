@@ -113,7 +113,7 @@ describe('Agent Home section editing', () => {
   it('saves and resets Skills independently, preserving Tools and unavailable references', async () => {
     const document = {
       agents: {
-        defaults: { tools: { allow: ['read_file'] } },
+        defaults: { tools: { } },
         list: [{ id: 'reviewer', enabled: false, tools: { deny: ['exec'] } }],
       },
     };
@@ -121,7 +121,7 @@ describe('Agent Home section editing', () => {
     const saved = await saveAgentConfigSection(agentHome, {
       kind: 'agent-skills', settings: { skills: ['missing-but-valid'] },
     });
-    expect((await read()).agents?.defaults).toEqual({ tools: { allow: ['read_file'] }, skills: ['missing-but-valid'] });
+    expect((await read()).agents?.defaults).toEqual({ tools: { }, skills: ['missing-but-valid'] });
     await saveAgentConfigSection(agentHome, {
       kind: 'agent', agentId: 'reviewer',
       settings: { enabled: false, tools: { deny: ['exec'] }, skills: [] },
@@ -145,7 +145,7 @@ describe('Agent Home section editing', () => {
     const document = {
       agents: {
         steeringEnabled: true, maxLlmCallsPerTurn: 7, extra: 'preserve',
-        defaults: { tools: { allow: ['read_file'] }, extra: true },
+        defaults: { tools: { }, extra: true },
         list: [{ id: 'reviewer', enabled: false }],
       },
       llm: { builtin: { ...settings.builtin, apiKey: '${UNCHANGED_KEY}' } },
@@ -190,10 +190,10 @@ describe('Agent Home section editing', () => {
       agents: {
         steeringEnabled: true, maxLlmCallsPerTurn: 7,
         memory: { enabled: false },
-        defaults: { tools: { allow: ['read_file'] } },
+        defaults: { tools: { } },
         list: [
           { id: 'a', tools: { deny: ['exec'] } },
-          { id: 'reviewer', description: 'Keep', model: 'inherit', context: { maxFileChars: 2000 }, tools: { allow: ['read_file'] } },
+          { id: 'reviewer', description: 'Keep', model: 'inherit', context: { maxFileChars: 2000 }, tools: { deny: ['write_file'] } },
           { id: 'z', enabled: false },
         ],
       },
@@ -201,13 +201,13 @@ describe('Agent Home section editing', () => {
     };
     await write(document);
     const saved = await saveAgentConfigSection(agentHome, {
-      kind: 'agent', agentId: 'reviewer', settings: { enabled: false, tools: { allow: [], deny: ['exec'] } },
+      kind: 'agent', agentId: 'reviewer', settings: { enabled: false, tools: { deny: ['exec'] } },
     });
     expect(await read()).toEqual({
       ...document,
       agents: { ...document.agents, list: [
         document.agents?.list?.[0],
-        { ...document.agents?.list?.[1], enabled: false, tools: { allow: [], deny: ['exec'] } },
+        { ...document.agents?.list?.[1], enabled: false, tools: { deny: ['exec'] } },
         document.agents?.list?.[2],
       ] },
     });
@@ -224,10 +224,10 @@ describe('Agent Home section editing', () => {
     } };
     await write(document);
     const saved = await saveAgentConfigSection(agentHome, {
-      kind: 'agent-defaults', settings: { tools: { allow: [], deny: ['write_file'] } },
+      kind: 'agent-defaults', settings: { tools: { deny: ['write_file'] } },
     });
     expect(saved.document).toEqual({
-      agents: { ...document.agents, defaults: { ...document.agents?.defaults, tools: { allow: [], deny: ['write_file'] } } },
+      agents: { ...document.agents, defaults: { ...document.agents?.defaults, tools: { deny: ['write_file'] } } },
     });
     expect(await restoreAgentConfigSection(agentHome, saved.previous)).toEqual(document);
   });
@@ -235,7 +235,7 @@ describe('Agent Home section editing', () => {
   it('preserves unrecognized saved fields and removes only admitted overrides', () => {
     const document = { agents: { list: [{
       id: 'reviewer', description: 'Keep', extra: { retain: true },
-      tools: { allow: ['read_file'], deny: ['exec'], extra: true },
+      tools: { deny: ['exec'], extra: true },
     }] } };
     const edited = editAgentConfigSection(document, { kind: 'agent', agentId: 'reviewer', settings: {} });
     expect(edited.document).toEqual({ agents: { list: [{
@@ -260,7 +260,7 @@ describe('Agent Home section editing', () => {
     { kind: 'agent' as const, agentId: 'reviewer', settings: { description: 'Not editable' } },
     { kind: 'agent' as const, agentId: 'reviewer', settings: { model: 'inherit' } },
     { kind: 'agent' as const, agentId: 'reviewer', settings: { enabled: 0 } },
-    { kind: 'agent' as const, agentId: 'reviewer', settings: { tools: { allow: [1] } } },
+    { kind: 'agent' as const, agentId: 'reviewer', settings: { tools: { allow: [] } } },
     { kind: 'agent-defaults' as const, settings: { enabled: false } },
   ])('does not persist unsupported or invalid Agent controls %#', async edit => {
     await write({});

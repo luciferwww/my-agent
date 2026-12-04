@@ -29,8 +29,6 @@ interface Draft {
   secrets: Record<string, SecretDraft>;
   stale: boolean;
   fileUnknown: boolean;
-  allowMode: 'inherit' | 'explicit';
-  allow: string;
   deny: string;
   skillMode: 'inherit' | 'explicit';
   skills: string[];
@@ -148,7 +146,7 @@ function draftSignature(draft: Draft): string {
   return JSON.stringify([
     draft.baseURL, draft.models, draft.defaultModel,
     draft.enabled, draft.config, draft.secrets,
-    draft.allowMode, draft.allow, draft.deny,
+    draft.deny,
     draft.skillMode, draft.skills,
     draft.sandbox,
   ]);
@@ -173,8 +171,6 @@ function makeDraft(section: SettingsSection): Draft {
     models: Array.isArray(builtin?.['models']) ? builtin['models'].map(modelDraft) : [],
     defaultModel: reference ? { providerId: String(reference['providerId']), modelId: String(reference['modelId']) } : undefined,
     enabled: section.agent ? section.agent.enabled : section.settings['enabled'] === true,
-    allowMode: tools['allow'] === undefined ? 'inherit' : 'explicit',
-    allow: Array.isArray(tools['allow']) ? tools['allow'].join('\n') : '',
     deny: Array.isArray(tools['deny']) ? tools['deny'].join('\n') : '',
     skillMode: section.settings['skills'] === undefined ? 'inherit' : 'explicit',
     skills: Array.isArray(section.settings['skills']) ? [...section.settings['skills']] : [],
@@ -340,9 +336,9 @@ function editExecutionNumber(draft: Draft, field: string, event: Event) {
   if (!(event.target instanceof HTMLInputElement)) throw new Error('Expected execution policy input.');
   draft.config[field] = event.target.value;
 }
-function sharedToolSummary(field: 'allow' | 'deny'): string {
+function sharedToolSummary(): string {
   const saved = sharedDefaults.value?.section.settings['tools'];
-  const values = saved === undefined ? undefined : object(saved)[field];
+  const values = saved === undefined ? undefined : object(saved)['deny'];
   return Array.isArray(values) && values.length ? values.join(', ') : '(none)';
 }
 function backTarget(draft: Draft): string {
@@ -539,7 +535,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
         <div v-for="draft in globalSettings" :key="draft.section.id" class="settings-list-row">
           <div class="settings-list-copy">
             <strong>{{ draft.section.name }}</strong>
-            <span>{{ draft.section.execution ? 'Global execution controls' : draft.section.sandbox ? 'Global Exec containment. Saved changes require a service restart.' : draft.section.id === 'agents:memory' ? 'Global Memory enablement. Saved changes require a service restart.' : draft.section.skills ? 'Default Skill selection for Root and Child Turns.' : 'Shared approval bypass and prohibited Tools.' }}</span>
+            <span>{{ draft.section.execution ? 'Global execution controls' : draft.section.sandbox ? 'Global Exec containment. Saved changes require a service restart.' : draft.section.id === 'agents:memory' ? 'Global Memory enablement. Saved changes require a service restart.' : draft.section.skills ? 'Default Skill selection for Root and Child Turns.' : 'Shared Tool deny list; does not grant approval.' }}</span>
             <div class="settings-markers">
               <span v-if="isDirty(draft)" class="settings-badge">Unsaved</span>
               <span v-if="draft.section.restartRequired" class="settings-badge">Restart required</span>
@@ -579,8 +575,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
       <button type="button" class="secondary settings-back" @click="selectedSection = 'agent-list'">Back to Agent list</button>
       <h3>general-purpose</h3>
       <p class="settings-help">Built-in Agent. Uses global default Tool permissions, with no independent override. This type cannot be disabled.</p>
-      <p>Shared approval bypass (read-only): {{ sharedToolSummary('allow') }}</p>
-      <p>Shared deny (read-only): {{ sharedToolSummary('deny') }}</p>
+      <p>Shared deny (read-only): {{ sharedToolSummary() }}</p>
       <button type="button" class="secondary" @click="selectedSection = 'agents:defaults'">Edit default Tool permissions</button>
       <p>Uses the global default Skills selection, with no independent override.</p>
       <button type="button" class="secondary" @click="selectedSection = 'agents:skills'">Edit default Skills</button>
@@ -770,20 +765,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               <p class="settings-description">Model: {{ draft.section.agent.model === 'inherit' || !draft.section.agent.model ? 'Inherit Parent model' : `${draft.section.agent.model.providerId} / ${draft.section.agent.model.modelId}` }} (read-only)</p>
               <p v-if="draft.section.agent.modelAvailable === false" class="settings-warning">The configured or recommended model is not in the loaded catalog. Task-time resolution will report unavailable models; no silent model fallback.</p>
             </template>
-            <p class="settings-help">Tools selected for approval bypass skip ordinary approval, not access restrictions. Prohibited Tools cannot be used and take precedence. Manual Exec and external-path approval rules still apply.</p>
-            <label class="settings-checkbox">
-              <input type="checkbox" :checked="draft.allowMode === 'inherit'"
-                @change="draft.allowMode = draft.allowMode === 'inherit' ? 'explicit' : 'inherit'">
-              <span>{{ draft.section.agent.builtIn ? 'Use default approval rules (no bypass)' : 'Inherit shared approval bypass' }}</span>
-            </label>
-            <SettingsToolSelect label="Approval bypass tools" :tools="tools"
-              :model-value="draft.allowMode === 'inherit' ? draft.section.agent.sharedAllow.join('\n') : draft.allow"
-              :disabled="draft.allowMode === 'inherit'" @update:model-value="draft.allow = $event" />
-            <p v-if="draft.allowMode === 'inherit'" class="settings-description">
-              {{ draft.section.agent.builtIn ? 'Default approval bypass' : 'Shared approval bypass (read-only)' }}:
-              {{ draft.section.agent.sharedAllow.join(', ') || '(none)' }}
-            </p>
-            <p v-else-if="!draft.allow" class="settings-description">No Tools bypass approval through this list. This does not disable Tools.</p>
+            <p class="settings-help">Prohibited Tools are unavailable. Other Tools request authorization for their operations; this list does not grant approval.</p>
             <p v-if="!draft.section.agent.builtIn" class="settings-help">Shared deny (read-only): {{ draft.section.agent.sharedDeny.join(', ') || '(none)' }}. Local settings cannot remove these entries.</p>
             <SettingsToolSelect v-model="draft.deny" :label="draft.section.agent.builtIn ? 'Shared prohibited tools' : 'Additional prohibited tools'"
               :tools="tools" :locked-tools="draft.section.agent.sharedDeniedTools" />

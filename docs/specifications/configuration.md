@@ -1,9 +1,10 @@
 # Configuration Specification
 
 > Status: Stable Authority
-> Contract status: Implemented and Validated
+> Contract status: Implemented; deny-only Tool-policy amendment locally verified
 > Verified: 2026-11-11
 > Authority: Stable Agent configuration contract
+> Accepted amendment: 2026-12-03, [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
 > Implemented amendment: [Agent Management](agent-management.md) owns named-Agent
 > discovery, sparse overrides and subsequent-Turn shared/named Tool policy.
 
@@ -16,6 +17,10 @@ Agent fields, ignoring unknown Agent/default/entry/nested-leaf content rather th
 interpreting it as a legacy form. Recognized invalid values still fail with the
 exact composed field path in `NAMESPACE_INVALID`; other namespaces retain their
 own strict contracts.
+The accepted exception is retired `tools.allow`: reject it explicitly at shared
+or named Tool-policy locations, including startup projection and Settings save;
+never ignore it as unknown Agent content, retain bypass compatibility or
+automatically modify user files.
 
 ## Loading and precedence
 
@@ -47,7 +52,8 @@ Global Agent execution policy precedence is `module default -> agents top-level 
 - Global Agent execution fields are frozen. `agents.defaults`, `agents.list[]`, Agent environment overrides, and Agent caller overrides cannot contain or override them.
 - An explicit internal `RunTurnParams.maxLlmCalls` may override the configured value for that Root Turn. Child Turns still apply the global `agents.maxLlmCallsPerTurn`; Role-level limits and Parent remaining-budget inheritance are not supported.
 - The top-level `runner` namespace and `inTurnMessageMode` are removed with no alias or compatibility path.
-- Tool policy includes only allow and deny; there is no `tools.fs` subtree.
+- Tool policy contains only optional `deny: string[]`; there is no allow field
+  or `tools.fs` subtree. Matching deny hides/disables Tools, not resources.
 - Builtins Environment owns the separate global startup-only `agents.sandbox`
   leaf. Omission is disabled; `read`/`write`/`deny` absolute local path lists and
   enabled state and the `none`/`outbound`/`outbound-and-loopback` network mode
@@ -104,7 +110,8 @@ Global Agent execution policy precedence is `module default -> agents top-level 
   An old global `false` is not silently discarded or interpreted as enabled.
 
 Unknown top-level namespaces, including `runtime` and `host`, are rejected.
-Unknown Agent content is omitted from the applied projection without detection,
+Except for the explicitly rejected retired tools.allow field, unknown Agent
+content is omitted from the applied projection without detection,
 conversion or repair. The raw editing document remains intact. `agents.list[]`
 identity, enablement, description and model are metadata, not capability leaves.
 Global execution fields, shared Tool defaults and named enabled/Tool overrides
@@ -136,9 +143,17 @@ from file-progress order. Connectivity hints may suggest a mirror; local or
 authorization failures must not be mislabeled as connectivity failures.
 Preserve original-error propagation and existing keyword-only fallback decisions.
 
-Tool deny hides matching definitions and remains final at execution. Session permission mode is Runtime state, not configuration. In `manual`, all Exec calls require current-call Approval even when the Tool name is allowed; other allowed tools bypass Approval regardless of Home-relative/external targets, while unmatched Tools require Approval. Missing required Approval fails closed. In `allow_all`, every non-denied registered Tool is automatically authorized, without bypassing independent resource checks. Exact names and `*`/`?` globs are supported; `group:*` is not.
+Tool deny hides matching definitions and remains final at execution. Shared and
+named deny combine; a local empty list cannot clear shared deny. Exact names
+and `*`/`?` globs are supported; `group:*` is not. Session permission mode is
+Runtime state, not configuration. Submitted operation requests follow
+[Approval Lifecycle](approval-lifecycle.md#session-permission-mode), not a
+Tool-name approval-bypass list or automatic entry gate.
 
-Agent Home is the relative path anchor, not a confinement boundary. Approval is current-call only. Canonical/symlink-aware authorization, persistent grants and command patterns remain outside this contract; separately configured sandbox enforcement belongs to [Sandbox Execution](sandbox-execution.md), not Tool approval or configuration loading.
+Agent Home is the relative path anchor, not a confinement boundary. Permission
+covers only the current request. Canonical/symlink-aware authorization,
+persistent grants and configurable command patterns remain outside this
+contract; [Sandbox Execution](sandbox-execution.md) owns separate enforcement.
 
 ## Section editing primitives
 
@@ -155,8 +170,8 @@ shutdown admission after preparation but before file writing starts. The
 configuration layer does not own admission policy or revisions.
 Agent saves preserve sibling overrides, metadata, unsupported raw values and other
 defaults; unchanged edits do not rewrite the document or materialize defaults.
-Omitted allow restores shared inheritance; explicit `[]` replaces inherited allow.
-Shared deny always remains final alongside local deny.
+Shared deny always remains final alongside local deny. Remove allow editors and
+inheritance projections with the field; saves containing it fail explicitly.
 
 Credential changes are explicit keep/replace/clear intents. Omission keeps the raw
 value, including an exact environment reference; credential values cannot be sent
@@ -189,7 +204,9 @@ sparse overrides and reserved/duplicate IDs, model metadata exclusion, Root/Chil
 policy capture and subsequent-Turn saves, no-op persistence, pending-restart
 isolation, Built-in endpoint/model validation, credential references, unknown
 top-level rejection, effective Memory/Context budgets, Tool globs and fresh
-owner-module default composition.
+owner-module default composition. For the accepted amendment, verify explicit
+tools.allow rejection before supported-field projection and on section saves;
+old allow validation is not evidence that deny-only behavior works.
 
 ## Related authority
 

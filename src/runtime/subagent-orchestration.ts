@@ -14,7 +14,7 @@ import type {
 } from '../core/subagent/types.js';
 import type { PreparedSubagentExecution, SubagentExecutor } from '../core/subagent/SubagentExecutor.js';
 import type { ResolvedModel } from '../core/model-resolution/index.js';
-import type { ToolAuthorizationEvaluationPort } from '../core/tools/authorization.js';
+import type { ToolAuthorizationPort } from '../core/tools/authorization.js';
 import type { RootUserAuthorization } from './policy/smart-approval.js';
 import type { ContextFile } from '../core/agent-context/types.js';
 import { Logger } from '../platform/logger/index.js';
@@ -63,7 +63,7 @@ export interface CreateSubagentDelegationPortParams {
     execution: PreparedSubagentExecution,
     model: ResolvedModel,
     parent: ActiveParentTurn,
-  ) => ToolAuthorizationEvaluationPort;
+  ) => ToolAuthorizationPort;
 }
 
 export class SubagentDelegationRejected extends Error {

@@ -12,7 +12,7 @@ import type { ToolAuthorizationMetadata } from '../approval/index.js';
 import type { SessionPermissionMode } from '../approval/index.js';
 import type { HookProjection, ToolProjection } from '../registry/index.js';
 import type { ApplicationToolPolicy, ToolResult } from '../tools/types.js';
-import type { ReviewerUsage, ToolAuthorizationEvaluationPort } from '../tools/authorization.js';
+import type { ReviewerUsage, ToolAuthorizationPort } from '../tools/authorization.js';
 import type { CompactionConfig } from './compaction-config.js';
 
 export type { ToolResult };
@@ -83,7 +83,7 @@ export interface RunParams {
   toolProjection: ToolProjection;
   hookProjection: HookProjection;
   toolPolicy: ApplicationToolPolicy;
-  toolAuthorization?: ToolAuthorizationEvaluationPort;
+  toolAuthorization?: ToolAuthorizationPort;
   /** Approval capability of this caller; requires-approval fails closed when absent. */
   approvalCapability?: CurrentCallApprovalCapability;
   /** Known interaction availability, checked only after Smart review needs user fallback. */

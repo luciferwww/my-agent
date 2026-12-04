@@ -37,6 +37,7 @@ Do not routinely read or search archived Changes, Evidence, Deferred inputs, Res
 
 - [Evidence](evidence/README.md) — dated observations and execution records; non-authoritative
 - [Deferred](deferred/README.md) — frozen future inputs; non-authorizing
+- [Tool-owned authorization research](research/tool-owned-authorization-draft.md) — external-source reference only; accepted design is owned by [ADR-030](decisions/adr-030-tool-owned-authorization.md) and Stable Specifications
 - [Templates](templates/README.md) — ADR, Module Specification, Spike Specification, and Spike Results starting points
 
 ## Authority order

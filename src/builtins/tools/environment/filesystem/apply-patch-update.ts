@@ -7,6 +7,26 @@ export type UpdateFileChunk = {
   isEndOfFile: boolean;
 };
 
+export function formatFileWriteDiff(path: string, before: string, after: string): string {
+  const lines = (content: string) => {
+    if (!content) return [];
+    const result = content.split('\n');
+    if (result.at(-1) === '') result.pop();
+    return result;
+  };
+  const oldLines = lines(before);
+  const newLines = lines(after);
+  return [
+    `--- ${path}`,
+    `+++ ${path}`,
+    `@@ -${oldLines.length ? 1 : 0},${oldLines.length} +${newLines.length ? 1 : 0},${newLines.length} @@`,
+    ...oldLines.map(line => `-${line}`),
+    ...(before && !before.endsWith('\n') ? ['\\ No newline at end of file'] : []),
+    ...newLines.map(line => `+${line}`),
+    ...(after && !after.endsWith('\n') ? ['\\ No newline at end of file'] : []),
+  ].join('\n');
+}
+
 export async function applyUpdateHunk(
   filePath: string,
   chunks: UpdateFileChunk[],

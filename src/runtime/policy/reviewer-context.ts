@@ -17,7 +17,7 @@ export function containsReviewCredentials(value: unknown, agentHome?: string): b
   return Object.entries(value).some(([key, entry]) => {
     if (typeof entry === 'string' && entry.trim()) {
       if (credentialField(key)) return true;
-      if (key === 'path' || key === 'filePath') {
+      if (key === 'path' || key === 'filePath' || key === 'moveTo') {
         const path = entry.replace(/\\/gu, '/');
         if (/(?:^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|credentials(?:\.json)?|id_(?:rsa|dsa|ecdsa|ed25519))(?:\/|$)/iu.test(path)
           || /(?:^|\/)(?:\.ssh|\.aws|\.azure)(?:\/|$)/iu.test(path)) return true;

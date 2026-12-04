@@ -10,6 +10,7 @@ import type {
   TurnInteractionRequest,
 } from '../../core/channel/index.js';
 import type { AgentEvent } from '../../core/runner/index.js';
+import { projectApprovalRequest } from '../../core/channel/index.js';
 import type {
   ContributionSource,
   RegistryStartupDiagnostic,
@@ -314,7 +315,14 @@ function bindInstance(
   instance.interaction.onInteractionResponse((response) => {
     if (ingressGate.active) host.onInteractionResponse(binding, response);
   });
-  instance.bindRuntimeCapabilities?.(host.capabilities);
+  instance.bindRuntimeCapabilities?.(Object.freeze({
+    ...host.capabilities,
+    approvals: Object.freeze({
+      getPending: (sessionId?: string) => host.capabilities.approvals.getPending(sessionId)
+        .filter(request => request.originChannelId === undefined || request.originChannelId === instance.id)
+        .map(projectApprovalRequest),
+    }),
+  }));
   return binding;
 }
 

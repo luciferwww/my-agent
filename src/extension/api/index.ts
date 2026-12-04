@@ -10,6 +10,9 @@ export type {
   ApprovalDecision,
   ApprovalInteractionRequest,
   ApprovalRequest,
+  ApprovalRequestView,
+  ApprovalRequestedEvent,
+  ApprovalClosedEvent,
   Channel,
   ChannelCompletion,
   ChannelInteractionAdapter,
@@ -72,10 +75,33 @@ export {
   projectContentForPresentation,
   projectThinkingText,
 } from '../../core/model-invocation/index.js';
-export type { ToolCall } from '../../core/tools/index.js';
+export {
+  TOOL_AUTHORIZATION_REQUEST_SCHEMA,
+  ToolAuthorizationError,
+} from '../../core/tools/index.js';
+export type {
+  AuthorizationResult,
+  AuthorizationSource,
+  ExecAuthorizationOperation,
+  FileWriteChange,
+  ReadAuthorizationOperation,
+  ReadTarget,
+  Tool,
+  ToolAuthorizationErrorCode,
+  ToolAuthorizationOperation,
+  ToolAuthorizationRequest,
+  ToolCall,
+  ToolCallAuthorizationOperation,
+  ToolDefinition,
+  ToolExecutionContext,
+  ToolExecutionOutput,
+  WebFetchAuthorizationOperation,
+  WriteAuthorizationOperation,
+} from '../../core/tools/index.js';
 export type { ExtensionRegistrationApi } from '../../core/registry/index.js';
 export { createLoadedRuntimeUnit } from '../../runtime/composition/runtime-unit.js';
 export type {
   LoadedRuntimeUnit,
   RuntimeUnitInstance,
 } from '../../runtime/composition/runtime-unit.js';
+export { projectApprovalRequest } from '../../core/channel/index.js';

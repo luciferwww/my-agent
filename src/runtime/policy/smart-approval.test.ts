@@ -1,12 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
+import { join } from 'node:path';
 import type { ModelInvocationRequest, ModelInvocationResponse } from '../../core/model-invocation/index.js';
 import type { ResolvedModel } from '../../core/model-resolution/index.js';
 import type { MessageRecord } from '../../core/session/types.js';
+import type { ValidatedToolAuthorizationCall } from '../../core/tools/authorization.js';
+import { normalizeExecRequest, toExecAuthorizationOperation } from '../../builtins/tools/environment/process/exec-tool.js';
 import { createApplicationToolPolicy } from './tool-approval-policy.js';
 import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './smart-approval.js';
 
 function response(text = '{"allow":true,"reason":"Routine project test"}'): ModelInvocationResponse {
   return { content: [{ type: 'text', text }], toolCalls: [], stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } };
+}
+
+function execCall(input: Record<string, unknown> = {
+  command: 'npm test', env: { NODE_ENV: 'test' },
+}): ValidatedToolAuthorizationCall {
+  const normalized = normalizeExecRequest(input, process.cwd());
+  if ('error' in normalized) throw new Error(normalized.error);
+  return {
+    sessionId: 'child', turnId: 'turn', callId: 'call', executionId: 'execution',
+    toolName: 'exec', unitId: 'builtin-environment', input,
+    operations: [toExecAuthorizationOperation(normalized.request)],
+  };
 }
 
 function fixture(chat = vi.fn<(request: ModelInvocationRequest) => Promise<ModelInvocationResponse>>(async () => response())) {
@@ -22,19 +37,39 @@ function fixture(chat = vi.fn<(request: ModelInvocationRequest) => Promise<Model
   };
   const evaluator = createToolAuthorizationEvaluator({
     model, agentHome: process.cwd(), sandboxEnabled: true, resourceConstraints: { network: 'none' },
-    policy: createApplicationToolPolicy({ allow: ['exec'], deny: [] }),
-    currentTask: 'Run the focused tests', child: true, hasApprovalCapability: false,
+    policy: createApplicationToolPolicy({ deny: [] }),
+    currentTask: 'Run the focused tests', child: true,
     getMode: () => mode, getUserAuthorization: user.get,
     sessionManager: { getMessages: () => history, getAsyncToolRecords: () => [] },
   });
-  const call = {
-    sessionId: 'child', turnId: 'turn', callId: 'call', toolName: 'exec',
-    unitId: 'builtin-environment', input: { command: 'npm test', env: { NODE_ENV: 'test' } },
-  };
+  const call = execCall();
   return { evaluator, call, chat, model, user, history, changeMode: () => { mode = { ...mode, changedAt: 1 }; } };
 }
 
 describe('bound Smart Reviewer', () => {
+  it('reviews a mixed group once and never releases it using a matching Exec subset', async () => {
+    const f = fixture();
+    const call = execCall({
+      command: process.platform === 'win32' ? 'powershell -NoProfile -Command "Get-Location"' : 'pwd',
+    });
+    expect(await f.evaluator.evaluate(call, new AbortController().signal))
+      .toMatchObject({ kind: 'allow', authorization: { source: 'smart_rule' } });
+    const operations: ValidatedToolAuthorizationCall['operations'] = [
+      ...call.operations,
+      { action: 'read', targets: [{ type: 'file', path: join(process.cwd(), 'one.txt') }] },
+      { action: 'write', files: [{ operation: 'edit', path: join(process.cwd(), 'two.txt'), diff: 'complete preview' }] },
+      { action: 'webfetch', url: 'https://example.test/data' },
+    ];
+    expect(await f.evaluator.evaluate({ ...call, operations }, new AbortController().signal))
+      .toMatchObject({ kind: 'allow', authorization: { source: 'smart_reviewer' } });
+    expect(f.chat).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(f.chat.mock.calls[0]![0].messages[0]!.content)).operations).toEqual(operations);
+    expect(await f.evaluator.evaluate({
+      ...call, operations: [...operations, { action: 'tool_call', input: call.input }],
+    }, new AbortController().signal)).toMatchObject({ kind: 'requires_approval' });
+    expect(f.chat).toHaveBeenCalledOnce();
+  });
+
   it('does not send known credential values or required sensitive current context', async () => {
     const f = fixture();
     const marker = 'synthetic-credential-value';
@@ -42,9 +77,16 @@ describe('bound Smart Reviewer', () => {
       { command: 'npm test', env: { API_TOKEN: marker } },
       { command: `API_TOKEN=${marker} npm test` },
     ]) {
-      expect(await f.evaluator.evaluate({ ...f.call, input }, new AbortController().signal))
+      expect(await f.evaluator.evaluate(execCall(input), new AbortController().signal))
         .toMatchObject({ kind: 'not_allowed' });
     }
+    expect(await f.evaluator.evaluate({
+      ...f.call,
+      operations: [{ action: 'write', files: [{
+        operation: 'edit', path: join(process.cwd(), 'ordinary.txt'),
+        moveTo: join(process.cwd(), '.env'), diff: marker,
+      }] }],
+    }, new AbortController().signal)).toMatchObject({ kind: 'not_allowed' });
     f.user.append(`Authorization: Bearer ${marker}`);
     expect(await f.evaluator.evaluate(f.call, new AbortController().signal))
       .toMatchObject({ kind: 'not_allowed' });
@@ -103,6 +145,7 @@ describe('bound Smart Reviewer', () => {
     expect(context.userAuthorization).toMatchObject({ origin: 'user', request: 'Fix the project issue' });
     expect(context.currentTask).toEqual({ origin: 'agent', input: 'Run the focused tests' });
     expect(context.invocation.input).toEqual(f.call.input);
+    expect(context.operations).toEqual(f.call.operations);
     expect(f.evaluator.getReviewerUsage()).toEqual({ calls: 1, unknownUsageCalls: 0, usage: { inputTokens: 10, outputTokens: 2 } });
   });
 
@@ -112,8 +155,8 @@ describe('bound Smart Reviewer', () => {
     const mode = { sessionId: 'root', mode: 'smart' as const, changedAt: 0 };
     const evaluator = createToolAuthorizationEvaluator({
       model, agentHome: process.cwd(), sandboxEnabled: true, resourceConstraints: {},
-      policy: createApplicationToolPolicy({ allow: [], deny: [] }), currentTask: 'test', child: false,
-      hasApprovalCapability: true, getMode: () => mode,
+      policy: createApplicationToolPolicy({ deny: [] }), currentTask: 'test', child: false,
+      getMode: () => mode,
       getUserAuthorization: f.user.get, sessionManager: { getMessages: () => [], getAsyncToolRecords: () => [] },
     });
     await evaluator.evaluate(f.call, new AbortController().signal);

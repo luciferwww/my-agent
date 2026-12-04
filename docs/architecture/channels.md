@@ -175,10 +175,11 @@ operations without exposing Transcript internals. Channel model selection
 consumes the Catalog for presentation and early checks, but Model Resolution
 remains the final authority.
 
-`approvals.getPending(sessionId?)` reads detached canonical pending requests,
-globally or by exact Session ID. Channels filter using local side-effect-free
-acceptance logic; Runtime does not create per-Channel query wrappers. Both
-Origin Channel and Origin Client source fields are preserved. Shared Session
+`approvals.getPending(sessionId?)` reads detached public pending views, globally
+or by exact audience Session ID. Runtime wraps each Channel binding to filter
+Origin eligibility before applying the shared whitelist projection.
+`projectApprovalRequest()` is the common SDK projection helper; neither Origin
+fields nor the original Tool input are public view fields. Shared Session
 entries are unchanged; Session indicators and refresh cycles are Client UX.
 
 ## 4. Canonical contracts
@@ -195,18 +196,21 @@ owns the stable contract.
 
 ## 5. Approval and interaction lifecycle
 
-`TurnInteractionManager` is the Runtime-owned in-memory Promise bus. Requests
-carry canonical `callId`, Session/Turn correlation, and optional Runtime-supplied
-Origin Channel/Client IDs. Runtime targets an existing Origin Channel only;
-absent one, all Channels are candidates. The interaction adapter is required;
+`TurnInteractionManager` is the Runtime-owned in-memory Promise bus. Each
+request has an independent ID, `callId`, `executionId` and Session/Turn
+correlation; one Tool execution may have multiple pending requests. Runtime
+retains Origin Channel/Client IDs internally. An Origin Channel ID targets only
+that binding; without one, all Channels are candidates. The interaction adapter is required;
 unsupported Channels explicitly return unavailable. Each Channel decides
 whether it can make a request actionable, and at least one must accept.
 Response ingress preserves the source binding for Runtime validation.
 
 Origin Client is not a Runtime eligibility or disconnect-settlement condition.
-The dedicated unavailable callback chain is removed. Every settlement sends
-closure, including user Allow/Deny and Session elevation to `allow_all`.
-Channels clean existing presentations by Approval ID even if currently unable
+The dedicated unavailable callback chain is removed. Human choices and Session
+elevation to `allow_all` are candidates, not final authorization. Runtime
+revalidates and journals the result before completion. Only requests actually
+delivered to a human Channel emit closure, carrying request ID and native result.
+Channels clean existing presentations by that ID even if currently unable
 to accept new requests. [Approval Lifecycle](../specifications/approval-lifecycle.md)
 owns settlement and failure semantics.
 
@@ -274,8 +278,13 @@ exception because the Turn is waiting for that decision. Ctrl+C continues to
 delegate active/queued Abort through Runtime capabilities before the existing
 double-press Channel close path; process exit policy remains Host-owned.
 
-`/permission manual` and `/permission allow_all` change the current Session
-mode. Allow All requires an explicit confirmation after a warning about Shell,
+Approval intake is concurrent, while prompts are FIFO. Answered request IDs
+remain correlated until their own closure; closing one never answers or closes
+another request.
+
+`/permission manual`, `/permission smart` and `/permission allow_all` change
+the current Session mode. Smart and Allow All require the actually applied
+Sandbox to be enabled. Allow All requires confirmation after a warning about Shell,
 external filesystem, integrity, and disconnect behavior.
 
 ## 7. WebSocket Channel
@@ -318,7 +327,7 @@ server-issued `sessionId`, and authoritative permission state after the
 creating connection has joined its audience. Strict
 Strict `get_session_permission_mode` and `set_session_permission_mode` messages
 use `sessionId`; the setter additionally requires
-`mode: 'manual' | 'allow_all'`.
+`mode: 'manual' | 'smart' | 'allow_all'`.
 Successful queries and changes produce `session_permission_mode_changed`, and
 changes are broadcast to the connected audience observing that Session.
 Runtime capabilities keep these concerns separate: `chatSessions` contains
@@ -468,15 +477,17 @@ Channel may decide the same request. Disconnect only cleans transport/audience
 state and leaves Runtime pending requests intact.
 
 `get_session_approvals { requestId, sessionId? }` returns
-`session_approvals { requestId, sessionId?, approvals }`, preserving both origin
-fields. Errors use a correlated `session_approvals_error`. Supplied Session
+`session_approvals { requestId, sessionId?, approvals }`, using the same public
+views as live delivery, without Origin fields or original Tool input. Errors use a correlated `session_approvals_error`. Supplied Session
 validation precedes a synchronous snapshot read/send. Realtime
 `approval_requested` retains existing Session audience routing.
-`approval_closed` carries Session, Turn, and `callId` correlation, covers every
-outcome, and broadcasts to all bound Clients so queried but unopened Sessions
-also receive closure. User approval maps its reason to `user`; Session policy
-approval maps to `session_allow_all`. No additional canonical Channel registry
-or notification subsystem is introduced.
+`approval_closed` contains only `type`, request `id` and native `result`, and
+broadcasts to all bound Clients so queried but unopened Sessions also receive
+closure. Clients retain per-request correlation and multiple requests per Tool;
+a Tool terminal never fabricates an approval result or replaces its original
+input. User approval uses source `user`; Session policy approval uses
+`session_allow_all`. No additional canonical Channel registry or notification
+subsystem is introduced.
 
 For the queued terminal event
 whose canonical `AgentEvent` has no Session ID, the Channel resolves the

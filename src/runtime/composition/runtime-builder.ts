@@ -56,6 +56,7 @@ import {
 import { SubagentExecutor } from '../../core/subagent/SubagentExecutor.js';
 import { createApplicationToolPolicy } from '../policy/tool-approval-policy.js';
 import { createToolAuthorizationEvaluator } from '../policy/smart-approval.js';
+import { createToolAuthorizationPort } from '../policy/tool-authorization.js';
 import { createBuiltinLlmProviderUnit } from '../../builtins/providers/builtin/index.js';
 import { createMemoryToolsContribution } from '../../builtins/tools/memory/index.js';
 import { createTaskToolContribution } from '../../builtins/tools/task/index.js';
@@ -764,7 +765,6 @@ async function assembleLoadedRuntimeUnits(params: {
     agentHome: options.agentHome,
     resolveToolPolicy: (profile, canSpawn) => {
       return createApplicationToolPolicy({
-        allow: [...profile.tools?.allow ?? []],
         deny: [...profile.tools?.deny ?? [], ...canSpawn ? [] : ['task']],
       });
     },
@@ -782,14 +782,21 @@ async function assembleLoadedRuntimeUnits(params: {
       .filter(entry => names.includes(entry.name)),
     executor,
     createToolAuthorization: (execution, model, parent) => {
-      if (!parent.getPermissionState) throw new Error('Parent permission binding is unavailable.');
-      return createToolAuthorizationEvaluator({
+      if (!parent.getPermissionState || !parent.approvalCapability) {
+        throw new Error('Parent permission binding is unavailable.');
+      }
+      const evaluator = createToolAuthorizationEvaluator({
         model, policy: execution.toolPolicy, agentHome: resources.agentHome,
         sandboxEnabled: resources.appConfig.agents.sandbox?.enabled === true,
         resourceConstraints: resources.appConfig.agents.sandbox,
         sessionManager: resources.sessionManager, currentTask: execution.message, child: true,
-        hasApprovalCapability: true, getMode: parent.getPermissionState,
+        getMode: parent.getPermissionState,
         getUserAuthorization: () => parent.getUserAuthorization?.(),
+      });
+      return createToolAuthorizationPort({
+        evaluator, approval: parent.approvalCapability,
+        canRequestApproval: () => parent.canRequestToolApproval?.() ?? true,
+        sessionManager: resources.sessionManager,
       });
     },
     onEvent: params.onAgentEvent,

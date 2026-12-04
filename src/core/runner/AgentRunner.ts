@@ -34,6 +34,7 @@ import type {
   ToolResultOutcome,
 } from '../tools/types.js';
 import type { ResolvedTool } from '../registry/index.js';
+import { ToolAuthorizationError } from '../tools/operation-authorization.js';
 import { renderHostTaskCompletion } from '../model-invocation/index.js';
 import {
   DEFAULT_COMPACTION_CONFIG,
@@ -97,7 +98,6 @@ interface AcceptedToolAdmission {
   readonly toolUse: ToolCall;
   readonly executionId: string;
   readonly effectiveInput: Record<string, unknown>;
-  readonly authorization?: import('../approval/index.js').ToolAuthorizationMetadata;
 }
 
 type ToolAdmission = ImmediateToolAdmission | AcceptedToolAdmission;
@@ -767,7 +767,6 @@ export class AgentRunner {
                   executionId: admission.executionId,
                   name: admission.toolUse.name,
                   input: admission.effectiveInput,
-                  ...(admission.authorization === undefined ? {} : { authorization: admission.authorization }),
                 });
                 return;
               }
@@ -1538,113 +1537,8 @@ export class AgentRunner {
       kind: 'immediate', toolUse, effectiveInput, implementationStarted: false,
       result: this.canonicalToolResult(toolUse.callId, outcome, content),
     });
-    let authorization: import('../approval/index.js').ToolAuthorizationMetadata | undefined;
-    while (!authorization) {
-      if (turnSignal.aborted) return rejected('not_executed', 'Turn was aborted before Tool authorization.');
-      if (params.toolPolicy.isDenied(toolUse.name)) return rejected('denied', `Tool "${toolUse.name}" is denied by Application policy.`);
-      let assessment: import('../tools/authorization.js').ToolAuthorizationAssessment;
-      try {
-        if (params.toolAuthorization) {
-          assessment = await params.toolAuthorization.evaluate({
-            sessionId: params.sessionId, turnId: params.turnId, callId: toolUse.callId,
-            toolName: toolUse.name, unitId: resolvedTool.unitId, input: effectiveInput,
-          }, turnSignal);
-        } else {
-          const mode = params.getSessionPermissionMode?.() ?? 'manual';
-          if (mode === 'smart') return rejected('failed', 'Smart authorization capability is unavailable.');
-          const decision = params.toolPolicy.decide(toolUse.name, effectiveInput, params.approvalCapability !== undefined, mode);
-          const isCurrent = () => (params.getSessionPermissionMode?.() ?? 'manual') === mode;
-          assessment = decision === 'allow'
-            ? { kind: 'allow', authorization: { source: mode === 'allow_all' ? 'session_allow_all' : 'tool_policy' }, isCurrent }
-            : decision === 'requires_approval'
-              ? { kind: 'requires_approval', isCurrent }
-              : { kind: 'blocked', outcome: 'denied', reason: `Tool "${toolUse.name}" is denied by Application policy.`, isCurrent };
-        }
-      } catch (error) {
-        const aborted = this.isAbortError(error, turnSignal);
-        if (!aborted) logger.error('Tool authorization failed', { sessionId: params.sessionId, turnId: params.turnId, toolName: toolUse.name });
-        return rejected(aborted ? 'aborted' : 'failed', aborted ? 'Turn was aborted during authorization.' : 'Tool authorization failed.');
-      }
-      if (turnSignal.aborted) return rejected('not_executed', 'Turn was aborted during authorization.');
-      if (!assessment.isCurrent()) continue;
-      if (assessment.kind === 'blocked') return rejected(assessment.outcome, assessment.reason);
-      if (assessment.kind === 'allow') {
-        authorization = assessment.authorization;
-        break;
-      }
-      let approvalReason: string | undefined;
-      if (assessment.kind === 'review_failed' || assessment.kind === 'not_allowed') {
-        approvalReason = assessment.kind === 'review_failed' ? assessment.message : assessment.reason;
-        logger.info('Smart authorization needs user decision', {
-          sessionId: params.sessionId, turnId: params.turnId, callId: toolUse.callId, outcome: assessment.kind,
-        });
-        if (!params.approvalCapability || params.canRequestToolApproval?.() === false) {
-          return rejected(assessment.kind === 'review_failed' ? 'failed' : 'not_executed', approvalReason);
-        }
-      }
-      if (!params.approvalCapability) return rejected('unavailable', 'Tool requires user approval but no capability is available.');
-      try {
-        const approval = await params.approvalCapability!.request({
-          callId: toolUse.callId,
-          toolName: toolUse.name,
-          input: effectiveInput,
-          sessionId: params.sessionId,
-          turnId: params.turnId,
-          ...(approvalReason === undefined ? {} : { reason: approvalReason }),
-        }, turnSignal);
-        if (approval.outcome !== 'approved') {
-          const outcome: ToolResultOutcome = approval.outcome === 'aborted'
-            ? 'aborted'
-            : approval.outcome === 'unavailable'
-              ? 'unavailable'
-              : approval.outcome === 'failed'
-                ? 'failed'
-                : 'denied';
-          const reason = approval.outcome === 'failed'
-            ? approval.message
-            : approval.reason;
-          if (approval.outcome === 'unavailable'
-            && (assessment.kind === 'not_allowed' || assessment.kind === 'review_failed')) {
-            const reviewReason = assessment.kind === 'review_failed' ? assessment.message : assessment.reason;
-            return rejected(
-              assessment.kind === 'review_failed' ? 'failed' : 'not_executed',
-              `${reviewReason}\nUser approval unavailable: ${reason}.`,
-            );
-          }
-          return {
-            kind: 'immediate',
-            toolUse,
-            result: this.canonicalToolResult(
-              toolUse.callId,
-              outcome,
-              `Tool approval ${approval.outcome}: ${reason}.`,
-            ),
-            effectiveInput,
-            implementationStarted: false,
-          };
-        }
-        if ('source' in approval && approval.source === 'session_allow_all') {
-          if ((params.getSessionPermissionMode?.() ?? 'manual') !== 'allow_all') continue;
-          authorization = { source: 'session_allow_all' };
-        } else {
-          authorization = { source: 'user' };
-        }
-      } catch (error) {
-        const outcome: ToolResultOutcome = this.isAbortError(error, turnSignal)
-          ? 'aborted'
-          : 'failed';
-        return {
-          kind: 'immediate',
-          toolUse,
-          result: this.canonicalToolResult(
-            toolUse.callId,
-            outcome,
-            `Tool approval failed: ${error instanceof Error ? error.message : String(error)}`,
-          ),
-          effectiveInput,
-          implementationStarted: false,
-        };
-      }
+    if (params.toolPolicy.isDenied(toolUse.name)) {
+      return rejected('denied', `Tool "${toolUse.name}" is denied by Application policy.`);
     }
 
     if (turnSignal.aborted) {
@@ -1668,19 +1562,28 @@ export class AgentRunner {
         unitId: resolvedTool.unitId,
         input: effectiveInput,
         execute: resolvedTool.execute,
-        authorization,
       }, {
         sessionId: params.sessionId,
         turnId: params.turnId,
         subagentDepth: params.subagentDepth ?? 0,
         signal: turnSignal,
+        authorize: (request, executionId, signal) => {
+          if (!params.toolAuthorization) {
+            return Promise.reject(new ToolAuthorizationError(
+              randomUUID(), 'approval_unavailable', 'Tool authorization capability is unavailable.',
+            ));
+          }
+          return params.toolAuthorization.authorize({
+            sessionId: params.sessionId, turnId: params.turnId, callId: toolUse.callId,
+            executionId, toolName: toolUse.name, unitId: resolvedTool.unitId, input: effectiveInput,
+          }, request, signal);
+        },
       });
       return {
         kind: 'accepted',
         toolUse,
         executionId: receipt.executionId,
         effectiveInput,
-        authorization,
       };
     } catch (error) {
       if (!(error instanceof ToolExecutionUnavailableError)) throw error;

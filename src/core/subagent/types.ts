@@ -19,8 +19,6 @@ export interface SubagentProfile {
   /** Explicit Parent-reference inheritance or a native Model Reference. */
   readonly model: 'inherit' | ModelReference;
   readonly tools?: {
-    /** Approval bypass, not exclusive Tool availability. */
-    readonly allow?: readonly string[];
     /** Denied Tools are unavailable; deny takes precedence. */
     readonly deny?: readonly string[];
   };

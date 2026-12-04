@@ -1,9 +1,10 @@
 # Channel Specification
 
 > Status: Stable Authority
-> Contract status: Implemented and Validated
+> Contract status: Implemented; tool-owned Approval protocol locally verified
 > Verified: 2026-11-18
 > Authority: Stable Channel contract
+> Accepted amendment: 2026-12-03, [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
 
 ## Scope
 
@@ -283,6 +284,48 @@ call facts are not guessed. Adjacent Tools in the same group share a wrapper
 without moving text or Thinking, and explicit group expansion survives History
 refresh and terminal takeover.
 
+### Approval protocol
+
+The following protocol is implemented and locally verified. Shared operations and
+results are defined by [Tools and Hooks](tools-and-hooks.md#tool-authorization-evaluation);
+[Approval Lifecycle](approval-lifecycle.md) owns evaluation and final settlement.
+Realtime requests and pending queries use the same public view:
+
+```ts
+interface ApprovalRequestView {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly callId: string;
+  readonly executionId: string;
+  readonly toolName: string;
+  readonly operations: readonly ToolAuthorizationOperation[];
+  readonly summary: string;
+  readonly reason?: string;
+}
+
+type ApprovalRequestedEvent =
+  & { readonly type: 'approval_requested' }
+  & ApprovalRequestView;
+
+interface ApprovalClosedEvent {
+  readonly type: 'approval_closed';
+  readonly id: string;
+  readonly result: AuthorizationResult;
+}
+```
+
+Runtime generates summary from the operation snapshot; future localization must
+load text from resources rather than add language-specific branches. Optional reason
+explains Smart human fallback. Tools supply neither. Human and Smart use the
+same complete facts; prose is not an input parser or source of permission.
+Do not silently remove material facts to approve an operation.
+
+Origin routing stays Host-internal. Do not serialize internal pending objects
+or duplicate effective Tool input at the top of resource requests; tool_call
+contains its own input. Host checks real execution owner, audience and response
+provenance. Clients respond by ID and Allow/Deny, never replacement operations.
+
 Root-addressed pending approvals use the actual Child turnId/callId and
 delegation links to update their nested Tool status. Approval actions appear only
 in a non-modal deck above the composer, independently of whether the nested card
@@ -293,12 +336,38 @@ advances the deck without reactivating historical requests; an empty deck is
 hidden and disconnected actions are disabled. Submissions still use approvalId
 and the existing Channel authority.
 
+The conversation does not render separate Approval cards. Tool cards retain their
+original input, result and execution status, with a lightweight pending marker.
+The deck title is `Approval required`; customized actions list operations rather
+than raw JSON or Tool-name-specific formatting. Actions without a custom display,
+including `tool_call`, retain the generic Tool name, summary and operation JSON.
+File paths and URLs use code
+text, grouped changes retain every create/write/move/delete entry, and directory
+reads distinguish entries from contents and preserve recursive scope. Exec shows
+the complete command in a standalone wrapping code block, without a prose prefix
+or list marker, not just its first segment. Full operation JSON, including
+diffs and Exec parameters, plus Tool name and request ID, are available under
+initially collapsed `Details`; selecting another request starts collapsed again.
+Confirmation reasons remain visible without opening details. `moveTo` describes
+file moves only; clients do not infer directory moves from paths or commands.
+
 Approval requests and realtime `approval_requested` messages may carry optional
 nonempty plain-text `reason`, explaining why Smart requires human confirmation.
 The WebSocket client shows it in the existing approval deck and preserves it
-when refreshing pending requests. Missing `reason` leaves the existing display
-unchanged. This request explanation is distinct from the settlement `reason`
-in `approval_closed`, never grants permission, and is not added to history.
+when refreshing pending requests. Missing `reason` leaves the display
+unchanged. It is not a result discriminator, permission or history field;
+closure carries the shared result, not a parallel settlement reason.
+
+A Tool use/execution may own multiple requests. Keep pending and presentation
+correlation by request ID, including after canonical pending deletion. Do not
+replace original Tool input with approval facts, retain only one request per
+execution, or infer execution completion from executionId. Unknown closure IDs do not
+clear other entries; changed availability does not prevent matching-ID closure.
+
+CLI must accept/retain concurrent requests and prompt in arrival order, with
+one input focus and a count; it must not interrupt current input or reject a
+new request merely because another prompt is active. Display order is not a Runtime authorization
+queue or an execution dependency that Tools may rely on.
 
 The CLI's bounded recent-history view renders local messages only; it does not
 discard the retained source facts from the History API.
@@ -306,26 +375,32 @@ The CLI does not use a routed Child run_start/run_end to lock or unlock Root
 input, or to display a Root Model-call-limit notice.
 
 The shared capabilities also expose
-`approvals.getPending(sessionId?): readonly ApprovalRequest[]`. Omission returns
-Runtime-global pending state; Channels filter with their own side-effect-free
-acceptance logic. Requests carry Runtime-supplied optional `originChannelId`
-and `originClientId`. Runtime response ingress retains the actual source
-binding and validates Origin Channel scope. `onInteractionUnavailable` and its
+`approvals.getPending(sessionId?): readonly ApprovalRequestView[]`. Omission
+queries Runtime-global pending scope, subject to the binding's Origin eligibility;
+Runtime enforces that routing before public projection. Channels reuse their
+side-effect-free presentation acceptance logic. Runtime response ingress retains
+the actual source binding and validates Origin Channel scope. `onInteractionUnavailable` and its
 Client-disconnect settlement forwarding no longer exist. Shared Session entries
 are unchanged; Client polling/caching is not a Runtime capability contract.
 
-Request delivery returns `accepted` or `unavailable`; closure accepts the full
-`ApprovalResult`, including user choices. A changed acceptance state must not
+Request delivery returns `accepted` or `unavailable`; closure carries the shared
+AuthorizationResult, including user choices. A changed acceptance state must not
 prevent clearing an existing presentation. [Approval Lifecycle](approval-lifecycle.md)
 owns the detailed delivery, query, and settlement rules.
 
-Interaction adapters may expose
-`canAcceptApproval(request: Pick<ApprovalRequest, 'originChannelId'>): boolean`.
-It reuses the adapter's current acceptance predicate without prompting,
-delivering or creating pending state. Runtime preserves it on the narrow
-binding and checks eligible targets only when Smart needs user fallback,
+Interaction adapters may expose a side-effect-free approval-acceptance predicate
+without prompting, delivering or creating pending state. Runtime preserves it
+on the narrow binding, applies internal Origin eligibility and checks targets
+only when Smart needs user fallback,
 not before Model review. CLI and WebSocket implement it; absence means
 unknown availability, so actual delivery remains authoritative.
+
+Reconnect uses the same pending view. A snapshot omission means only no longer
+pending; it does not prove Allow/Deny. Preserve query/connection ordering so
+an older query cannot replace newer connection state. Add no durable closed
+cache, settlement replay, cross-process continuation or new query service.
+
+### Other ingress and presentation
 
 Channel input may include a raw message-level reasoning preference containing
 only `thinking` and `effort`. Channel and Runtime both reject unknown fields,
@@ -421,7 +496,7 @@ environment fields.
 | Tool / mode | Title |
 |---|---|
 | `read_file` | `Read <filename>`, optionally followed by a range |
-| `list_dir` | `List <directory name>` |
+| `list_dir` | `List directory <directory name>` |
 | `file_search` | `Find files matching "<query>"` |
 | `grep_search` | `Search for "<query>"` |
 | `write_file` | `Write <filename>`, without inferring creation versus replacement |

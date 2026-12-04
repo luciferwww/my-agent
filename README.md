@@ -17,7 +17,7 @@ building Provider, Tool, Channel, Session, and lifecycle boundaries.
 - Load Agent Context files and optional local semantic Memory.
 - Delegate bounded work to configured subagents.
 - Accept steering messages while a Turn is running.
-- Apply Tool allow/deny policy and per-Session `manual` or `allow_all`
+- Apply Tool deny policy and per-Session `manual`, `smart`, or `allow_all`
   permission modes.
 - Load additional Providers and Channels through Extensions.
 
@@ -188,7 +188,7 @@ Useful CLI commands include:
 /session delete
 
 /permission
-/permission manual|allow_all
+/permission manual|smart|allow_all
 
 /reasoning
 /thinking
@@ -248,7 +248,6 @@ Common global settings:
   "agents": {
     "defaults": {
       "tools": {
-        "allow": ["read_file", "file_search"],
         "deny": ["exec"]
       },
       "memory": {
@@ -275,8 +274,12 @@ Allow All.
 
 | Session mode | Behavior |
 |---|---|
-| `manual` | Exec and structured filesystem targets outside Agent Home require current-call Approval even when statically allowed. Other allowed Tools run directly; unmatched Tools request Approval. |
-| `allow_all` | Every registered Tool not matched by `tools.deny` runs without current-call Approval. The mode remains active for the live Session after client disconnect. |
+| `manual` | Tools run after validation and deny checks, and explicitly request authorization before protected operations. Every submitted request requires human Approval. |
+| `smart` | Whole operation groups use finite rules or one independent Reviewer for exec/read/write/webfetch; non-release falls back to human Approval when available. Opaque tool_call requests require human Approval. |
+| `allow_all` | Submitted requests are authorized without per-request review; Tool deny, cancellation and resource checks still apply. |
+
+`tools.allow` has been removed. Legacy configuration fails explicitly and must
+be edited manually; Tool availability is not operation authorization.
 
 Allow All is process-local. It is reset by Runtime restart, Session
 archive/delete, fork, or unarchive. It is not written to configuration,

@@ -18,7 +18,7 @@
 | Exec/Process | `exec`, `process` | Independently enabled by Environment contribution options |
 | Memory | `memory_search`, `memory_get`, `memory_write` | Memory manager and Unit are created; behavior belongs to [Memory](memory.md) |
 | Subagent | `task` | Subagent Tool Unit is created; orchestration belongs to [Runtime](runtime.md) |
-| Skills | `skill` | Runtime registers one Home-bound loading Tool; normal visibility, policy and approval apply |
+| Skills | `skill` | Runtime registers one Home-bound loading Tool; normal visibility, deny and Turn authority apply |
 
 The default Runtime builder enables web, Exec, and Process, while explicit Unit options remain the publication control. All Builtins enter the same portable Tool Registry path described by [Tool Contract and Policy](tools.md); this page does not redefine generic validation, policy, approval, or Hook semantics.
 
@@ -36,9 +36,17 @@ Filesystem and Search factories receive `agentHome`. Relative structured paths r
 
 `resolveEnvironmentPath()` returns the resolved Agent Home, absolute target, and display path. Display paths use forward slashes: paths inside Agent Home are relative (`.` for the root), while external targets are absolute. The helper resolves paths but does not authorize them or reject external targets.
 
-After Hook transformation and schema validation, Application Tool Policy applies final Tool-name deny, mandatory manual Exec approval, then normal allow/current-call Approval rules. Home-relative and external targets have the same approval rules. In `allow_all`, every non-denied Tool is automatically authorized; resource checks still run at execution.
+After Hook transformation and schema validation, Tool Policy applies final Tool-name deny. Tools then request concrete operations through their execution context; there is no automatic call-entry Approval or `tools.allow` bypass. Manual mode sends each request to a human; Smart evaluates complete exec/read/write/webfetch groups, while opaque `tool_call` requests go to a human. In `allow_all`, requests are automatically approved; resource checks still run at execution.
 
-Current-call Approval is call-scoped and origin-bound; `allow_all` is broader but remains process-local to the live root Session. Neither creates a persistent resource grant. Agent Home remains a path anchor, not a permission tier. With Sandbox disabled, allowed file operations use host permissions even outside Home; the old extra external-target approval is removed.
+Approval is request-scoped and origin-bound; one Tool execution may submit multiple independent requests. `allow_all` is broader but remains process-local to the live root Session. Neither creates a persistent resource grant. Agent Home remains a path anchor, not a permission tier. With Sandbox disabled, approved file operations use host permissions even outside Home.
+
+Read/search requests use file or directory scopes; a file remains the minimum
+unit regardless of returned line ranges. Write/edit submit whole-file changes.
+Patch prepares an ordered read-only plan, requests its complete write group
+once, then commits the prepared bytes without adding rollback. WebFetch requests
+each new GET URL before access, including redirect targets; authorization waits
+do not consume its network budget. No formal request is added merely to wrap
+`skill`, `task`, Memory or Process.
 
 With Sandbox enabled, seven file/search tools use one Builtins-owned software policy:
 explicit System32/Node/Bootstrap/manifest/Linux npm reads plus user read/write/deny.
@@ -98,7 +106,7 @@ background?: boolean
 
 Only `string:string` environment entries are accepted. Host-direct execution merges them over string-valued `process.env` entries and uses `cmd.exe /d /s /c` on Windows or `/bin/sh -c` on Unix; `shell` is false. Unix managed commands use detached process groups. Enabled sandbox execution uses a minimal trusted bootstrap environment and applies validated nonreserved caller entries only to the actual command.
 
-Exec is always blocked by an effective Tool-name deny. In `manual` Session mode every Exec call requires current-call Approval, even when `tools.allow` matches, and fails closed when Approval is unavailable. In `allow_all`, non-denied Exec calls are automatically authorized. The full validated input, including the exact command, is the current-call Approval subject. `cwd` is execution context, not confinement, and policy does not infer command effects from either command text or `cwd`. Neither approval mode verifies the executable selected by the Shell or provides process, filesystem, or network isolation.
+Exec is always blocked by an effective Tool-name deny. Before spawn it submits the normalized command, absolute `cwd`, environment overrides and foreground/background/yield facts as one `exec` operation. Manual requires human Approval and fails closed when unavailable; Smart uses finite complete-match rules or the shared Reviewer with human fallback; `allow_all` approves the request. `cwd` is execution context, not confinement. An approved request does not verify the executable selected by the Shell or provide process, filesystem, or network isolation.
 
 | Mode | Selection | Behavior |
 |---|---|---|

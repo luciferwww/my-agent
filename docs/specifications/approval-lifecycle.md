@@ -1,88 +1,92 @@
 # Approval Lifecycle Specification
 
 > Status: Stable Authority
-> Contract status: Implemented
-> Accepted: 2026-11-30
-> Validation status: Controlled engineering, finite Reviewer semantics and bounded Windows/WebSocket Root owner validation accepted
+> Contract status: Implemented; tool-owned authorization locally verified
+> Accepted: 2026-12-03
+> Validation status: New-operation lifecycle and protocol locally verified; real Reviewer and owner validation remain bounded to prior evidence
 > Authority: Stable approval lifecycle contract
+> Decision: [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
 
-This document owns the implemented authorization contract. Accepted validation
-is bounded; it does not establish universal Model safety or certify every
-platform, mode combination or caller.
+This document owns the authorization behavior. The amendment is implemented and
+locally verified, without claiming new-action real Reviewer quality or owner
+acceptance. Accepted validation never establishes universal Model safety.
 
 ## Scope
 
-This contract defines execution-time Tool authorization and current-call user
+This contract defines Tool-submitted operation authorization and current-request user
 approval scoped to an existing Origin
 Channel, or delivered to all candidate Channels when no Origin Channel exists.
-It covers manual/Smart/Allow All modes, user decision, Turn Abort, Shutdown,
-delivery failure and live Session policy. Origin Client is source context, not Runtime
+It covers manual/Smart/Allow All modes, user decision, execution lifetime, Abort,
+Shutdown, delivery failure and live Session policy. Origin Client is source context, not Runtime
 decision authority or a disconnect-settlement condition. It does not define
 Automation scheduling, persistent authorization, approval expiry, retry, or
 cross-process recovery.
 
 ## Result contract
 
-This result and the delivery/pending contracts govern actual user approval,
-not automatic Tool-policy, rule or Reviewer authorizations.
+The shared `AuthorizationResult`, `AuthorizationSource`,
+`ToolAuthorizationErrorCode` and native `ToolAuthorizationError` are defined
+once in [Tools and Hooks](tools-and-hooks.md#tool-authorization-evaluation).
+Automatic and human decisions use that same result. `code` is the sole
+discriminator; add no parallel outcome/category/reason hierarchy.
 
-```ts
-type ApprovalResult =
-  | { outcome: 'approved' }
-  | { outcome: 'approved'; source: 'session_allow_all' }
-  | { outcome: 'denied'; reason: 'user' | 'user_cancelled' }
-  | { outcome: 'aborted'; reason: 'turn' | 'shutdown' }
-  | { outcome: 'unavailable'; reason: 'origin_missing' | 'delivery_failed' | 'origin_disconnected' }
-  | { outcome: 'failed'; message: string };
-```
+Only finalized `approved` resolves `authorize(): Promise<void>`. Every other
+code rejects the shared Error with the same Runtime-assigned requestId.
 
-Only `approved` grants execution on this approval path. `source: 'session_allow_all'` records policy authorization and must not be represented as a user review of the specific Tool input. Every other outcome fails closed and retains its own classification; Abort or unavailability is not represented as user denial.
+| Code | Required meaning |
+| --- | --- |
+| approved | Permission for this complete request only; retain actual user, session_allow_all, smart_rule or smart_reviewer source |
+| policy_denied | A hard constraint prohibits the request; no user/Model override |
+| user_denied | Actual user refusal or cancellation of this grant |
+| approval_unavailable | Human decision is needed but no eligible, approval-capable client/Channel can receive it |
+| invalid_request | Invalid authorization request, distinct from Tool-input validation before execution |
+| execution_timeout | Execution idle_timeout/total_timeout; preserve the producing cause rather than flatten to Turn Abort |
+| aborted | Root/Turn Abort, Shutdown, other execution cancellation or execution end |
+| failed | Authorization processing or required Host capability failed, not user refusal |
 
-`ApprovalRequest` and realtime interaction requests carry optional
-`originChannelId` and `originClientId`, populated by Runtime from the Turn route.
-`approval_requested` carries canonical Session, Turn, and Tool `callId`
-correlation and no timeout. Clients do not infer association by Tool name or
-latest pending position. Every settlement, including user Allow/Deny, notifies
-Channel closure. WebSocket uses its existing event:
+Tool-name deny and invalid Tool input rejected before execution do not invent
+an authorization request. Ordinary I/O errors remain Tool execution errors.
+Old denied user/user_cancelled map to user_denied; origin_missing/delivery_failed
+map to approval_unavailable. Retired origin_disconnected does not restore
+disconnect settlement. CLI busy with another request is not unavailability.
+`requires_approval`, `not_allowed` and `review_failed` are intermediate Host
+dispositions, not extra final codes. message/cause explain failures; cause is
+not directly sent to clients.
 
-```ts
-{ type: 'approval_closed'; id: string; sessionId: string; turnId: string; callId: string; outcome: ApprovalResult['outcome']; reason: string }
-```
-
-For an `approved` closure, `reason` is `session_allow_all` for policy elevation
-or `user` for a current-call choice; other outcomes carry their terminal reason
-or failure message. `ApprovalClosedResult` is the existing `ApprovalResult`.
-Closure cleans up an already-exposed request even if the Channel cannot
-currently accept new requests; CLI closes only its matching Approval ID.
+Runtime retains Origin routing internally. Human requests, query snapshots and
+closure use the [Channel protocol](channel.md#approval-protocol), with request
+ID as the settlement key. Only a request exposed for human decision receives
+one closure notification; automatic decisions do not invent human lifecycle.
 
 ## Delivery and pending query
 
-Channel interaction is required. A Channel without interaction support returns
-`unavailable/delivery_failed`, not user Deny. Runtime provides the Approval
+Human approval requires Channel interaction. Missing support produces
+approval_unavailable, not user Deny. Runtime provides the Approval
 capability without pre-disabling Smart review for lack of interaction.
 For Smart fallback, Runtime queries eligible adapters' side-effect-free
 acceptance predicates; known noninteractive targets create no human pending.
 Unknown availability still uses delivery, and an unavailable delivery retains
-the original Smart reason and unexecuted/failure classification.
+the original Smart explanation with approval_unavailable.
 Interactive Smart fallback attaches the existing `not_allowed` reason or
 `review_failed` message as optional request `reason`. It is an explanation for
 human confirmation, not authorization, a source value, or a closure outcome.
 Ordinary manual approval omits it. The canonical pending request and its query
 snapshots retain it until settlement; WebSocket presents it as plain text in
-the existing approval card. This adds no free-text log or Transcript field and
+the approval presentation. This adds no free-text log or Transcript field and
 does not provide retrospective reason recovery after pending settlement.
 At least one candidate
 must accept delivery; per-adapter failures are logged without defeating a
-sibling's accepted delivery. Only `approved` allows Tool execution.
+sibling's accepted delivery. Only finalized approved allows the requested operation.
 
 `TurnInteractionManager.getPending(sessionId?)` returns detached current
-requests, globally or filtered by exact Session ID, through shared Channel
-capabilities. The manager is the only canonical registry. Each Channel reuses
-its side-effect-free acceptance logic for realtime delivery and query results,
-excluding a different Origin Channel. Querying does not create prompts or
+public views, globally or filtered by exact audience Session ID, through shared Channel
+capabilities. The manager is the only canonical registry. Runtime enforces
+Origin eligibility before projecting requests to a Channel; each Channel reuses
+its side-effect-free presentation acceptance logic. Querying does not create prompts or
 deliver requests. Runtime validates responding Channel provenance against
 canonical pending state; neither querying nor audience membership grants
 additional decision authority.
+The audience does not replace actual execution ownership or Child identity.
 
 Client caches and Session indicators are presentation state only. Shared
 Session entries contain no pending flag.
@@ -97,9 +101,12 @@ type SessionPermissionMode = 'manual' | 'smart' | 'allow_all';
 
 | Mode | Authorization behavior |
 | --- | --- |
-| manual | Preserve Tool policy, mandatory Exec approval and other Tool allow/approval behavior |
-| smart | Apply finite rules/Reviewer only to Exec; other Tools retain manual behavior |
-| allow_all | Skip per-call user/Model review except final Tool deny; never skip validation, Hook rejection, cancellation or resources |
+| manual | After hard checks, send each submitted operation request to human decision |
+| smart | Finite built-in rules and, when unresolved, one shared Reviewer for exec/read/write/webfetch; tool_call or a mixed request containing it goes to human decision |
+| allow_all | Automatically allow a valid submitted request after hard checks; never skip deny, validation, Hook rejection, cancellation or resources |
+
+Modes do not add an automatic invocation-level request. Rules must allow the
+whole request or review it once as a whole; do not execute a permitted subset.
 
 Smart and Allow All require the actual applied Sandbox to be enabled.
 Manual does not. Use immutable applied/startup facts, not merely saved
@@ -114,22 +121,40 @@ Agent Context or client storage. Retain default manual, mode across disconnect
 and Turns, restart/resume/fork/unarchive reset, and archive/delete cleanup.
 Read Root live mode per authorization, not once per Turn.
 Switching to Smart affects later authorization without consuming existing
-human pending entries. A legal Allow All transition settles only that
-Session's existing pending approvals as
-`{ outcome: 'approved', source: 'session_allow_all' }`; first settlement wins.
-Revocation does not retroactively stop started execution.
+human pending entries. A legal Allow All transition supplies candidates only
+for that Session's pending approvals; finalize each after its required checks
+with `{ code: 'approved', source: 'session_allow_all' }`.
+Revocation does not retroactively stop operations already started.
+
+## Final settlement
+
+Rule, Reviewer, Allow All and user Allow are candidates, not immediate
+settlement. Recheck execution/current authorization binding and hard constraints,
+complete necessary authorization recording, then recheck cancellation/binding
+before forming one final result. Only then resolve/reject and, if human-exposed,
+send one closure. Reuse the canonical pending manager and execution journal,
+not a second transaction/replay framework.
+
+Timeout during processing is execution_timeout, not approved followed by a
+same-ID rejection. Abort or recording failure cannot release an operation.
+Cancellation after final approval does not rewrite the permission fact; actual
+work must still observe signal and resources. Tool acceptance precedes these
+requests and cannot be recorded as authorization of future operations.
 
 ## Lifecycle invariants
 
-- Approval remains pending without a timer until a user choice or terminal lifecycle event.
-- One pending entry retains source context and one Abort listener.
-- Settlement removes the entry and cleans listeners before resolving or notifying.
-- The first legal decision, Abort, Shutdown, or terminal delivery failure wins exactly once.
+- Each Tool execution may create multiple serial/concurrent requests with independent Runtime IDs. callId/executionId identify ownership, not a 1:1 approval key.
+- No single-pending restriction or authorization serial queue is introduced.
+- Requests have no separate approval timer. The existing five-minute idle/sixty-minute total execution limits and slots remain active during rules, review and human waiting; do not pause, reset or fake activity.
+- Execution timeout, Abort, Shutdown or execution end revokes all its active requests, closes human pending and invalidates late Allow/Reviewer results.
+- One pending entry retains source context and one Abort listener. Final settlement cleans the entry/listeners before Promise completion and closure.
+- Each request finalizes exactly once after checks and necessary recording, not on receipt of a candidate.
+- One rejection neither cancels sibling requests nor automatically aborts the Tool. Tool handling/return/uncaught exception determines its real existing terminal result.
 - Late responses are ignored and may be logged.
 - Origin Channel scope is enforced for requests, responses, and closure;
   no-Origin requests permit decisions from candidate Channels.
-- The active execution Turn's `AbortSignal` is passed directly; cancellation is not reconstructed from an ID lookup.
-- Shutdown settles pending approvals as `aborted/shutdown` before Channels stop.
+- Use the actual execution signal, retaining Parent/Turn cancellation and producing timeout causes; do not reconstruct cancellation by ID lookup.
+- Shutdown settles pending requests as aborted before Channels stop.
 - Closure notification failure is contained after Promise settlement.
 - A same-client socket replacement preserves the logical client route; a stale
   socket cannot decide. Client disconnection does not settle pending Approval.
@@ -138,49 +163,55 @@ Revocation does not retroactively stop started execution.
 - Tool-name deny remains final in every Session mode and never creates an approval request.
 - Bundled chat stores pending data independently of loaded Tool cards and
   associates controls by exact Session, Turn, Call, and Approval identity.
+- Existing grace/quarantine/outcome_unknown boundaries remain for noncooperative execution. Do not promise stopped effects, rollback or new Tool terminal states.
 
 ## Failure mapping
 
 | Condition | Result |
 |---|---|
-| Turn Abort | `aborted/turn` |
-| Runtime Shutdown | `aborted/shutdown` |
-| No delivery handler registered on the manager | `unavailable/origin_missing` |
-| No candidate accepts, including zero Channels or all adapter failures | `unavailable/delivery_failed` |
+| Turn Abort or Runtime Shutdown | aborted |
+| Execution idle/total timeout | execution_timeout |
+| Missing handler or no accepting candidate, including zero Channels/all adapter failures | approval_unavailable |
 | Individual Client disconnects | No settlement; request stays pending |
 | Unhandled manager delivery-handler exception | `failed` |
 
-Elapsed time alone has no state-transition meaning. Approval does not use Tool/Hook observer deadlines.
-The existing result union retains `origin_disconnected`; Runtime no longer
-produces it from Client connection loss.
+Approval adds no expiry or Tool/Hook observer deadline. Execution deadlines do
+still apply; disconnection does not suspend them.
 
 ## Acceptance scenarios
 
-Validation covers indefinite waiting, all-outcome closure, legal competing
+Validation must cover request waiting under execution deadlines, all-code closure, legal competing
 decisions, Origin Channel/no-Origin fanout, detached global/Session queries,
 root and Child Abort, Shutdown, no accepting Channel, partial adapter failure,
 disconnect retention, cross-client recovery, CLI matching-ID cancellation,
-and WebSocket closure convergence. Chat validation remains small.
+and WebSocket closure convergence, independent same-Tool requests and
+candidate-vs-final settlement. Chat validation remains small.
 
-## Smart Exec authorization
+<a id="smart-exec-authorization"></a>
 
-[ADR-029](../decisions/adr-029-layered-exec-smart-approval.md) owns the current
-selection rationale. This Specification owns the behavioral contract.
+## Smart operation authorization
+
+[ADR-030](../decisions/adr-030-tool-owned-authorization.md) amends the scope
+and application point of [ADR-029](../decisions/adr-029-layered-exec-smart-approval.md).
+The latter's Model binding, truthful context, finite Exec forms and accepted
+risk remain unless explicitly superseded.
 
 ### Ownership and call binding
 
-Runtime composes policy, concrete Exec facts, parser and Reviewer, using the
+Runtime composes policy, operation facts, Exec parser and Reviewer, using the
 execution Turn's existing Model binding and user-interaction route. Core
-Runner consumes only the abstract
+Framework injects the abstract
 [evaluation contract](tools-and-hooks.md#tool-authorization-evaluation).
 Core does not import a concrete Provider SDK or Tree-sitter. The human
-Approval manager remains the single pending registry; Framework still
-accepts only authorized invocations and owns execution, not risk judgment.
+Approval manager remains the single pending registry; Framework owns execution
+and its lifetime, not risk judgment. It starts Tools before their later
+operation requests; it no longer requires blanket invocation authorization.
 
 Evaluate the complete Hook-transformed, schema-valid input with its actual
 Session/Turn/call identity, contribution and captured implementation.
-Submit that same input/implementation; do not approve original input and
-execute a transformed replacement. Recheck effective Tool deny, call binding,
+Capture the complete normalized operations with that input/implementation;
+human and Smart decisions use the same snapshot. Execute that plan, not an
+unreviewed replacement. Recheck effective Tool deny, call binding,
 mode, relevant constraints, authorization context and cancellation before
 using a candidate. A stale review cannot authorize a call in a newer context.
 Re-evaluation after an actual context change is not automatic failure retry
@@ -197,15 +228,15 @@ hash/snapshot, executable-integrity or TOCTOU framework is introduced.
 
 Reviewer input contains:
 
-1. The complete effective Exec invocation.
+1. The complete normalized operation request and effective Tool invocation.
 2. Actual Root current user request and effective steering, as a separate
    authorization boundary supplied through existing Root/Parent relations.
 3. For Child execution, its separate current input as direct Agent-origin
    task context. It is not new user authority, even when encoded as user role.
-4. Runtime-known actual Shell, cwd and relevant resource/trust facts.
+4. Runtime-known actual implementation/environment/resource/trust facts, including actual Shell/cwd for Exec.
 5. Recent history from the execution Session only, with Host-assigned origins.
 
-Current user request, Child current input, complete Exec and separate environment
+Current user request, Child current input, complete operations and separate environment
 facts are outside the attached history budget and cannot be omitted because
 that budget is full. Sharing Root authorization facts is not sharing Root
 Model binding or retrieving Root conversation history. It does not change
@@ -237,10 +268,15 @@ explicit insufficient-facts disposition, not a new DLP system.
 Known credential fields/materials and credential-source file groups are
 excluded before sending: omit a sensitive historical group as a whole with
 a marker; if necessary current input contains known credentials, do not
-send a Reviewer request. Do not truncate/redact the current command and then
-approve a different invocation, or claim detection of arbitrary secrets.
+send a Reviewer request. Do not truncate/redact required current facts and then
+approve a different operation, or claim detection of arbitrary secrets.
 
 ### Finite Exec rules and Shell support
+
+Rules are finite built-in cases, not a new configuration language. Tree-sitter
+is only an Exec syntax aid; read/write/webfetch already have structured facts.
+A rule must allow the complete request; unmatched requests go to one shared
+Reviewer, not an implicit prohibition or safe-prefix release.
 
 Use the actual execution Shell. Windows outer execution is CMD; Unix is sh.
 Do not send a full CMD command to Bash/PowerShell grammar, change the default
@@ -322,25 +358,25 @@ overflow failures remain failures, not successful false judgments.
 
 | Result | Interactive Smart | No user interaction |
 | --- | --- | --- |
-| Current valid release | Submit after final checks | Also submit; lack of interaction must not pre-disable review |
-| Not automatically allowed, including uncertainty | Existing current-call user approval | Return current call unexecuted with reason |
-| Review failure | Explain failure, then existing user approval | Return current call unexecuted with failure reason |
-| Turn Abort/Shutdown | Terminate; no user pending | Same termination |
+| Current valid release | Finalize authorization after checks/recording | Same; lack of interaction must not pre-disable review |
+| Not automatically allowed, including uncertainty | Human decision for the same complete request | Reject approval_unavailable with explanation |
+| Review failure | Explain failure, then human decision | Reject approval_unavailable retaining failure explanation |
+| Execution timeout/Abort/Shutdown | Terminate request; no user fallback | Same termination |
 | Hard deny/binding/mandatory constraint failure | Block explicitly, never user override | Same block |
 
-Noninteractive negative/failure must not create human pending or independently
-end the entire Turn. The Agent may continue within existing loop/budget with
-a newly assessed safer call; it cannot wrap the same prohibited effect to
-evade hard deny/resources. Keep unexecuted, failure, user refusal and Abort
-classifications distinct.
+Noninteractive negative/failure creates no human pending. Rejection prevents
+the requested operation, not a claim that the Tool never started or a forced
+new Tool terminal state. Tool error handling and the existing Agent loop/budget
+remain; neither may wrap a prohibited effect to evade hard deny/resources.
+Keep failure, user refusal, unavailability, timeout and Abort distinct.
 
-Forward the actual active Turn AbortSignal to Provider/stream reading.
+Forward the actual execution signal to Provider/stream reading.
 Add no Reviewer timer, caller deadline, output-limit setting, cancellation
 fallback framework, retry, compression/reduction recovery or concurrency
 queue. Existing execution/Parent signals and framework limits are not removed.
 A Provider ignoring cancellation has no promised immediate remote stop;
-late results cannot start execution. Do not use started-Tool timing or a fake
-heartbeat to conceal review waiting.
+late results cannot release operations. Do not use a fake heartbeat or hide
+started-Tool execution time to conceal review waiting.
 
 Root authorization changes invalidate corresponding Child review; use the
 new legal context, not an old result. Preserve independent sibling admission,
@@ -352,37 +388,30 @@ Count actual Reviewer attempts and reported usage separately and include
 real totals, without deducting main Agent maxLlmCalls. Missing usage remains
 unknown, including failed calls; no assumed zero bill or new Reviewer quota.
 
-### Optional Host authorization metadata
-
-```ts
-interface ToolAuthorizationMetadata {
-  source: 'tool_policy' | 'user' | 'session_allow_all'
-    | 'smart_rule' | 'smart_reviewer';
-  reason?: string;
-}
-```
+### Host authorization facts
 
 | Source | Actual final authorization |
 | --- | --- |
-| tool_policy | Ordinary Tool policy allowed; not Exec bypass from tools.allow |
-| user | Actual current-call user choice |
+| user | Actual current-request user choice |
 | session_allow_all | Legal mode grant, including pending settlement |
 | smart_rule | Complete deterministic shortcut |
 | smart_reviewer | Valid Model candidate passed Host checks |
 
-Host forms the final metadata once and saves/forwards that same fact via
-optional `authorization` on existing `tool_execution_accepted`, `tool_use`
-and necessary history/presentation projections. Short reason may be attached,
-never hidden reasoning, full context or credentials. Model/Tools cannot set
-source or derive it from a reason claiming permission.
+Host forms and records one result per request, retaining request and execution
+correlation through existing record ownership. An execution may contain
+multiple sources/results; do not turn one source into blanket invocation
+permission or predeclare it on Tool acceptance. No tool_policy bypass source
+remains. Project only necessary facts, not hidden reasoning, full context or
+credentials. Model/Tools cannot set source or derive it from permission claims.
 Reviewer rejection followed by user approval records user; Allow All
 settlement records session_allow_all. Old missing fields remain unrecorded,
 not guessed user approval or backfilled authority.
 
-Keep the existing human ApprovalResult unchanged. Pure review does not emit
+Replace the old human-only ApprovalResult with the shared request result.
+Pure review does not emit
 approval_requested or fake approval_closed. Only actual human fallback creates
-existing pending. Negative/failure uses existing tool_result and truthful
-unexecuted/error classifications. No new endpoint, pending mechanism,
+existing pending. Tool returns/errors still determine existing execution
+classification. No new endpoint, pending mechanism,
 approval center, dedicated source UI or timeline; existing mode/interaction
 consumers still require the necessary integration.
 Metadata is audit data, not a permission token, cache or later safety label.
@@ -391,25 +420,31 @@ Metadata is audit data, not a permission token, cache or later safety label.
 
 Migrate the existing Runtime mode enum/query/setter, CLI, WebSocket/Host and
 embedded Runtime callers together. Unknown mode must fail, not default.
-Preserve manual and non-Exec behavior, existing Tool lists, Hook validation,
-human lifecycle and resource enforcement. Replace the former off-Sandbox
-Allow All selection behavior only with the explicit actual-Sandbox guard;
-retain no hidden legacy bypass or alternate admission authority.
+Remove old allow fields with explicit errors, including named/shared Settings
+and startup projection; no compatibility or automatic user-file modification.
+Replace blanket entry Approval while migrating every necessary operation
+request point, not just removing protection. Preserve Tool availability except
+deny, Hook validation, resource enforcement, applied-Sandbox guard and unique
+execution terminalization. Adapt API, errors, records and bundled Channel wire
+consumers together; do not reinterpret old reason strings as new codes.
 Future Auto run is deferred, not an Allow All rename.
 
 Focused delivery checks use real parser/fake Model and controlled execution:
-zero Model/implementation on hard deny/invalid/Hook rejection; zero Model on
-complete rule matches; one eligible review; complete current input, actual
+zero Model/implementation on pre-admission deny/invalid Tool input/Hook rejection;
+no Reviewer or prohibited operation on invalid/hard-denied execution requests;
+zero Model on complete rule matches; one eligible review; complete current input, actual
 UTF-8/history groups, truthful origins, strict result/failure classification;
-Root/Child binding, stale review/Abort/mode handling; optional metadata and
+Root/Child binding, stale review/Abort/mode handling; request-level records and
 legacy missing fields. Check existing Channel/record projections, packaged
 WASM/license loading, supported platforms, lint/build and relevant regressions.
 Do not copy every Spike case into permanent tests or add tooling by default.
-Accepted validation includes controlled engineering, finite real Reviewer
+Prior Exec-only validation includes controlled engineering, finite real Reviewer
 semantics, and Windows/WebSocket Root owner checks for rule/Reviewer release,
 host-guard fallback explanation, Stop and idle Manual restoration.
 Native Linux Smart execution, live Child owner workflows, owner mode changes
 while Approval is pending, and full installed-Host startup remain unverified.
+Local regression now covers new-operation lifecycle and protocol; the prior real
+Reviewer results do not establish semantic quality for the new actions.
 This acceptance does not imply zero ordinary-task fallback or general Model
 accuracy. Further semantic requests, their target and budget require separate
 approval; acceptance does not enlarge runtime authorization.
