@@ -5,10 +5,9 @@
 
 This index separates current authority from active work and historical or non-authoritative supporting material.
 
-## User guides
+## User setup
 
-- [Configuration Guide](guides/configuration.md) — Agent Home setup, supported fields, Providers, Extensions, examples, and troubleshooting
-- [OpenCode Go Model Capabilities](guides/opencode-model-capabilities.md) — dated model/protocol/reasoning reference, candidate Built-in configuration, and verification limits; not an implemented support guarantee
+- [Project README](../README.md#quick-start) — minimal startup, configuration and troubleshooting; full fields belong to the [Configuration Specification](specifications/configuration.md)
 
 ## Default reading path
 

@@ -17,8 +17,8 @@ your account can invoke it.
 
 ## Quick start
 
-Requires Node.js 22 and a source checkout of my-agent. Run these commands from
-the **repository root**, the directory containing the root `package.json`:
+Requires a source checkout and the [Host's supported Node.js version](../../README.md#requirements).
+Run these commands from the **repository root**, the directory containing the root `package.json`:
 
 ```powershell
 npm run agent
@@ -83,7 +83,7 @@ guesses. The provider supports Chat Completions and Responses, preferring
 Responses when both are declared.
 
 For general configuration and protocol boundaries, see the
-[configuration guide](../../docs/guides/configuration.md#72-copilot-provider-source-workspace-experiment)
+[Configuration Specification](../../docs/specifications/configuration.md)
 and [Provider architecture](../../docs/architecture/providers.md#7-copilot-external-unit).
 
 ## Account management

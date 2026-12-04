@@ -19,11 +19,12 @@ building Provider, Tool, Channel, Session, and lifecycle boundaries.
 - Accept steering messages while a Turn is running.
 - Apply Tool deny policy and per-Session `manual`, `smart`, or `allow_all`
   permission modes.
+- Opt into native Windows/Linux Exec sandboxing and software file-tool checks.
 - Load additional Providers and Channels through Extensions.
 
 ## Requirements
 
-- Node.js 24 LTS, version 24.21.0 or later
+- Node.js 24 LTS, version 24.21.0 or later within 24.x
 - npm
 - An LLM endpoint and, when required, an API key
 
@@ -48,111 +49,77 @@ mutable state. Create `agent-home/config.json`:
       "modelId": "<model-id>"
     },
     "builtin": {
-      "baseURL": "https://api.siliconflow.cn/v1",
-      "apiKey": "${SILICONFLOW_API_KEY}",
+      "baseURL": "https://llm.example.com/v1",
+      "apiKey": "${MY_AGENT_LLM_API_KEY}",
       "models": [
         {
           "modelId": "<model-id>",
-          "protocol": "openai-chat-completions",
-          "displayName": "My model",
-          "maximumContextTokens": 131072
+          "protocol": "openai-chat-completions"
         }
       ]
     }
   },
   "agents": {
-    "defaults": {
-      "memory": {
-        "enabled": false
-      }
+    "memory": {
+      "enabled": false
     }
   }
 }
 ```
 
-Replace `<model-id>` with a model exposed by your endpoint. A model registration
-may declare `maximumContextTokens`, `maximumPromptTokens`, and
-`maximumOutputTokens` when the deployment publishes those facts. Every limit
-is optional; omitting Prompt and Context limits uses the conservative Built-in
-Provider fallback of `32768`. An optional `outputTokenLimit` separately caps
-each generated response and is clamped to a known `maximumOutputTokens`;
-omitting it keeps the Protocol Client's existing default behavior. For SiliconFlow,
-the model catalog can be queried with:
+Replace the example URL and `<model-id>` with your endpoint's API prefix and
+exact model ID. Match `protocol` to `openai-chat-completions`, `openai-responses`,
+or `anthropic-messages`; the default operation is appended to `baseURL`.
+Memory defaults to enabled; this example explicitly disables it to avoid local
+embedding downloads during startup.
 
-```bash
-curl -H "Authorization: Bearer $SILICONFLOW_API_KEY" \
-  https://api.siliconflow.cn/v1/models
-```
-
-Set the credential without writing it into `config.json`:
+Set the credential in the same shell used to start the Host:
 
 ```bash
 # macOS / Linux
-export SILICONFLOW_API_KEY="your-api-key"
+export MY_AGENT_LLM_API_KEY="your-api-key"
 ```
 
 ```powershell
 # Windows PowerShell
-$env:SILICONFLOW_API_KEY = "your-api-key"
+$env:MY_AGENT_LLM_API_KEY = "your-api-key"
 ```
 
-The Built-in Provider also supports:
-
-- `openai-responses`
-- `openai-chat-completions`
-- `anthropic-messages`
-
-`baseURL` is the complete API prefix before `/responses`,
-`/chat/completions`, or `/messages`.
+Remove `apiKey` if your endpoint needs no credential. References must occupy the
+whole value, such as `${MY_AGENT_LLM_API_KEY}`; arbitrary interpolation is unsupported.
 
 ### 3. Start the agent
-
-Standalone starts no Host-local Channel by default. To use the WebSocket
-Extension from a source checkout, add this entry to Agent Home
-`config.json` alongside the LLM configuration:
-
-```json
-{
-  "extensions": {
-    "entries": {
-      "websocket-channel": {}
-    }
-  }
-}
-```
-
-Then run:
 
 ```bash
 npm run agent -- --agent-home ./agent-home
 ```
 
-The Extension serves its chat client and WebSocket endpoint at:
+Installed Extensions load by default unless their entry explicitly sets
+`enabled: false`; no WebSocket entry is required. The bundled Channel serves:
 
 ```text
 http://127.0.0.1:8787/
 ws://127.0.0.1:8787/ws
 ```
 
-Open the HTTP URL in a browser. This bundled single-page client is a minimal
-reference and debugging UI, not the required production website. An external
-website can connect directly to the configured WebSocket endpoint. One
-connected client may keep work active in multiple Sessions and switch between
-their independent page-local views. Refresh/reconnect does not restore that
-ephemeral UI state or replay earlier events.
+Open the HTTP URL and use **Settings** to view LLM, Agents, and Extensions.
+Session History can be reloaded, but reconnect does not replay every live event
+or restore all page-local UI state. Source checkouts also include the experimental
+[Copilot Provider](extensions/copilot-provider/README.md), which can request
+sign-in on catalog access; disable its entry if you do not want to use it.
 
 The Channel intentionally does not implement authentication, TLS, Origin/Host
 policy, or public-network hardening. Production deployment must provide those
 controls at the operational boundary, such as an authenticated reverse proxy
 or gateway.
 
-Set
-`extensions.entries.websocket-channel.config.openBrowser` to `true` to open
-it automatically after listener readiness.
+Automatic browser opening is off; set
+`extensions.entries.websocket-channel.config.openBrowser` to `true` to opt in.
 
 If `--agent-home` is omitted, Agent Home defaults to `<user-home>/.my-agent`.
-On first startup, a missing `config.json` is created as `{}`, but an empty
-configuration does not select a Provider or Model.
+The Host creates a missing Home and `config.json` containing `{}` without
+overwriting existing files. An empty document starts without a selected model;
+configure one through Settings. Malformed or zero-byte files fail validation.
 
 ## Run with the CLI
 
@@ -209,63 +176,72 @@ live, Ctrl+C remains available for Abort, and a requested Approval can still
 accept y/n input. A fresh prompt returns after all visible Turns end. CLI input
 is not submitted as Steering during an active Turn.
 
-Standalone Host-local Channel selection:
-
-```bash
-npm run agent -- --agent-home ./agent-home       # No Host-local Channel
-npm run agent -- --agent-home ./agent-home --cli # CLI only
-```
-
-Ordinary startup creates a missing Agent Home and `config.json` containing `{}`.
-Configure Providers and models through the WebSocket client's Settings.
-The old `--initialize` wizard has been removed.
-
-Installed Extensions are discovered and loaded by default, independently of
-`--cli`; set an entry's `enabled` to `false` to disable it. Failed Extensions
-are diagnosed without preventing healthy neighbors from loading. The bundled
-WebSocket client defaults to `http://127.0.0.1:8787/`.
+`--cli` selects the Host-local CLI; it does not disable installed Extensions.
+Set `extensions.entries.<id>.enabled` to `false` to disable an unwanted Channel
+or Provider. Failed Extensions are diagnosed without suppressing healthy ones.
 
 ## Configuration
 
-The only accepted top-level namespaces are:
-
-```text
-llm
-runner
-agents
-logger
-extensions
-```
-
-Common global settings:
+Use one `<agentHome>/config.json`, with only `llm`, `agents`, `logger` and
+`extensions` at the top level. JSON comments and trailing commas are invalid;
+there is no `runner` namespace. Merge optional policy settings into the same
+document rather than replacing it with this fragment:
 
 ```json
 {
-  "runner": {
-    "steeringEnabled": true,
-    "maxLlmCalls": 12
-  },
   "agents": {
+    "steeringEnabled": true,
+    "maxLlmCallsPerTurn": 12,
+    "maxSubagentDepth": 1,
     "defaults": {
       "tools": {
         "deny": ["exec"]
-      },
-      "memory": {
-        "enabled": false
       }
     }
   }
 }
 ```
 
-`MY_AGENT_PROVIDER` and `MY_AGENT_MODEL` may be supplied together to override
-the default Model Reference for a run. Supplying only one is an error.
+Steering defaults to `true`; the example's Tool deny explicitly disables Exec.
+Each Root/Child Turn has its own `maxLlmCallsPerTurn` main-loop counter.
+Smart Reviewer requests are additional, not covered by one combined call cap.
+`MY_AGENT_PROVIDER` and `MY_AGENT_MODEL` can override the default reference only
+when supplied together.
 
-See the [Configuration Guide](docs/guides/configuration.md) for setup examples,
-the user-facing field reference, Thinking/Effort capabilities, Extension
-configuration, defaults, credentials, and troubleshooting.
-Implementation ownership and merge behavior remain documented in
-[Configuration Architecture](docs/architecture/configuration.md).
+Declare optional model limits and `reasoning` controls only when verified for
+the deployment. Without Prompt/Context facts, Built-in budgeting falls back to
+`131072`, not a guarantee of endpoint capacity. `outputTokenLimit` is a separate
+generation cap. An optional relative model `endpoint` overrides the default
+operation path, not the shared host or credential. Full fields and precedence
+belong to [Configuration Specification](docs/specifications/configuration.md).
+
+In browser Settings, save LLM, Agent and Extension sections independently.
+Built-in/default-model saves affect new execution trees; Memory, Sandbox and
+Extension settings report restart requirements. Direct file edits always require
+restart. Saved credential masks are keep markers, not revealed secret values.
+
+Named Agents use startup definitions under `<agentHome>/agents/<id>/`; config
+entries are sparse overrides, not new registrations. See
+[Agent Management](docs/specifications/agent-management.md). Skills live under
+`<agentHome>/skills/<name>/SKILL.md` with YAML `name` and `description`; select
+them under **Agents -> Global settings -> Default Skills**. Selection focuses
+the catalog, not a security deny-list; loading grants no Tool permissions.
+
+## Troubleshooting
+
+- **Home already in use:** inspect the reported owner and stop only the intended
+  instance normally, or use another Home. A PID file may remain after exit;
+  never delete a live lock file to force entry.
+- **No model / missing Thinking control:** check the loaded Provider, exact model
+  ID and declared capabilities. Do not invent capabilities to expose a control;
+  an empty catalog does not select a fallback model.
+- **Unexpected embedding download:** disable `agents.memory.enabled` and restart;
+  placing Memory under `agents.defaults` does not configure global Memory.
+- **Saved but not effective:** follow the section's restart indicator; file edits
+  are startup-only. Reload the saved Settings view if a save was unconfirmed.
+- **Invalid configuration:** use the exact diagnostic field path. Logger accepts
+  `minLevel` and optional output-level thresholds, not `enabled` switches;
+  CLI Console suppression is Host-selected.
 
 ## Tool permissions and security
 
@@ -281,14 +257,17 @@ Allow All.
 `tools.allow` has been removed. Legacy configuration fails explicitly and must
 be edited manually; Tool availability is not operation authorization.
 
-Allow All is process-local. It is reset by Runtime restart, Session
-archive/delete, fork, or unarchive. It is not written to configuration,
-transcript, Memory, Agent Context, or browser storage.
+Smart and Allow All require the **actually applied Sandbox** to be enabled;
+saving an enabled setting without restarting is insufficient. Modes are
+process-local, survive disconnect, and reset on restart/resume/fork/unarchive.
+They are not persisted configuration or blanket permission to bypass Tool deny.
 
-**Agent Home is a path context, not a sandbox.** Allow All can grant arbitrary
-Shell and external filesystem effects. The Runtime does not verify executable
-or dependency integrity and does not provide filesystem, process, network,
-container, VM, or OS isolation.
+**Agent Home is a path context, not a sandbox.** Sandbox is disabled by default.
+When enabled on supported Windows/Linux hosts, it constrains Exec/descendants
+and adds software checks to built-in file/search Tools. It does not isolate
+arbitrary Extensions or host web tools, provide rollback, or make writable data
+safe from deletion. Configure absolute resource paths and restart; see
+[Sandbox Execution](docs/specifications/sandbox-execution.md).
 
 See [Approval Lifecycle](docs/specifications/approval-lifecycle.md) and
 [Built-in Tools](docs/architecture/builtin-tools.md) for the complete contract.
@@ -338,7 +317,7 @@ from a source checkout.
 ## Documentation
 
 - [Current Architecture](docs/architecture/overview.md) — verified boundaries and flows
-- [Configuration Guide](docs/guides/configuration.md) — user setup, fields, examples, and troubleshooting
+- [Configuration Specification](docs/specifications/configuration.md) — supported fields and durable behavior
 - [Configuration Architecture](docs/architecture/configuration.md) — ownership, defaults, and precedence
 - [Channels](docs/architecture/channels.md) — WebSocket, CLI, routing, and interactions
 - [Tools](docs/architecture/tools.md) — Tool pipeline and policy

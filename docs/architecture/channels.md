@@ -350,7 +350,8 @@ The bundled editor owns section drafts and explicit credential intents, with
 independent saves, model/default actions and server-derived restart indicators.
 It preserves returned rollback revisions and distinguishes unconfirmed file or
 application outcomes. Disconnect/missing replies are not replayed; stale views
-require explicit reload. See the [Configuration Guide](../guides/configuration.md#browser-settings).
+require explicit reload. Persistence and credential editing belong to the
+[Configuration Specification](../specifications/configuration.md#section-editing-primitives).
 
 `run_turn` continues to require `sessionId`, so the Channel never treats an
 omitted ID as an implicit create. It also emits acknowledgements, Catalog and
