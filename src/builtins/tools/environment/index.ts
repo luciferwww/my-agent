@@ -10,6 +10,21 @@ export { createExecTool, normalizeExecRequest, toExecAuthorizationOperation } fr
 export { processTool } from './process/process-tool.js';
 export { processRegistry } from './process/process-registry.js';
 export { resolveEnvironmentPath } from './common/path-policy.js';
+export { createFilesystemPolicy } from './common/filesystem-policy.js';
+export type { FilesystemPolicy } from './common/filesystem-policy.js';
+export { createSandboxFsBridge } from './common/sandbox-fs-bridge.js';
+export type {
+  DirectoryEntry,
+  ResolvedSandboxPath,
+  SandboxFsBridge,
+  SandboxFsStat,
+} from './common/sandbox-fs-bridge.js';
+export { createFilesystemPlan } from './common/filesystem-plan.js';
+export type {
+  FilesystemGrant,
+  FilesystemGrantSource,
+  FilesystemPlan,
+} from './common/filesystem-plan.js';
 export { createEnvironmentContribution } from './contribution.js';
 export type { EnvironmentContributionOptions } from './contribution.js';
 export { createMxcCommandRunner } from './process/sandbox/mxc-runner.js';

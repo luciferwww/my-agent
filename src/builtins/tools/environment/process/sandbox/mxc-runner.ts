@@ -8,6 +8,8 @@ import { Logger } from '../../../../../platform/logger/index.js';
 import type { CommandRunner, OutputChunk, RunCommandOptions } from '../exec-types.js';
 import { BOOTSTRAP_FRAME_BYTES, BOOTSTRAP_REQUEST_BYTES, ROOT_VARIABLE, validateCommandEnvironment } from './bootstrap.js';
 import type { SandboxConfig } from './config.js';
+import { createFilesystemPlan, filesystemPathKey, type FilesystemPlan } from '../../common/filesystem-plan.js';
+import { canonicalPath } from '../../common/filesystem-policy.js';
 import { bootstrapPath, getSandboxDependencyReads } from './dependencies.js';
 
 interface SandboxProcess {
@@ -43,9 +45,9 @@ function contains(root: string, path: string): boolean {
   return !isAbsolute(target) && target !== '..' && !target.startsWith(`..${sep}`);
 }
 
-function requirePaths(config: SandboxConfig, paths: readonly string[]): void {
+function requirePaths(plan: FilesystemPlan, paths: readonly string[]): void {
   for (const path of paths) {
-    if (config.deny.some(denied => contains(denied, path))) {
+    if (plan.denied.some(denied => contains(denied, path))) {
       throw new Error(`Required sandbox path is denied: ${path}`);
     }
   }
@@ -92,6 +94,7 @@ export async function createMxcCommandRunner(
   agentHome: string,
   loadSdk: () => Promise<SandboxSdk> = async () => import('@microsoft/mxc-sdk/v1'),
   dependencyReads?: readonly string[],
+  filesystemPlan?: FilesystemPlan,
 ): Promise<CommandRunner> {
   if (process.platform !== 'win32' && process.platform !== 'linux') {
     throw new Error('Exec sandbox requires supported Windows BaseContainer or Linux bubblewrap');
@@ -140,19 +143,47 @@ export async function createMxcCommandRunner(
     }
   }
   const reads = [...dependencyReads ?? await getSandboxDependencyReads()];
-  requirePaths(config, reads);
+  const plan = filesystemPlan ?? createFilesystemPlan(config, reads)!;
+  requirePaths(plan, reads);
+
+  const readonlyKeys = new Set<string>();
+  const readonlyRoots: string[] = [];
+  for (const grant of plan.grants) {
+    if (grant.access !== 'read') continue;
+    const canonical = await canonicalPath(grant.root);
+    const key = filesystemPathKey(canonical, plan.platform);
+    if (readonlyKeys.has(key)) continue;
+    readonlyKeys.add(key);
+    readonlyRoots.push(grant.root);
+  }
+  const readwriteRoots: string[] = [];
+  const readwriteKeys = new Set<string>();
+  for (const grant of plan.grants) {
+    if (grant.access !== 'write') continue;
+    const canonical = await canonicalPath(grant.root);
+    const key = filesystemPathKey(canonical, plan.platform);
+    // MXC rejects a root that is both read-only and read-write; the plan is read-only there.
+    if (readonlyKeys.has(key) || readwriteKeys.has(key)) continue;
+    readwriteKeys.add(key);
+    readwriteRoots.push(grant.root);
+  }
+
   const temporaryBase = await realpath(tmpdir());
   if (contains(await realpath(agentHome), temporaryBase)) throw new Error('Sandbox temporary base must be outside Agent Home');
   if (config.network === 'outbound-and-loopback') {
     log.warn('Sandbox host loopback access is enabled; commands and dependencies can reach local services that may trust localhost. Host-loopback access is bidirectional.');
   }
-  return options => runSandboxCommand(sdk, config, reads, temporaryBase, options);
+  return options => runSandboxCommand(
+    sdk, config, plan, readonlyRoots, readwriteRoots, temporaryBase, options,
+  );
 }
 
 function runSandboxCommand(
   sdk: SandboxSdk,
   config: SandboxConfig,
-  reads: string[],
+  plan: FilesystemPlan,
+  readonlyRoots: readonly string[],
+  readwriteRoots: readonly string[],
   temporaryBase: string,
   options: RunCommandOptions,
 ) {
@@ -324,7 +355,7 @@ function runSandboxCommand(
         }
         const userEnvironment = validateCommandEnvironment(options.env);
         root = await mkdtemp(join(temporaryBase, 'my-agent-exec-'));
-        requirePaths(config, [root]);
+        requirePaths(plan, [root]);
         if (process.platform === 'linux') {
           await Promise.all([mkdir(join(root, 'home')), mkdir(join(root, 'npm-cache'))]);
         }
@@ -338,14 +369,18 @@ function runSandboxCommand(
           workingDirectory: options.cwd,
           environment: environment(root, config.network),
           inheritDefaultEnvironment: false,
-          filesystem: { readonlyPaths: [...reads, ...config.read], readwritePaths: [root, ...config.write], deniedPaths: [...config.deny] },
+          filesystem: {
+            readonlyPaths: [...readonlyRoots],
+            readwritePaths: [root, ...readwriteRoots],
+            deniedPaths: [...plan.denied],
+          },
           network: networkPolicy(config.network),
           ...(process.platform === 'win32' ? {
             ui: { disable: false, clipboard: 'none' as const, allowInputInjection: false },
             containment: { type: 'processcontainer' as const, config: {
               filesystem: { enumeratePaths: [...new Set([
                 process.execPath, bootstrapPath, options.cwd, root,
-                ...config.read, ...config.write,
+                ...plan.grants.map(grant => grant.root),
               ].map(path => resolve(path).slice(0, 3)))] },
               ui: { isolation: 'container' as const, desktopSystemControl: false, systemSettings: 'none', ime: false },
             } },

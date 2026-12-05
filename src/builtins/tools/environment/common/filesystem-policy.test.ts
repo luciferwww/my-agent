@@ -3,11 +3,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFilesystemPolicy } from './filesystem-policy.js';
+import { createFilesystemPlan } from './filesystem-plan.js';
 import { resolveSandboxConfig } from '../process/sandbox/config.js';
 
 let root: string;
 let work: string;
 let outside: string;
+
+function policyFor(config: Parameters<typeof createFilesystemPlan>[0], dependencyReads: readonly string[] = []) {
+  return createFilesystemPolicy(createFilesystemPlan(config, dependencyReads));
+}
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'filesystem-policy-'));
@@ -22,7 +27,7 @@ afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 describe('software filesystem policy', () => {
   it('inherits grants for new children with strict equal-path rules and specific child exceptions', async () => {
     await mkdir(join(work, 'secret'));
-    const policy = createFilesystemPolicy(resolveSandboxConfig({
+    const policy = policyFor(resolveSandboxConfig({
       enabled: true, read: [work], write: [work, join(work, 'cache'), join(work, 'secret', 'allowed')],
       deny: [join(work, 'secret')],
     }))!;
@@ -37,7 +42,7 @@ describe('software filesystem policy', () => {
 
   it('rejects creating unauthorized parents when only a missing leaf is writable', async () => {
     const leaf = join(work, 'missing', 'file.txt');
-    const policy = createFilesystemPolicy(resolveSandboxConfig({ enabled: true, write: [leaf] }))!;
+    const policy = policyFor(resolveSandboxConfig({ enabled: true, write: [leaf] }))!;
     await expect(policy.assertWrite(leaf)).rejects.toThrow('rejects write');
     await expect(readFile(leaf)).rejects.toMatchObject({ code: 'ENOENT' });
   });
@@ -45,7 +50,7 @@ describe('software filesystem policy', () => {
   it('checks real targets and missing tails, but distinguishes removing a link entry', async () => {
     const alias = join(work, 'alias');
     await symlink(outside, alias, process.platform === 'win32' ? 'junction' : 'dir');
-    const policy = createFilesystemPolicy(resolveSandboxConfig({ enabled: true, write: [work] }))!;
+    const policy = policyFor(resolveSandboxConfig({ enabled: true, write: [work] }))!;
     await expect(policy.assert(join(alias, 'data.txt'), 'read')).rejects.toThrow('rejects read');
     await expect(policy.assertWrite(join(alias, 'missing', 'file.txt'))).rejects.toThrow('rejects write');
     await expect(policy.assert(alias, 'write', 'entry')).resolves.toBeUndefined();
@@ -59,16 +64,16 @@ describe('software filesystem policy', () => {
   it('refreshes policy aliases between operations and protects baseline resources from broad writes', async () => {
     const alias = join(root, 'reference');
     await symlink(work, alias, process.platform === 'win32' ? 'junction' : 'dir');
-    const policy = createFilesystemPolicy(resolveSandboxConfig({ enabled: true, write: [root] }), [alias])!;
+    const policy = policyFor(resolveSandboxConfig({ enabled: true, write: [root] }), [alias])!;
     await expect(policy.assertWrite(join(work, 'new.txt'))).rejects.toThrow('rejects write');
     await rm(alias);
     await symlink(outside, alias, process.platform === 'win32' ? 'junction' : 'dir');
     await expect(policy.assertWrite(join(work, 'new.txt'))).resolves.toBeUndefined();
     await expect(policy.assertWrite(join(outside, 'data.txt'))).rejects.toThrow('rejects write');
-    const exception = createFilesystemPolicy(resolveSandboxConfig({
+    const exception = policyFor(resolveSandboxConfig({
       enabled: true, write: [join(outside, 'cache')],
     }), [outside])!;
     await expect(exception.assertWrite(join(outside, 'cache', 'new.txt'))).resolves.toBeUndefined();
-    expect(createFilesystemPolicy(resolveSandboxConfig({ deny: [root] }), [root])).toBeUndefined();
+    expect(policyFor(resolveSandboxConfig({ deny: [root] }), [root])).toBeUndefined();
   });
 });

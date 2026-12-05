@@ -1,10 +1,14 @@
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApplyPatchTool } from './apply-patch-tool.js';
+import { createFilesystemPlan } from '../common/filesystem-plan.js';
+import { createFilesystemPolicy } from '../common/filesystem-policy.js';
+import { createSandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import { resolveSandboxConfig } from '../process/sandbox/config.js';
 import type { Tool } from '../../../../core/tools/types.js';
 import { TEST_TOOL_CONTEXT } from '../../../../core/tools/test-utils.js';
 import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
@@ -44,6 +48,47 @@ describe('applyPatchTool', () => {
     expect(result.outcome).toBe('success');
     expect(result.content).toContain('M sample.txt');
     expect(await readFile(join(agentHome, 'sample.txt'), 'utf8')).toBe('alpha\nbeta-updated\ngamma\n');
+  });
+
+  it('rejects moving a file across sandbox grant roots', async () => {
+    const other = await mkdtemp(join(tmpdir(), 'apply-patch-other-'));
+    try {
+      await writeFile(join(agentHome, 'sample.txt'), 'alpha\n', 'utf8');
+      const plan = createFilesystemPlan(resolveSandboxConfig({
+        enabled: true,
+        write: [agentHome, other],
+      }))!;
+      const policy = createFilesystemPolicy(plan)!;
+      const bridged = createApplyPatchTool(agentHome, policy, createSandboxFsBridge(plan, policy));
+      const result = await bridged.execute({
+        input: `*** Begin Patch\n*** Update File: sample.txt\n*** Move to: ${join(other, 'moved.txt')}\n@@\n-alpha\n+beta\n*** End Patch`,
+      }, TEST_TOOL_CONTEXT);
+      expect(result.outcome).toBe('failed');
+      expect(result.content).toContain('move across grant roots');
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects bridge-level preflight failures before applying earlier hunks', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'apply-patch-outside-'));
+    try {
+      await writeFile(join(outside, 'outside.txt'), 'outside\n', 'utf8');
+      await link(join(outside, 'outside.txt'), join(agentHome, 'linked.txt'));
+      const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true, write: [agentHome] }))!;
+      const policy = createFilesystemPolicy(plan)!;
+      const bridged = createApplyPatchTool(agentHome, policy, createSandboxFsBridge(plan, policy));
+
+      const result = await bridged.execute({
+        input: `*** Begin Patch\n*** Add File: created.txt\n+created\n*** Update File: linked.txt\n@@\n-outside\n+changed\n*** End Patch`,
+      }, TEST_TOOL_CONTEXT);
+
+      expect(result.outcome).toBe('failed');
+      expect(result.content).toContain('hard-linked file');
+      await expect(access(join(agentHome, 'created.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 
   it('deletes a file', async () => {

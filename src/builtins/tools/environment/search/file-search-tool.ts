@@ -2,6 +2,7 @@ import type { Tool } from '../../../../core/tools/types.js';
 import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
+import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 import { buildPathMatcher, listDirectoryFiles } from '../common/directory-walk.js';
 
 function parseMaxResults(value: unknown): number | undefined {
@@ -24,7 +25,7 @@ function formatResults(query: string, matches: string[]): string {
   return [`query: ${query}`, 'matches:', ...matches].join('\n');
 }
 
-export function createFileSearchTool(agentHome: string, policy?: FilesystemPolicy): Tool {
+export function createFileSearchTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
   return {
     name: 'file_search',
     description: 'Search for files below a selected directory by filename or glob-like path pattern.',
@@ -67,7 +68,12 @@ export function createFileSearchTool(agentHome: string, policy?: FilesystemPolic
         });
         context.signal.throwIfAborted();
         await policy?.assert(root.resolvedPath, 'read');
-        const files = await listDirectoryFiles(root.resolvedPath, policy?.canRead, context.signal);
+        const files = await listDirectoryFiles(
+          root.resolvedPath,
+          bridge ? bridge.canRead : policy?.canRead,
+          context.signal,
+          bridge,
+        );
         const matches = files
           .map((entry) => entry.relativePath)
           .filter((candidate) => matcher(candidate))

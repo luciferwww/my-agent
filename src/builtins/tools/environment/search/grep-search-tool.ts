@@ -4,6 +4,7 @@ import type { Tool } from '../../../../core/tools/types.js';
 import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
+import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 import { buildPathMatcher, listDirectoryFiles } from '../common/directory-walk.js';
 
 function parsePositiveInteger(value: unknown, fieldName: string): number | undefined {
@@ -45,7 +46,7 @@ function formatResults(
   ].join('\n');
 }
 
-export function createGrepSearchTool(agentHome: string, policy?: FilesystemPolicy): Tool {
+export function createGrepSearchTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
   return {
     name: 'grep_search',
     description: 'Search files below a selected directory for matching text or regex patterns.',
@@ -107,7 +108,12 @@ export function createGrepSearchTool(agentHome: string, policy?: FilesystemPolic
         });
         context.signal.throwIfAborted();
         await policy?.assert(root.resolvedPath, 'read');
-        const files = await listDirectoryFiles(root.resolvedPath, policy?.canRead, context.signal);
+        const files = await listDirectoryFiles(
+          root.resolvedPath,
+          bridge ? bridge.canRead : policy?.canRead,
+          context.signal,
+          bridge,
+        );
         const matches: Array<{ path: string; lineNumber: number; line: string }> = [];
 
         for (const file of files) {
@@ -119,7 +125,9 @@ export function createGrepSearchTool(agentHome: string, policy?: FilesystemPolic
           let content: string;
           await policy?.assert(file.absolutePath, 'read');
           try {
-            content = await readFile(file.absolutePath, { encoding: 'utf8', signal: context.signal });
+            content = bridge
+              ? (await bridge.readFile(file.absolutePath)).toString('utf8')
+              : await readFile(file.absolutePath, { encoding: 'utf8', signal: context.signal });
           } catch (error) {
             if (context.signal.aborted) throw error;
             continue;

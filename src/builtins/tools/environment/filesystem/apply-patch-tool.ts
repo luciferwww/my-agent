@@ -5,6 +5,8 @@ import type { Tool } from '../../../../core/tools/types.js';
 import { ToolAuthorizationError, type FileWriteChange } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
+import { pathIdentity } from '../common/filesystem-policy.js';
+import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 import { applyUpdateHunk, formatFileWriteDiff, type UpdateFileChunk } from './apply-patch-update.js';
 
 const BEGIN_PATCH_MARKER = '*** Begin Patch';
@@ -221,12 +223,16 @@ function formatSummary(summary: ApplyPatchSummary): string {
   return lines.join('\n');
 }
 
-async function ensureParentDir(filePath: string): Promise<void> {
+async function ensureParentDir(filePath: string, bridge?: SandboxFsBridge): Promise<void> {
   const parentDir = dirname(filePath);
+  if (bridge) {
+    await bridge.mkdir(parentDir);
+    return;
+  }
   await mkdir(parentDir, { recursive: true });
 }
 
-export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolicy): Tool {
+export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
   return {
     name: 'apply_patch',
     description:
@@ -270,17 +276,33 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
           for (const hunk of hunks) {
             const path = resolveEnvironmentPath(hunk.path, agentHome).resolvedPath;
             // After an earlier deletion, a later add replaces the entry, not its old link target.
-            if (hunk.kind === 'add') await policy.assertWrite(path, preflightTarget(path));
-            else if (hunk.kind === 'delete') {
+            if (hunk.kind === 'add') {
+              const target = preflightTarget(path);
+              await policy.assertWrite(path, target);
+              await bridge?.resolve(path, 'write', target);
+            } else if (hunk.kind === 'delete') {
               await policy.assert(path, 'write', 'entry');
+              await bridge?.resolve(path, 'write', 'entry');
               removedPaths.add(pathKey(path));
             } else {
-              await policy.assert(path, hunk.moveTo ? 'read' : 'write', preflightTarget(path));
+              const target = preflightTarget(path);
+              await policy.assert(path, hunk.moveTo ? 'read' : 'write', target);
               if (hunk.moveTo) {
+                await bridge?.resolve(path, 'read');
+                await bridge?.resolve(path, 'write', 'entry');
                 const destination = resolveEnvironmentPath(hunk.moveTo, agentHome).resolvedPath;
                 await policy.assertWrite(destination, preflightTarget(destination));
+                if (bridge) {
+                  const source = await bridge.resolve(path, 'write', 'entry');
+                  const moveTarget = await bridge.resolve(destination, 'write');
+                  if (pathIdentity(source.grant.root) !== pathIdentity(moveTarget.grant.root)) {
+                    throw new Error(`Sandbox filesystem policy rejects move across grant roots: ${path}`);
+                  }
+                }
                 await policy.assert(path, 'write', 'entry');
                 removedPaths.add(pathKey(path));
+              } else {
+                await bridge?.resolve(path, 'read', target);
               }
             }
           }
@@ -324,7 +346,8 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
               commit: async () => {
                 await policy?.assert(path, 'write', 'entry');
                 context.signal.throwIfAborted();
-                await rm(path);
+                if (bridge) await bridge.remove(path, { recursive: false });
+                else await rm(path);
                 recordSummary(summary, 'deleted', target.displayPath);
               },
             });
@@ -335,7 +358,10 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
             const key = await contentKey(path);
             let exists = projected.has(key) && projected.get(key) !== null;
             if (!projected.has(key)) {
-              try { await stat(path); exists = true; }
+              try {
+                const current = bridge ? await bridge.stat(path) : await stat(path);
+                exists = current !== null;
+              }
               catch (error) { if (!missing(error)) throw error; }
             }
             if (!exists) replacedEntries.add(pathKey(path));
@@ -348,9 +374,10 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
               commit: async () => {
                 await policy?.assertWrite(path);
                 context.signal.throwIfAborted();
-                await ensureParentDir(path);
+                await ensureParentDir(path, bridge);
                 await policy?.assert(path, 'write');
-                await writeFile(path, hunk.contents, { encoding: 'utf8', signal: context.signal });
+                if (bridge) await bridge.writeFile(path, hunk.contents);
+                else await writeFile(path, hunk.contents, { encoding: 'utf8', signal: context.signal });
                 recordSummary(summary, 'added', target.displayPath);
               },
             });
@@ -361,7 +388,9 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
           const key = await contentKey(path);
           let before = projected.get(key);
           if (before === null) throw new Error(`File was removed by an earlier patch hunk: ${path}`);
-          const original = before ?? await readFile(path, { encoding: 'utf8', signal: context.signal });
+          const original = before ?? (bridge
+            ? (await bridge.readFile(path)).toString('utf8')
+            : await readFile(path, { encoding: 'utf8', signal: context.signal }));
           const updatedContent = await applyUpdateHunk(path, hunk.chunks, { readFile: async () => original });
           const destination = hunk.moveTo ? resolveEnvironmentPath(hunk.moveTo, agentHome) : target;
           if (hunk.moveTo) {
@@ -383,14 +412,16 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
                 await policy?.assertWrite(destination.resolvedPath);
                 await policy?.assert(path, 'write', 'entry');
                 context.signal.throwIfAborted();
-                await ensureParentDir(destination.resolvedPath);
+                await ensureParentDir(destination.resolvedPath, bridge);
               }
               await policy?.assert(destination.resolvedPath, 'write');
-              await writeFile(destination.resolvedPath, updatedContent, { encoding: 'utf8', signal: context.signal });
+              if (bridge) await bridge.writeFile(destination.resolvedPath, updatedContent);
+              else await writeFile(destination.resolvedPath, updatedContent, { encoding: 'utf8', signal: context.signal });
               if (hunk.moveTo) {
                 await policy?.assert(path, 'write', 'entry');
                 context.signal.throwIfAborted();
-                await rm(path);
+                if (bridge) await bridge.remove(path, { recursive: false });
+                else await rm(path);
               }
               recordSummary(summary, 'modified', destination.displayPath);
             },

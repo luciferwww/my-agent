@@ -48,12 +48,18 @@ each new GET URL before access, including redirect targets; authorization waits
 do not consume its network budget. No formal request is added merely to wrap
 `skill`, `task`, Memory or Process.
 
-With Sandbox enabled, seven file/search tools use one Builtins-owned software policy:
-explicit System32/Node/Bootstrap/manifest/Linux npm reads plus user read/write/deny.
-No copied OS access, per-Exec TEMP or implicit Home/cwd grant. Rules are canonicalized
+With Sandbox enabled, seven file/search tools use one Runtime-owned
+`FilesystemPlan`: explicit System32/Node/Bootstrap/manifest/Linux npm reads plus
+user read/write/deny. A `FilesystemPolicy` and `SandboxFsBridge` derive from the
+plan, and the Exec adapter projects its MXC request from the same plan rather
+than reading `SandboxConfig` path lists again. No copied OS access, per-Exec
+TEMP or implicit Home/cwd grant. Rules are canonicalized
 per operation; equal paths use deny > read > write and deeper rules override parents.
-Directories cover descendants, including new files. Checks distinguish link targets
-from removed link entries and validate needed parent creation. Listings/searches skip
+Directories cover descendants, including new files. Checks and admitted I/O go
+through the bridge; checks distinguish link targets
+from removed link entries, validate needed parent creation, and conservatively
+reject multiply-linked files for content operations because the portable API
+cannot prove every other link name stays inside the plan. Listings/searches skip
 denied subtrees; allowed descendants remain directly addressable. Realpath/check
 failures, including dangling listed links, fail explicitly rather than silently
 filtering errors. This is software validation, not race-free or OS containment.

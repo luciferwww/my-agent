@@ -6,7 +6,7 @@
 > Linux amendment: Automated WSL/package and recorded Agent manual results accepted by owner on 2026-11-24
 > Network amendment: Three startup-only network modes accepted by owner on 2026-11-24; Linux host loopback remains unsupported
 > Authority: Opt-in Builtin Exec containment and private lifecycle contract
-> Filesystem amendment: Validated for recorded automated checks and owner-reported Windows manual verification on 2026-11-25; no native Linux MXC revalidation
+> Filesystem amendment: Validated for recorded automated checks and owner-reported Windows manual verification on 2026-11-25; plan/bridge unification validated by automated checks on 2026-12-05 without new native Linux MXC revalidation
 
 ## Scope and configuration
 
@@ -57,9 +57,13 @@ and denies that block required private temp.
 
 The execution directory is the ordinary resolved `cwd`, not a grant. Explicit
 read/write/denied paths, necessary runtime/OS reads, owned private temporary data
-and execution-volume metadata form the effective request. Follow native
-path/alias precedence; report baseline OS access rather than claiming configured
-lists are the entire filesystem. Do not implicitly write-enable Agent Home/cwd.
+and execution-volume metadata form the effective request. Host tools never
+receive that native baseline. The Exec projection emits plan read grants as
+read-only, plan write grants as read-write except where the same canonical root
+is also read-only, and the deny overlay unchanged; the private Exec root is
+always read-write. Follow native path/alias precedence; report baseline OS access
+rather than claiming configured lists are the entire filesystem. Do not
+implicitly write-enable Agent Home/cwd.
 
 `network` defaults to `none`. With Sandbox enabled:
 
@@ -97,13 +101,17 @@ does not remove confinement, and Tool-name deny stays final.
 
 ### Host file-tool policy
 
-With Sandbox enabled, `list_dir`, `read_file`, `file_search`, `grep_search`,
-`write_file`, `edit_file`, and `apply_patch` check shared explicit dependency
-reads plus configured read/write/deny in software. Explicit System32, Node,
-Bootstrap/manifest and selected Linux npm reads are reused, not persisted into
-user path lists. Native OS/mount/metadata access and per-Exec TEMP are not
-automatically granted to host file tools. Uncovered paths are denied.
-With Sandbox disabled, these tools use host permissions without these checks.
+With Sandbox enabled, Runtime builds one immutable `FilesystemPlan` from
+explicit dependency reads plus configured read/write/deny. The host file-tool
+`FilesystemPolicy` and `SandboxFsBridge` are derived from that plan, and the
+Exec adapter projects its MXC filesystem request from the same plan. Host
+tools perform admitted reads and writes through the bridge; an authored grant
+is not re-interpreted by a second allowlist. The plan contains only authored
+grants: explicit System32, Node, Bootstrap/manifest and selected Linux npm
+reads are dependency grants, not persisted user path lists. Native OS access
+and per-Exec TEMP remain backend runtime facts and are never added to the
+host-tool plan. Uncovered paths are denied. With Sandbox disabled, these tools
+and Exec use host permissions without a plan, policy, or bridge.
 
 Directory rules cover descendants and new files; same canonical path uses
 deny > read > write, with most-specific child rules taking precedence.
@@ -111,9 +119,12 @@ No new trusted-resource write-conflict refusal is introduced. Existing Exec
 required-deny checks and private TEMP ownership are unchanged.
 Denied traversal subtrees are skipped; allowed children remain directly
 addressable. Reads/overwrites follow targets; link removal checks the link entry.
-Missing parents actually created must be writable. Multi-file patch permission
-preflight occurs before mutations but is not a transaction or rollback.
-Realpath checks do not eliminate races or provide OS-level containment.
+A multiply-linked file is conservatively rejected for content operations because
+the portable host API cannot prove every other link name stays inside the plan.
+Missing parents actually created must be writable; an existing parent needs no
+write grant. Multi-file patch permission and bridge admission are checked before
+mutations but are not a transaction or rollback. Realpath checks do not eliminate
+races or provide OS-level containment.
 
 Tool approval no longer treats Home-external paths specially, including when
 Sandbox is off. Normal allow/deny, mandatory manual Exec approval and absence

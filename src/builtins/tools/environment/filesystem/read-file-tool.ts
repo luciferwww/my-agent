@@ -4,6 +4,7 @@ import type { Tool } from '../../../../core/tools/types.js';
 import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
+import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 const DEFAULT_MAX_LINES = 200;
 
@@ -45,7 +46,7 @@ function formatReadResult(params: {
   return `${header.join('\n')}\n\n${params.selectedLines.join('\n')}`.trimEnd();
 }
 
-export function createReadFileTool(agentHome: string, policy?: FilesystemPolicy): Tool {
+export function createReadFileTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
   return {
     name: 'read_file',
     description: 'Read file contents, optionally limited to a 1-based line range.',
@@ -81,8 +82,10 @@ export function createReadFileTool(agentHome: string, policy?: FilesystemPolicy)
           };
         }
 
-        const targetStat = await stat(target.resolvedPath);
-        if (!targetStat.isFile()) {
+        const isFile = bridge
+          ? (await bridge.stat(target.resolvedPath))?.type === 'file'
+          : (await stat(target.resolvedPath)).isFile();
+        if (!isFile) {
           return {
             content: `Invalid input for tool "read_file": path is not a file: ${target.displayPath}`,
             outcome: 'failed',
@@ -94,7 +97,9 @@ export function createReadFileTool(agentHome: string, policy?: FilesystemPolicy)
         });
         context.signal.throwIfAborted();
         await policy?.assert(target.resolvedPath, 'read');
-        const raw = await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
+        const raw = bridge
+          ? (await bridge.readFile(target.resolvedPath)).toString('utf8')
+          : await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
         const lines = splitLines(raw);
         const totalLines = lines.length;
 

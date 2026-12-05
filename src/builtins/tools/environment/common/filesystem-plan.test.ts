@@ -1,0 +1,50 @@
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+import { createFilesystemPlan } from './filesystem-plan.js';
+import { resolveSandboxConfig } from '../process/sandbox/config.js';
+
+const root = resolve('sandbox-plan-root');
+
+describe('filesystem plan', () => {
+  it('is absent when sandbox is disabled or omitted', () => {
+    expect(createFilesystemPlan(undefined)).toBeUndefined();
+    expect(createFilesystemPlan(resolveSandboxConfig({ enabled: false, read: [root] }))).toBeUndefined();
+  });
+
+  it('retains every contributing source for a shared read grant', () => {
+    const plan = createFilesystemPlan(resolveSandboxConfig({
+      enabled: true,
+      read: [root],
+      write: [join(root, 'cache')],
+      deny: [join(root, 'secret')],
+    }), [root, join(root, 'dependency')])!;
+
+    expect(plan.grants.filter(grant => grant.root === root && grant.access === 'read')).toEqual([{
+      root,
+      access: 'read',
+      sources: ['dependency', 'configured-read'],
+    }]);
+    expect(plan.grants).toContainEqual({
+      root: join(root, 'dependency'),
+      access: 'read',
+      sources: ['dependency'],
+    });
+    expect(plan.grants).toContainEqual({
+      root: join(root, 'cache'),
+      access: 'write',
+      sources: ['configured-write'],
+    });
+    expect(plan.denied).toEqual([join(root, 'secret')]);
+  });
+
+  it('uses platform identity for grant deduplication', () => {
+    const variant = process.platform === 'win32' ? root.toUpperCase() : root;
+    const plan = createFilesystemPlan(resolveSandboxConfig({
+      enabled: true,
+      read: [root, variant],
+    }))!;
+
+    expect(plan.grants).toHaveLength(process.platform === 'win32' ? 1 : 2);
+  });
+});

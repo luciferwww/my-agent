@@ -11,7 +11,10 @@ import { createExecTool } from './process/exec-tool.js';
 import { processTool } from './process/process-tool.js';
 import type { CommandRunner } from './process/exec-types.js';
 import type { SandboxConfig } from './process/sandbox/config.js';
+import { createFilesystemPlan } from './common/filesystem-plan.js';
+import type { FilesystemPlan } from './common/filesystem-plan.js';
 import { createFilesystemPolicy } from './common/filesystem-policy.js';
+import { createSandboxFsBridge } from './common/sandbox-fs-bridge.js';
 
 export interface EnvironmentContributionOptions {
   readonly agentHome: string;
@@ -20,24 +23,27 @@ export interface EnvironmentContributionOptions {
   readonly processEnabled: boolean;
   readonly commandRunner?: CommandRunner;
   readonly sandbox?: SandboxConfig;
+  readonly filesystemPlan?: FilesystemPlan;
   readonly dependencyReads?: readonly string[];
 }
 
 export function createEnvironmentContribution(
   options: EnvironmentContributionOptions,
 ): RuntimeContributionUnit {
-  const policy = createFilesystemPolicy(options.sandbox, options.dependencyReads);
+  const plan = options.filesystemPlan ?? createFilesystemPlan(options.sandbox, options.dependencyReads);
+  const policy = createFilesystemPolicy(plan);
+  const bridge = plan && policy ? createSandboxFsBridge(plan, policy) : undefined;
   return Object.freeze({
     id: 'builtin-environment',
     source: 'builtin' as const,
     register(api: ExtensionRegistrationApi) {
-      api.registerTool(createListDirTool(options.agentHome, policy));
-      api.registerTool(createReadFileTool(options.agentHome, policy));
-      api.registerTool(createFileSearchTool(options.agentHome, policy));
-      api.registerTool(createGrepSearchTool(options.agentHome, policy));
-      api.registerTool(createApplyPatchTool(options.agentHome, policy));
-      api.registerTool(createWriteFileTool(options.agentHome, policy));
-      api.registerTool(createEditFileTool(options.agentHome, policy));
+      api.registerTool(createListDirTool(options.agentHome, policy, bridge));
+      api.registerTool(createReadFileTool(options.agentHome, policy, bridge));
+      api.registerTool(createFileSearchTool(options.agentHome, policy, bridge));
+      api.registerTool(createGrepSearchTool(options.agentHome, policy, bridge));
+      api.registerTool(createApplyPatchTool(options.agentHome, policy, bridge));
+      api.registerTool(createWriteFileTool(options.agentHome, policy, bridge));
+      api.registerTool(createEditFileTool(options.agentHome, policy, bridge));
       if (options.webFetchEnabled) api.registerTool(webFetchTool);
       if (options.execEnabled) api.registerTool(createExecTool(options.agentHome, options.commandRunner));
       if (options.processEnabled) api.registerTool(processTool);
