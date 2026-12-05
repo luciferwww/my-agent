@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createReadFileTool } from './read-file-tool.js';
+import { createFilesystemPlan } from '../common/filesystem-plan.js';
+import { createFilesystemPolicy } from '../common/filesystem-policy.js';
+import { createSandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import { resolveSandboxConfig } from '../process/sandbox/config.js';
 import type { Tool } from '../../../../core/tools/types.js';
 import { TEST_TOOL_CONTEXT } from '../../../../core/tools/test-utils.js';
 
@@ -55,6 +59,26 @@ describe('readFileTool', () => {
     const result = await readFileTool.execute({ path: 'note.txt', startLine: 3, endLine: 2 }, TEST_TOOL_CONTEXT);
     expect(result.outcome).toBe('failed');
     expect(result.content).toContain('startLine');
+  });
+
+  it('reads through the sandbox bridge and honors deny', async () => {
+    await writeFile(join(agentHome, 'allowed.txt'), 'allowed');
+    await writeFile(join(agentHome, 'secret.txt'), 'secret');
+    const plan = createFilesystemPlan(resolveSandboxConfig({
+      enabled: true,
+      read: [agentHome],
+      deny: [join(agentHome, 'secret.txt')],
+    }))!;
+    const policy = createFilesystemPolicy(plan);
+    const tool = createReadFileTool(agentHome, policy, createSandboxFsBridge(plan, policy!));
+
+    const allowed = await tool.execute({ path: 'allowed.txt' }, TEST_TOOL_CONTEXT);
+    expect(allowed.outcome).toBe('success');
+    expect(allowed.content).toContain('allowed');
+
+    const denied = await tool.execute({ path: 'secret.txt' }, TEST_TOOL_CONTEXT);
+    expect(denied.outcome).toBe('failed');
+    expect(denied.content).toContain('rejects read');
   });
 
   it('allows an approved caller to read outside Agent Home', async () => {

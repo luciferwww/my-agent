@@ -799,7 +799,7 @@ describe('AgentRunner', () => {
               blockId: 'thinking-0',
               completion: {
                 status: 'complete',
-                text: '',
+                text: 'thinking '.repeat(600),
                 replay: { format: 'provider.reasoning.v1', payload: { opaque: 'current state' } },
               },
             };
@@ -829,6 +829,7 @@ describe('AgentRunner', () => {
         model: 'test',
         systemPrompt: '',
         turnId: 'tool-turn',
+        contextWindowTokens: 1000,
         tools: [{ name: 'lookup', description: 'Lookup', inputSchema: { type: 'object' } }],
       });
       expect(result.text).toBe('Done');
@@ -841,6 +842,75 @@ describe('AgentRunner', () => {
           }),
           expect.objectContaining({ type: 'tool_use', id: 'lookup-1' }),
         ]));
+    });
+
+    it('uses measured input before a continuation when heuristic history would fit', async () => {
+      await appendPersistedMessage(sessionManager, { role: 'user', content: 'Older question '.repeat(5) }, 'old-turn');
+      await appendPersistedMessage(sessionManager, { role: 'assistant', content: 'Older answer '.repeat(5) }, 'old-turn');
+      const llmClient = createMockLLMClient([
+        [
+          { type: 'message_start' },
+          { type: 'tool_use', id: 'lookup-1', name: 'lookup', input: {} },
+          { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 950, outputTokens: 5 } },
+        ],
+        [
+          { type: 'message_start' },
+          { type: 'text_delta', text: 'Summary.' },
+          { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 20, outputTokens: 3 } },
+        ],
+        [
+          { type: 'message_start' },
+          { type: 'text_delta', text: 'Finished.' },
+          { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 3 } },
+        ],
+      ]);
+      const toolExecutor = vi.fn(async () => ({ content: 'Found' }));
+      const runner = new AgentRunner({ llmClient, sessionManager, toolExecutor });
+      const compact = vi.fn();
+      runner.on('before_compaction', compact);
+      const result = await runner.run({
+        sessionId: MAIN_SESSION_ID,
+        message: 'Look up',
+        model: 'test',
+        systemPrompt: '',
+        turnId: 'dense-input-turn',
+        contextWindowTokens: 1000,
+        tools: [{ name: 'lookup', description: 'Lookup', inputSchema: { type: 'object' } }],
+        compaction: {
+          enabled: true, reserveTokens: 0, keepRecentTurns: 1, toolResultContextShare: 0.5,
+          toolResultHeadChars: 100, toolResultTailChars: 100, timeoutSeconds: 30,
+        },
+      });
+
+      expect(result.text).toBe('Finished.');
+      expect(result.compacted).toBe(true);
+      expect(compact).toHaveBeenCalledTimes(1);
+      expect(toolExecutor).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not compact a completed answer merely because its output exceeds the next-call budget', async () => {
+      const answer = 'a'.repeat(4000);
+      const llmClient = createMockLLMClient([[
+        { type: 'message_start' },
+        { type: 'text_delta', text: answer },
+        { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 1000 } },
+      ]]);
+      const runner = new AgentRunner({ llmClient, sessionManager });
+      const compact = vi.fn();
+      runner.on('before_compaction', compact);
+
+      const result = await runner.run({
+        sessionId: MAIN_SESSION_ID,
+        message: 'Answer',
+        model: 'test',
+        systemPrompt: '',
+        turnId: 'final-answer-turn',
+        contextWindowTokens: 1000,
+      });
+
+      expect(result.text).toBe(answer);
+      expect(result.compacted).toBe(false);
+      expect(compact).not.toHaveBeenCalled();
     });
 
     it('handles empty response', async () => {
@@ -1439,6 +1509,82 @@ describe('AgentRunner', () => {
         .find(({ message }) => message.role === 'user' && message.content === 'interrupt now')
         ?.message.reasoning).toEqual({ effort: 'high' });
       expect(claimSteeringMessages).toHaveBeenCalled();
+    });
+
+    it.each(['preemptive', 'overflow'])('preserves claimed steering and its prepared prompt across %s compaction', async (trigger) => {
+      for (const [index, role] of ['user', 'assistant', 'user', 'assistant'].entries()) {
+        await appendPersistedMessage(sessionManager, {
+          role: role === 'user' ? 'user' : 'assistant',
+          content: String(index).repeat(500),
+        }, `older-turn-${Math.floor(index / 2)}`);
+      }
+      const delegate = createMockLLMClient([
+        [
+          { type: 'message_start' },
+          { type: 'text_delta', text: 'Draft.' },
+          {
+            type: 'message_end', stopReason: 'end_turn',
+            usage: { inputTokens: trigger === 'preemptive' ? 750 : 10, outputTokens: 2 },
+          },
+        ],
+        [
+          { type: 'message_start' },
+          { type: 'text_delta', text: 'Summary.' },
+          { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 20, outputTokens: 3 } },
+        ],
+        [
+          { type: 'message_start' },
+          { type: 'text_delta', text: 'Final JSON.' },
+          { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 200, outputTokens: 3 } },
+        ],
+      ]);
+      const requests: ChatMessage[][] = [];
+      const llmClient: ModelInvocationPort = {
+        async *chatStream(request) {
+          requests.push(structuredClone(request.messages));
+          if (trigger === 'overflow' && requests.length === 2) {
+            throw new ContextOverflowError('Provider rejected the steering request', 'overflow');
+          }
+          yield* delegate.chatStream(request);
+        },
+        chat: delegate.chat,
+      };
+      let claimed = false;
+      const claimReady = vi.fn(() => {
+        if (claimed) return [];
+        claimed = true;
+        return [{ role: 'user' as const, content: 'Use JSON only', messageId: 'steering-json' }];
+      });
+      const preparedPrompt = `${'model context '.repeat(50)}Use JSON only`;
+      const prepareSteeringMessages = vi.fn(async (messages: ChatMessage[]) =>
+        messages.map(message => ({ ...message, userPrompt: preparedPrompt })));
+      const runner = new AgentRunner({ llmClient, sessionManager });
+      const result = await runner.run({
+        sessionId: MAIN_SESSION_ID,
+        message: 'Original request',
+        originMessageId: 'original-request',
+        model: 'test',
+        systemPrompt: '',
+        turnId: 'steering-compaction',
+        contextWindowTokens: 1000,
+        steeringSource: testSteeringSource(claimReady),
+        prepareSteeringMessages,
+        compaction: {
+          enabled: true, reserveTokens: 0, keepRecentTurns: 1, toolResultContextShare: 0.5,
+          toolResultHeadChars: 100, toolResultTailChars: 100, timeoutSeconds: 30,
+        },
+      });
+
+      expect(result.compacted).toBe(true);
+      expect(result.text).toBe('Final JSON.');
+      expect(requests).toHaveLength(trigger === 'preemptive' ? 3 : 4);
+      expect(requests.at(-1)?.filter(message => message.content === preparedPrompt)).toHaveLength(1);
+      expect(requests.at(-1)?.at(-1)?.content).toBe(preparedPrompt);
+      expect(prepareSteeringMessages).toHaveBeenCalledTimes(1);
+      const records = sessionManager.getMessages(MAIN_SESSION_ID);
+      expect(records.filter(record => record.messageId === 'original-request')).toHaveLength(1);
+      expect(records.find(record => record.messageId === 'steering-json')?.message.content).toBe('Use JSON only');
+      expect(JSON.stringify(records)).not.toContain('model context');
     });
 
     it('spike: resumes the parent through an interruptible task and wait tool sequence', async () => {

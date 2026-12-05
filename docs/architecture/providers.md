@@ -30,6 +30,7 @@ src/builtins/providers/builtin/
 ├── OpenAIChatCompletionsClient.ts # OpenAI Chat Completions protocol Client
 ├── config.ts                   # module-owned configuration and operational defaults
 ├── client-common.ts            # shared HTTP/SSE conversion and error normalization
+├── context-overflow.ts         # layered overflow classification over provider error signals
 ├── runtime-unit.ts             # optional configured builtin Provider Unit
 └── index.ts
 
@@ -174,6 +175,15 @@ to Anthropic `max_tokens`, Responses `max_output_tokens`, or Chat Completions
 `max_tokens`. Without one, OpenAI requests omit output limits and Anthropic
 Messages supplies its private required `4,096` fallback.
 
+Overflow normalization is shared infrastructure rather than a per-Client
+decision. `context-overflow.ts` classifies structured HTTP/SSE error fields in
+this order: an exact provider code, credential and rate-limit vetoes, a visible
+4xx outside `400`/`413`/`422`, provider-specific wording, then generic wording
+that a 5xx status may still veto. Bodies that only carry `413` are accepted.
+Unrecognized shapes stay `ModelInvocationError`. Each table entry cites a real
+Provider sample and has one test, so adding a Provider is a one-line change to
+the table instead of an edit to three call sites.
+
 Responses maps explicit effort to `reasoning.effort` and requests readable
 summary only when the model registration declares that private adapter. Chat
 Completions maps explicit effort to `reasoning_effort`. Anthropic uses its
@@ -298,5 +308,5 @@ Model Reference comes from ordinary Agent configuration or the atomic
 | Kind | Evidence |
 |---|---|
 | Source | [Invocation errors](../../src/core/model-invocation/errors.ts), [Built-in Runtime Unit](../../src/builtins/providers/builtin/runtime-unit.ts), [Copilot client](../../extensions/copilot-provider/responses-client.ts) |
-| Tests | [Invocation error tests](../../src/core/model-invocation/errors.test.ts), [Built-in protocol tests](../../src/builtins/providers/builtin/protocol-clients.test.ts), [Copilot inference tests](../../extensions/copilot-provider/inference.test.ts) |
+| Tests | [Invocation error tests](../../src/core/model-invocation/errors.test.ts), [Built-in protocol tests](../../src/builtins/providers/builtin/protocol-clients.test.ts), [Overflow classification tests](../../src/builtins/providers/builtin/context-overflow.test.ts), [Copilot inference tests](../../extensions/copilot-provider/inference.test.ts) |
 | Controlling authority | [Model Resolution Specification](../specifications/model-resolution.md), [Model Invocation Errors Specification](../specifications/model-invocation-errors.md) |

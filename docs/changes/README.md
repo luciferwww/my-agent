@@ -13,9 +13,11 @@ retaining a Change record.
 
 ## Active
 
-当前无Active Change。
+- None.
 
 ## Archived
+
+- [Sandbox Filesystem Plan and Bridge](archive/sandbox-filesystem-bridge/plan.md), with its [Validated Specification](archive/sandbox-filesystem-bridge/specification.md) and [Validation](archive/sandbox-filesystem-bridge/validation.md) — FSB-0至FSB-5 Completed，owner接受并归档；一份 `FilesystemPlan` 同时驱动软件策略、`SandboxFsBridge` 与 Exec 投影，自动化、lint、build通过，未做新的原生 Linux MXC 复验。[ADR-031](../decisions/adr-031-shared-sandbox-filesystem-plan.md)与[Sandbox Execution](../specifications/sandbox-execution.md)拥有长久契约。
 
 - [工具主动授权](archive/tool-owned-authorization/plan.md)、[契约承接](archive/tool-owned-authorization/specification.md)及[Change内接受记录](archive/tool-owned-authorization/proposed-adr.md) — TA-0至TA-4为Completed；本地验证、8例真实Reviewer合成评审、本批owner试用反馈及最终review已收口，owner在结果报告后回复“继续”，按已报告边界确认交付。已物理归档；[ADR-030](../decisions/adr-030-tool-owned-authorization.md)与Stable Spec拥有长久契约，不扩大未验证场景，不包含额外模型/环境操作或推送。
 

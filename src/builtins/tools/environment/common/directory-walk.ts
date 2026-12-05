@@ -1,6 +1,8 @@
 import { readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
+import type { SandboxFsBridge } from './sandbox-fs-bridge.js';
+
 const IGNORED_DIRECTORIES = new Set(['.git', 'node_modules']);
 
 function normalizeForDisplay(value: string): string {
@@ -16,6 +18,7 @@ export async function listDirectoryFiles(
   rootDir: string,
   canRead?: (path: string) => Promise<boolean>,
   signal?: AbortSignal,
+  bridge?: SandboxFsBridge,
 ): Promise<DirectoryFileEntry[]> {
   const files: DirectoryFileEntry[] = [];
 
@@ -23,21 +26,22 @@ export async function listDirectoryFiles(
     signal?.throwIfAborted();
     if (canRead && !await canRead(currentDir)) return;
     signal?.throwIfAborted();
-    const entries = await readdir(currentDir, { withFileTypes: true });
+    const entries = bridge
+      ? await bridge.readDirectory(currentDir)
+      : (await readdir(currentDir, { withFileTypes: true })).map(entry => ({
+        name: entry.name,
+        type: entry.isDirectory() ? 'directory' as const : entry.isFile() ? 'file' as const : 'other' as const,
+      }));
     entries.sort((left, right) => left.name.localeCompare(right.name));
 
     for (const entry of entries) {
       signal?.throwIfAborted();
       const absolutePath = join(currentDir, entry.name);
-      if (!entry.isDirectory() && !entry.isFile()) continue;
-      if (entry.isDirectory() && IGNORED_DIRECTORIES.has(entry.name)) continue;
+      if (entry.type === 'other') continue;
+      if (entry.type === 'directory' && IGNORED_DIRECTORIES.has(entry.name)) continue;
       if (canRead && !await canRead(absolutePath)) continue;
-      if (entry.isDirectory()) {
+      if (entry.type === 'directory') {
         await walk(absolutePath);
-        continue;
-      }
-
-      if (!entry.isFile()) {
         continue;
       }
 

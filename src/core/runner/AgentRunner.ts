@@ -42,7 +42,11 @@ import {
 } from './compaction-config.js';
 import { runBeforeToolCall, runAfterToolCall, runBeforeCompaction, runAfterCompaction } from './hooks/index.js';
 import { pruneToolResults, pruneToolResultsAggregate } from './context/tool-result-pruning.js';
-import { checkContextBudget } from './context/context-budget.js';
+import {
+  capturePromptSnapshot,
+  checkContextBudget,
+  type PromptUsageAnchor,
+} from './context/context-budget.js';
 import { resolveInputTokenBudget } from './context/input-budget.js';
 import { estimatePromptTokens } from './context/token-estimation.js';
 import { filterIncompatibleThinking } from './context/filter-incompatible-thinking.js';
@@ -71,8 +75,8 @@ interface InternalRunResult extends Omit<RunResult, 'content'> {
 const MAX_COMPACTION_RETRIES = 3;
 
 /**
- * Inner-loop threshold. After a tool result is appended, proactively throw
- * ContextOverflowError when estimated tokens exceed this context-window ratio.
+ * Continuation threshold, checked only before another Model call at a settled
+ * Framework boundary.
  */
 const INNER_LOOP_OVERFLOW_THRESHOLD = 0.9;
 
@@ -156,12 +160,16 @@ export class AgentRunner {
    * A trailing toolResult is only logged because repairing an interrupted tool
    * call requires richer semantic recovery.
    */
-  private sanitizeSessionTail(turnCtx: TurnContext): void {
+  private sanitizeSessionTail(
+    turnCtx: TurnContext,
+    pendingSteering?: ReadonlyMap<string, ChatMessage>,
+  ): void {
     const { sessionId: sessionKey } = turnCtx;
     const records = this.sessionManager.getMessages(sessionKey);
     if (records.length === 0) return;
 
     const last = records[records.length - 1]!;
+    if (pendingSteering?.has(last.id)) return;
     if (last.message.role !== 'user') {
       if (last.message.role === 'toolResult') {
         logger.warn('[sanitizeSessionTail] session tail is toolResult (interrupted mid-tool-call); skipping cleanup', {
@@ -420,10 +428,12 @@ export class AgentRunner {
     let compactionAttempts = 0;
     let compacted = false;
 
+    // Keep model-only views of claimed, persisted inputs until a Model call accepts them.
+    const pendingSteering = new Map<string, ChatMessage>();
     // Outer retry loop compacts the Session after ContextOverflowError.
     while (true) {
       try {
-        const result = await this.runAttempt(turnCtx, params, inputBudgetTokens, compaction);
+        const result = await this.runAttempt(turnCtx, params, inputBudgetTokens, compaction, pendingSteering);
         const finalResult = this.withReviewerUsage(this.toPublicRunResult(result, compacted), params);
         this.emit(turnCtx, { type: 'run_end', result: finalResult });
         return finalResult;
@@ -448,7 +458,7 @@ export class AgentRunner {
           });
           // Persist an LLM summary, then retry against the reloaded compacted history.
           try {
-            await this.compactHistory(turnCtx, params, compaction, err.trigger);
+            await this.compactHistory(turnCtx, params, compaction, err.trigger, pendingSteering);
           } catch (compactErr) {
             // An abort during compaction returns cleanly under the section 4 contract.
             if (this.isAbortError(compactErr, params.signal)) {
@@ -498,17 +508,19 @@ export class AgentRunner {
     params: RunParams,
     inputBudgetTokens: number,
     compaction: CompactionConfig,
+    pendingSteering: Map<string, ChatMessage>,
   ): Promise<Omit<InternalRunResult, 'compacted'>> {
     const turnSignal = params.signal ?? new AbortController().signal;
 
-    this.sanitizeSessionTail(turnCtx);
+    this.sanitizeSessionTail(turnCtx, pendingSteering);
 
     await this.recoverPersistedToolLifecycle(params.sessionId);
 
     // Repair missing tool results from persisted state before loading history.
     await this.repairOrphanToolUses(turnCtx);
 
-    let messages = filterIncompatibleThinking(this.loadHistory(params.sessionId), params.resolvedModel);
+    let messages = filterIncompatibleThinking(this.loadHistory(params.sessionId, pendingSteering), params.resolvedModel);
+    const resumingSteering = pendingSteering.size > 0;
 
     // Layer 1 prunes individual historical tool results, not the current message.
     if (compaction.enabled) {
@@ -522,20 +534,32 @@ export class AgentRunner {
       });
     }
 
-    // Layer 2 routes before the current message is added to historical messages.
-    if (compaction.enabled) {
-      const budget = checkContextBudget({
+    let usageAnchor: PromptUsageAnchor | undefined;
+    const applyContextBudget = (
+      tools: readonly ToolDefinition[],
+      currentPrompt?: string | ChatContentBlock[],
+      thresholdTokens = inputBudgetTokens,
+    ) => {
+      const check = () => checkContextBudget({
         messages,
         systemPrompt: params.systemPrompt,
-        currentPrompt: params.userPrompt ?? params.message,
-        inputBudgetTokens,
+        tools,
+        currentPrompt,
+        usageAnchor,
+        inputBudgetTokens: thresholdTokens,
         config: compaction,
       });
+      let budget = check();
+      if (budget.route === 'truncate_tool_results_only') {
+        messages = pruneToolResultsAggregate(messages, inputBudgetTokens, compaction);
+        budget = check();
+      }
 
       logger.debug('context budget route', {
         sessionKey: params.sessionId,
         turnId: params.turnId,
         route: budget.route,
+        estimateSource: budget.estimateSource,
         estimatedTokens: budget.estimatedTokens,
         availableTokens: budget.availableTokens,
       });
@@ -544,35 +568,41 @@ export class AgentRunner {
         logger.warn('context budget estimate unavailable for Provider replay state; deferring to Provider', {
           sessionKey: params.sessionId,
           turnId: params.turnId,
+          estimateSource: budget.estimateSource,
           estimatedKnownTokens: budget.estimatedTokens,
           availableTokens: budget.availableTokens,
         });
       }
 
-      if (budget.route === 'truncate_tool_results_only') {
-        // Layer 1.5 applies the aggregate tool-result budget without an LLM call.
-        messages = pruneToolResultsAggregate(messages, inputBudgetTokens, compaction);
-      } else if (budget.route === 'compact') {
-        // Delegate preemptive LLM summarization to the outer retry loop.
+      if (budget.route === 'compact' || budget.route === 'truncate_tool_results_only') {
         throw new ContextOverflowError(
           `Preemptive compaction required: estimated ${budget.estimatedTokens} tokens `
           + `exceeds budget ${budget.availableTokens} tokens`,
           'preemptive',
         );
       }
-      // A fits route continues directly.
+    };
+
+    // Keep the initiating input outside persisted history until preflight fits.
+    if (compaction.enabled) {
+      applyContextBudget(
+        [...params.toolProjection.visibleDefinitions(params.toolPolicy)],
+        resumingSteering ? undefined : params.userPrompt ?? params.message,
+      );
     }
 
-    await this.sessionManager.appendMessage(params.sessionId, {
-      turnId: params.turnId,
-      role: 'user',
-      content: params.message,
-      ...(params.originMessageId ? { messageId: params.originMessageId } : {}),
-      ...(params.reasoningPreference === undefined
-        ? {}
-        : { reasoning: params.reasoningPreference }),
-    });
-    messages = [...messages, { role: 'user', content: params.userPrompt ?? params.message }];
+    if (!resumingSteering) {
+      await this.sessionManager.appendMessage(params.sessionId, {
+        turnId: params.turnId,
+        role: 'user',
+        content: params.message,
+        ...(params.originMessageId ? { messageId: params.originMessageId } : {}),
+        ...(params.reasoningPreference === undefined
+          ? {}
+          : { reasoning: params.reasoningPreference }),
+      });
+      messages = [...messages, { role: 'user', content: params.userPrompt ?? params.message }];
+    }
 
     // Main LLM and tool-use loop.
     let totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
@@ -608,6 +638,14 @@ export class AgentRunner {
           };
         }
 
+        const tools = [...params.toolProjection.visibleDefinitions(params.toolPolicy)];
+        if (compaction.enabled && llmCallCount > 0 && !toolFramework.hasUnsettledWork()) {
+          applyContextBudget(tools, undefined, Math.floor(inputBudgetTokens * INNER_LOOP_OVERFLOW_THRESHOLD));
+        }
+        const promptSnapshot = compaction.enabled
+          ? capturePromptSnapshot({ messages, systemPrompt: params.systemPrompt, tools })
+          : undefined;
+
         const assistantMessageId = randomUUID();
         const llmRound = llmCallCount;
         this.emit(turnCtx, {
@@ -622,7 +660,7 @@ export class AgentRunner {
           messageId: assistantMessageId,
           system: params.systemPrompt,
           messages,
-          tools: [...params.toolProjection.visibleDefinitions(params.toolPolicy)],
+          tools,
           ...(params.reasoningPolicy === undefined
             ? {}
             : { reasoning: params.reasoningPolicy }),
@@ -635,6 +673,12 @@ export class AgentRunner {
 
         lastContent = llmResult.content;
         lastStopReason = llmResult.stopReason;
+        if (lastStopReason !== 'aborted' && lastStopReason !== 'error') {
+          pendingSteering.clear();
+        }
+        if (promptSnapshot && lastStopReason !== 'aborted' && lastStopReason !== 'error') {
+          usageAnchor = { prompt: promptSnapshot, inputTokens: llmResult.usage.inputTokens };
+        }
         if (consumesCompletionReserve) completionReserveHeld = false;
 
         // Partial-stream branch: callLLMStream returns stopReason='aborted'.
@@ -874,6 +918,7 @@ export class AgentRunner {
             messages,
             turnCtx,
             steeringMayUseBudget,
+            pendingSteering,
           );
           if (!steeringClaimedWhileWaiting) nextCallConsumesReserve = true;
           hasMoreToolCalls = true;
@@ -883,25 +928,6 @@ export class AgentRunner {
 
         if (turnSignal.aborted) {
           throw new DOMException('Aborted', 'AbortError');
-        }
-
-        // Never abandon an active Framework to compact. Tool execution and Host
-        // completion persistence must converge before the outer retry can reload.
-        if (compaction.enabled && !toolFramework.hasUnsettledWork()) {
-          const estimated = estimatePromptTokens({ messages, systemPrompt: params.systemPrompt });
-          if (estimated > inputBudgetTokens * INNER_LOOP_OVERFLOW_THRESHOLD) {
-            logger.warn('inner-loop overflow threshold breached', {
-              sessionKey: params.sessionId,
-              turnId: params.turnId,
-              estimatedTokens: estimated,
-              inputBudgetTokens,
-              thresholdPct: INNER_LOOP_OVERFLOW_THRESHOLD * 100,
-            });
-            throw new ContextOverflowError(
-              `Context exceeds ${INNER_LOOP_OVERFLOW_THRESHOLD * 100}% threshold during tool loop `
-              + `(estimated ${estimated} of ${inputBudgetTokens} tokens)`,
-            );
-          }
         }
 
         const steeringMayUseBudget =
@@ -925,6 +951,7 @@ export class AgentRunner {
               params.turnId,
               messages,
               preparedMessages,
+              pendingSteering,
             );
             hasMoreToolCalls = true;
           }
@@ -979,10 +1006,11 @@ export class AgentRunner {
     params: RunParams,
     compaction: CompactionConfig,
     trigger: 'preemptive' | 'overflow' | 'manual',
+    pendingSteering: ReadonlyMap<string, ChatMessage>,
   ): Promise<void> {
-    this.sanitizeSessionTail(turnCtx);
+    this.sanitizeSessionTail(turnCtx, pendingSteering);
 
-    const messages = this.loadHistory(params.sessionId);
+    const messages = this.loadHistory(params.sessionId, pendingSteering);
     const estimatedTokens = estimatePromptTokens({ messages });
     const turnSignal = params.signal ?? new AbortController().signal;
 
@@ -1004,7 +1032,14 @@ export class AgentRunner {
     const compactResult = await compactMessages({
       sessionId: turnCtx.sessionId,
       messages,
-      config: compaction,
+      config: pendingSteering.size === 0 ? compaction : {
+        ...compaction,
+        // Retain the preceding user turn too, including any owning Tool exchange.
+        keepRecentTurns: Math.max(
+          compaction.keepRecentTurns,
+          [...pendingSteering.values()].filter(message => message.role === 'user').length + 1,
+        ),
+      },
       llmClient: params.resolvedModel.invocationPort,
       model: params.resolvedModel.identity.modelId,
       outputTokenLimit: params.resolvedModel.invocationDefaults.outputTokenLimit,
@@ -1064,7 +1099,10 @@ export class AgentRunner {
    *
    * toolResult records become user-role messages for the Anthropic API.
    */
-  private loadHistory(sessionKey: string): ChatMessage[] {
+  private loadHistory(
+    sessionKey: string,
+    pendingSteering?: ReadonlyMap<string, ChatMessage>,
+  ): ChatMessage[] {
     const records = this.sessionManager.getMessages(sessionKey);
     const lifecycleRecords = this.sessionManager.getAsyncToolRecords(sessionKey);
 
@@ -1104,7 +1142,7 @@ export class AgentRunner {
         continue;
       }
 
-      messages.push({
+      messages.push(pendingSteering?.get(record.id) ?? {
         role: record.message.role,
         content: record.message.content,
         ...(record.message.role === 'assistant' && record.message.invocation !== undefined
@@ -1608,6 +1646,7 @@ export class AgentRunner {
     messages: ChatMessage[],
     turnCtx: TurnContext,
     allowSteering: boolean,
+    pendingSteering?: Map<string, ChatMessage>,
   ): Promise<boolean> {
     const hostCompletions: string[] = [];
     while (framework.hasUnsettledWork()) {
@@ -1630,6 +1669,7 @@ export class AgentRunner {
           params.turnId,
           messages,
           prepared,
+          pendingSteering,
         );
         return true;
       }
@@ -1863,20 +1903,23 @@ export class AgentRunner {
     turnId: string,
     targetMessages: ChatMessage[],
     injectedMessages: import('./types.js').SteeringMessage[],
+    pendingSteering?: Map<string, ChatMessage>,
   ): Promise<void> {
     for (const injected of injectedMessages) {
       const { reasoning, messageId, userPrompt, ...message } = injected;
       if (message.origin === 'host') {
         throw new TypeError('Trusted Host messages cannot enter through steering injection.');
       }
-      targetMessages.push({ ...message, content: userPrompt ?? message.content });
-      await this.sessionManager.appendMessage(sessionKey, {
+      const modelMessage = { ...message, content: userPrompt ?? message.content };
+      targetMessages.push(modelMessage);
+      const record = await this.sessionManager.appendMessage(sessionKey, {
         turnId,
         ...(messageId === undefined ? {} : { messageId }),
         role: message.role,
         content: message.content,
         ...(reasoning === undefined ? {} : { reasoning }),
       });
+      pendingSteering?.set(record.id, modelMessage);
     }
   }
 

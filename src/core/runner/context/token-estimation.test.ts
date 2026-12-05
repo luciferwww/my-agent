@@ -58,6 +58,15 @@ describe('token-estimation', () => {
       expect(tokens).toBe(254);
     });
 
+    it('counts execution receipts instead of treating accepted work as empty content', () => {
+      const empty: ChatMessage = { role: 'user', content: [] };
+      const receipt: ChatMessage = {
+        role: 'user',
+        content: [{ type: 'execution_accepted', tool_use_id: 'call-1', execution_id: 'execution-1' }],
+      };
+      expect(estimateMessageTokens(receipt)).toBeGreaterThan(estimateMessageTokens(empty));
+    });
+
     it('estimates image block via Anthropic patch formula (ceil(w/28) * ceil(h/28))', () => {
       const msg: ChatMessage = {
         role: 'user',

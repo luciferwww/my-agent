@@ -6,6 +6,7 @@ import { ToolAuthorizationError } from '../../../../core/tools/operation-authori
 import { formatFileWriteDiff } from './apply-patch-update.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
+import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 function formatWriteResult(params: { path: string; created: boolean; bytesWritten: number }): string {
   return [
@@ -15,7 +16,7 @@ function formatWriteResult(params: { path: string; created: boolean; bytesWritte
   ].join('\n');
 }
 
-export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy): Tool {
+export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
   return {
     name: 'write_file',
     description:
@@ -51,7 +52,9 @@ export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy
         let before = '';
 
         try {
-          before = await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
+          before = bridge
+            ? (await bridge.readFile(target.resolvedPath)).toString('utf8')
+            : await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
         } catch (error) {
           if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
           created = true;
@@ -70,10 +73,15 @@ export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy
         context.signal.throwIfAborted();
         await policy?.assertWrite(target.resolvedPath);
         context.signal.throwIfAborted();
-        await mkdir(dirname(target.resolvedPath), { recursive: true });
-        context.signal.throwIfAborted();
-        await policy?.assert(target.resolvedPath, 'write');
-        await writeFile(target.resolvedPath, params.content, { encoding: 'utf8', signal: context.signal });
+        if (bridge) {
+          await bridge.mkdir(dirname(target.resolvedPath));
+          await bridge.writeFile(target.resolvedPath, params.content);
+        } else {
+          await mkdir(dirname(target.resolvedPath), { recursive: true });
+          context.signal.throwIfAborted();
+          await policy?.assert(target.resolvedPath, 'write');
+          await writeFile(target.resolvedPath, params.content, { encoding: 'utf8', signal: context.signal });
+        }
 
         return {
           outcome: 'success',

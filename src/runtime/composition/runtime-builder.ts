@@ -64,6 +64,7 @@ import { createSkillToolContribution } from '../../builtins/tools/skill/index.js
 import { discoverSkills } from '../../core/skills/index.js';
 import {
   createEnvironmentContribution,
+  createFilesystemPlan,
   createMxcCommandRunner,
   getSandboxDependencyReads,
   resolveSandboxConfig,
@@ -851,8 +852,11 @@ function createRuntimeDependencies(
     managedProcessLifecycle: processRegistry,
     async getBuiltinContributionUnits(options, memoryManager) {
       const dependencyReads = options.sandbox?.enabled ? await getSandboxDependencyReads() : undefined;
+      const filesystemPlan = options.sandbox?.enabled
+        ? createFilesystemPlan(options.sandbox, dependencyReads)
+        : undefined;
       const commandRunner = options.sandbox?.enabled
-        ? await createMxcCommandRunner(options.sandbox, options.agentHome, undefined, dependencyReads)
+        ? await createMxcCommandRunner(options.sandbox, options.agentHome, undefined, dependencyReads, filesystemPlan)
         : undefined;
       return Object.freeze([
         createEnvironmentContribution({
@@ -862,6 +866,7 @@ function createRuntimeDependencies(
           processEnabled: options.processEnabled ?? true,
           commandRunner,
           sandbox: options.sandbox,
+          filesystemPlan,
           dependencyReads,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),

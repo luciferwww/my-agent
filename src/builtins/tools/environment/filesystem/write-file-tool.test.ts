@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createWriteFileTool } from './write-file-tool.js';
+import { createFilesystemPlan } from '../common/filesystem-plan.js';
+import { createFilesystemPolicy } from '../common/filesystem-policy.js';
+import { createSandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import { resolveSandboxConfig } from '../process/sandbox/config.js';
 import type { Tool } from '../../../../core/tools/types.js';
 import { TEST_TOOL_CONTEXT } from '../../../../core/tools/test-utils.js';
 
@@ -29,6 +33,36 @@ describe('writeFileTool', () => {
     expect(result.outcome).toBe('success');
     expect(result.content).toContain('created: true');
     expect(await readFile(join(agentHome, 'notes', 'new.txt'), 'utf8')).toBe('hello\n');
+  });
+
+  it('creates and updates through the sandbox bridge within write grants', async () => {
+    const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true, write: [agentHome] }))!;
+    const policy = createFilesystemPolicy(plan)!;
+    const bridged = createWriteFileTool(agentHome, policy, createSandboxFsBridge(plan, policy));
+
+    const created = await bridged.execute({ path: 'nested/new.txt', content: 'hello\n' }, TEST_TOOL_CONTEXT);
+    expect(created.outcome).toBe('success');
+    expect(created.content).toContain('created: true');
+    expect(await readFile(join(agentHome, 'nested', 'new.txt'), 'utf8')).toBe('hello\n');
+
+    const outside = join(agentHome, '..', 'outside.txt');
+    const denied = await bridged.execute({ path: outside, content: 'no\n' }, TEST_TOOL_CONTEXT);
+    expect(denied.outcome).toBe('failed');
+    expect(denied.content).toContain('rejects write');
+  });
+
+  it('overwrites a granted file when its existing parent is outside the write grant', async () => {
+    const target = join(agentHome, 'notes.txt');
+    await writeFileTool.execute({ path: 'notes.txt', content: 'old\n' }, TEST_TOOL_CONTEXT);
+    const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true, write: [target] }))!;
+    const policy = createFilesystemPolicy(plan)!;
+    const bridged = createWriteFileTool(agentHome, policy, createSandboxFsBridge(plan, policy));
+
+    const result = await bridged.execute({ path: 'notes.txt', content: 'new\n' }, TEST_TOOL_CONTEXT);
+
+    expect(result.outcome).toBe('success');
+    expect(result.content).toContain('created: false');
+    expect(await readFile(target, 'utf8')).toBe('new\n');
   });
 
   it('overwrites an existing file', async () => {

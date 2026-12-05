@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ChatMessage } from '../../model-invocation/index.js';
-import { checkContextBudget } from './context-budget.js';
+import { capturePromptSnapshot, checkContextBudget } from './context-budget.js';
+import { estimatePromptTokens } from './token-estimation.js';
 
 describe('context-budget', () => {
   const inputBudgetTokens = 1000;
@@ -46,7 +47,101 @@ describe('context-budget', () => {
     });
 
     expect(withSystem.estimatedTokens).toBeGreaterThan(withoutSystem.estimatedTokens);
+    const withTools = checkContextBudget({
+      messages,
+      tools: [{ name: 'lookup', description: 'a'.repeat(4000), inputSchema: { type: 'object' } }],
+      config: baseConfig,
+      inputBudgetTokens,
+    });
+    expect(withTools.route).toBe('compact');
+    expect(withTools.estimatedTokens).toBeGreaterThan(withoutSystem.estimatedTokens);
   });
+
+  it('uses measured input for covered Thinking and estimates only the uncovered tail', () => {
+    const covered: ChatMessage[] = [{
+      role: 'assistant',
+      content: [{
+        type: 'thinking',
+        id: 'old-thinking',
+        status: 'complete',
+        text: 'a'.repeat(8000),
+        replay: { format: 'provider.reasoning.v1', payload: { opaque: 'state' } },
+      }],
+    }];
+    const systemPrompt = 'system';
+    const tools = [{ name: 'lookup', description: 'Lookup', inputSchema: { type: 'object' } }];
+    const tail: ChatMessage = { role: 'user', content: 'next'.repeat(100) };
+    const result = checkContextBudget({
+      messages: [...covered, tail],
+      systemPrompt,
+      tools,
+      currentPrompt: 'continue',
+      usageAnchor: { prompt: capturePromptSnapshot({ messages: covered, systemPrompt, tools }), inputTokens: 120 },
+      config: baseConfig,
+      inputBudgetTokens,
+    });
+
+    expect(result.route).toBe('fits');
+    expect(result.estimateSource).toBe('usage');
+    expect(result.estimatedTokens).toBe(120 + estimatePromptTokens({ messages: [tail], currentPrompt: 'continue' }));
+  });
+
+  it('compacts when measured input exceeds the budget even though text estimation fits', () => {
+    const messages: ChatMessage[] = [{ role: 'user', content: 'short but token-dense input' }];
+    const result = checkContextBudget({
+      messages,
+      usageAnchor: { prompt: capturePromptSnapshot({ messages }), inputTokens: 1200 },
+      config: baseConfig,
+      inputBudgetTokens,
+    });
+
+    expect(result.route).toBe('compact');
+    expect(result.estimateSource).toBe('usage');
+    expect(result.estimatedTokens).toBe(1200);
+  });
+
+  it.each(['messages', 'system', 'tools', 'source', 'missing usage'])(
+    'does not reuse measured input after a covered request changes: %s',
+    (change) => {
+      const messages: ChatMessage[] = [{
+        role: 'assistant',
+        content: [{
+          type: 'thinking',
+          id: 'old-thinking',
+          status: 'complete',
+          text: 'old',
+          replay: { format: 'provider.reasoning.v1', payload: { opaque: 'state' } },
+        }],
+      }];
+      const usageAnchor = {
+        prompt: capturePromptSnapshot({ messages, systemPrompt: 'system' }),
+        inputTokens: change === 'missing usage' ? 0 : 100,
+      };
+      const firstMessage = messages[0]!;
+      if (change === 'messages' && Array.isArray(firstMessage.content)) {
+        firstMessage.content.push({ type: 'text', text: 'changed history' });
+      } else if (change === 'source') {
+        firstMessage.invocation = {
+          id: 'changed-source',
+          source: {
+            providerId: 'other', connectionId: 'other', requestModelId: 'other', wireProtocol: 'openai-responses',
+          },
+          completion: { status: 'complete', stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 1 } },
+        };
+      }
+      const result = checkContextBudget({
+        messages,
+        systemPrompt: change === 'system' ? 'different system' : 'system',
+        tools: change === 'tools' ? [{ name: 'lookup', description: '', inputSchema: {} }] : [],
+        usageAnchor,
+        config: baseConfig,
+        inputBudgetTokens,
+      });
+
+      expect(result.route).toBe('unavailable');
+      expect(result.estimateSource).toBe('heuristic');
+    },
+  );
 
   it('uses the supplied input budget without another reserve subtraction', () => {
     const messages: ChatMessage[] = [
@@ -142,5 +237,17 @@ describe('context-budget', () => {
 
     expect(result.route).toBe('unavailable');
     expect(result.estimatedTokens).toBeGreaterThan(0);
+    expect(checkContextBudget({
+      messages,
+      usageAnchor: { prompt: capturePromptSnapshot({ messages: [] }), inputTokens: 100 },
+      config: baseConfig,
+      inputBudgetTokens,
+    }).route).toBe('unavailable');
+    expect(checkContextBudget({
+      messages: [],
+      currentPrompt: messages[0]!.content,
+      config: baseConfig,
+      inputBudgetTokens,
+    }).route).toBe('unavailable');
   });
 });

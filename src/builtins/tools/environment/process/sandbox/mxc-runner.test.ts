@@ -108,6 +108,30 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     },
   );
 
+  it.skipIf(process.platform !== 'win32')('projects equal read/write roots once as read-only and keeps backend enumeration roots', async () => {
+    const test = fixture();
+    const denied = join(process.cwd(), 'denied');
+    const config = resolveSandboxConfig({
+      enabled: true,
+      read: [process.cwd()],
+      write: [process.cwd()],
+      deny: [denied],
+    });
+    const runner = await createMxcCommandRunner(config, process.cwd(), async () => test.sdk);
+    const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
+    await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+    expect(test.request()?.filesystem?.readonlyPaths).toContain(process.cwd());
+    expect(test.request()?.filesystem?.readwritePaths).not.toContain(process.cwd());
+    expect(test.request()?.filesystem?.deniedPaths).toContain(denied);
+    expect(test.request()?.containment).toMatchObject({
+      config: { filesystem: { enumeratePaths: expect.arrayContaining([process.cwd().slice(0, 3)]) } },
+    });
+    test.native.standardOutput.write('{"type":"started","pid":123}\n');
+    await running.started;
+    test.finish();
+    expect((await running.completion).status).toBe('completed');
+  });
+
   it('rejects unavailable network capability before starting user code', async () => {
     const test = fixture();
     if (process.platform === 'linux') {

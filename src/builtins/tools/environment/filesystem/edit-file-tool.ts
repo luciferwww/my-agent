@@ -5,6 +5,7 @@ import { ToolAuthorizationError } from '../../../../core/tools/operation-authori
 import { formatFileWriteDiff } from './apply-patch-update.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
+import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 function countOccurrences(haystack: string, needle: string): number {
   if (!needle) {
@@ -27,7 +28,7 @@ function formatEditResult(path: string, replacements: number): string {
   return [`path: ${path}`, `replacements: ${replacements}`].join('\n');
 }
 
-export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy): Tool {
+export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
   return {
     name: 'edit_file',
     description:
@@ -69,7 +70,9 @@ export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy)
 
         const target = resolveEnvironmentPath(params.path, agentHome);
         await policy?.assert(target.resolvedPath, 'write');
-        const original = await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
+        const original = bridge
+          ? (await bridge.readFile(target.resolvedPath)).toString('utf8')
+          : await readFile(target.resolvedPath, { encoding: 'utf8', signal: context.signal });
         const occurrences = countOccurrences(original, params.oldText);
 
         if (occurrences === 0) {
@@ -95,7 +98,11 @@ export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy)
         });
         context.signal.throwIfAborted();
         await policy?.assert(target.resolvedPath, 'write');
-        await writeFile(target.resolvedPath, updated, { encoding: 'utf8', signal: context.signal });
+        if (bridge) {
+          await bridge.writeFile(target.resolvedPath, updated);
+        } else {
+          await writeFile(target.resolvedPath, updated, { encoding: 'utf8', signal: context.signal });
+        }
 
         return {
           outcome: 'success',

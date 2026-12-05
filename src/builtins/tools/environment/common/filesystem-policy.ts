@@ -1,6 +1,6 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { SandboxConfig } from '../process/sandbox/config.js';
+import type { FilesystemPlan } from './filesystem-plan.js';
 
 type Access = 'read' | 'write';
 type RuleKind = Access | 'deny';
@@ -10,7 +10,7 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
-async function canonicalPath(path: string, follow = true): Promise<string> {
+export async function canonicalPath(path: string, follow = true): Promise<string> {
   const target = resolve(path);
   if (!follow) {
     const parent = dirname(target);
@@ -33,11 +33,11 @@ async function canonicalPath(path: string, follow = true): Promise<string> {
   }
 }
 
-function identity(path: string): string {
+export function pathIdentity(path: string): string {
   return process.platform === 'win32' ? path.toLowerCase() : path;
 }
 
-function contains(root: string, target: string): boolean {
+export function containsPath(root: string, target: string): boolean {
   const path = relative(root, target);
   return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
 }
@@ -49,24 +49,22 @@ export interface FilesystemPolicy {
 }
 
 export function createFilesystemPolicy(
-  config: SandboxConfig | undefined,
-  dependencyReads: readonly string[] = [],
+  plan: FilesystemPlan | undefined,
 ): FilesystemPolicy | undefined {
-  if (!config?.enabled) return undefined;
+  if (!plan) return undefined;
   const rules = [
-    ...[...dependencyReads, ...config.read].map(path => ({ path, kind: 'read' as const })),
-    ...config.write.map(path => ({ path, kind: 'write' as const })),
-    ...config.deny.map(path => ({ path, kind: 'deny' as const })),
+    ...plan.grants.map(grant => ({ path: grant.root, kind: grant.access })),
+    ...plan.denied.map(path => ({ path, kind: 'deny' as const })),
   ];
 
   async function accessFor(path: string, entry = false): Promise<RuleKind> {
-    const target = identity(await canonicalPath(path, !entry));
+    const target = pathIdentity(await canonicalPath(path, !entry));
     let best: { length: number; kind: RuleKind } = { length: -1, kind: 'deny' };
     // Policy configuration is fixed, but aliases can change between operations.
     for (const rule of rules) {
-      const entryPath = entry ? identity(await canonicalPath(rule.path, false)) : undefined;
-      const root = entryPath === target ? target : identity(await canonicalPath(rule.path));
-      if (contains(root, target)
+      const entryPath = entry ? pathIdentity(await canonicalPath(rule.path, false)) : undefined;
+      const root = entryPath === target ? target : pathIdentity(await canonicalPath(rule.path));
+      if (containsPath(root, target)
         && (root.length > best.length || (root.length === best.length && priority[rule.kind] > priority[best.kind]))) {
         best = { length: root.length, kind: rule.kind };
       }

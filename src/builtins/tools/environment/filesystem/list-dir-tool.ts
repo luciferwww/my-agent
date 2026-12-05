@@ -5,6 +5,7 @@ import type { Tool } from '../../../../core/tools/types.js';
 import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
+import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 function formatDirectoryListing(displayPath: string, entries: Array<{ name: string; type: 'file' | 'dir' }>) {
   if (entries.length === 0) {
@@ -18,7 +19,7 @@ function formatDirectoryListing(displayPath: string, entries: Array<{ name: stri
   ].join('\n');
 }
 
-export function createListDirTool(agentHome: string, policy?: FilesystemPolicy): Tool {
+export function createListDirTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
   return {
     name: 'list_dir',
     description: 'List the direct children of a selected directory.',
@@ -36,8 +37,10 @@ export function createListDirTool(agentHome: string, policy?: FilesystemPolicy):
       try {
         const target = resolveEnvironmentPath(params.path, agentHome);
         await policy?.assert(target.resolvedPath, 'read');
-        const targetStat = await stat(target.resolvedPath);
-        if (!targetStat.isDirectory()) {
+        const isDirectory = bridge
+          ? (await bridge.stat(target.resolvedPath))?.type === 'directory'
+          : (await stat(target.resolvedPath)).isDirectory();
+        if (!isDirectory) {
           return {
             content: `Invalid input for tool "list_dir": path is not a directory: ${target.displayPath}`,
             outcome: 'failed',
@@ -53,16 +56,24 @@ export function createListDirTool(agentHome: string, policy?: FilesystemPolicy):
         context.signal.throwIfAborted();
         await policy?.assert(target.resolvedPath, 'read');
         context.signal.throwIfAborted();
-        const entries = await readdir(target.resolvedPath, { withFileTypes: true });
+        const entries = bridge
+          ? await bridge.readDirectory(target.resolvedPath)
+          : (await readdir(target.resolvedPath, { withFileTypes: true })).map(entry => ({
+            name: entry.name,
+            type: entry.isDirectory() ? 'directory' as const : 'file' as const,
+          }));
         const visible = [];
         for (const entry of entries) {
           context.signal.throwIfAborted();
-          if (!policy || await policy.canRead(join(target.resolvedPath, entry.name))) visible.push(entry);
+          const allowed = bridge
+            ? await bridge.canRead(join(target.resolvedPath, entry.name))
+            : !policy || await policy.canRead(join(target.resolvedPath, entry.name));
+          if (allowed) visible.push(entry);
         }
         const normalizedEntries = visible
           .map((entry) => ({
             name: entry.name,
-            type: entry.isDirectory() ? ('dir' as const) : ('file' as const),
+            type: entry.type === 'directory' ? ('dir' as const) : ('file' as const),
           }))
           .sort((left, right) => left.name.localeCompare(right.name));
 
