@@ -4,6 +4,7 @@ import {
   ModelInvocationError,
   ModelStreamCollector,
 } from '../../../core/model-invocation/index.js';
+import { isContextOverflowSignals } from './context-overflow.js';
 import type {
   ModelInvocationDiagnostics,
   ModelInvocationRequest,
@@ -147,7 +148,11 @@ export async function createHttpError(
   const type = sanitize(readString(nested?.type) ?? readString(payload?.type));
   const code = sanitize(readString(nested?.code));
   const message = sanitize(readString(nested?.message) ?? readString(payload?.message));
-  if (isContextOverflow(`${type ?? ''} ${code ?? ''} ${message ?? ''}`)) {
+  if (isContextOverflowSignals({
+    status: response.status,
+    codes: [code, type],
+    messages: [message],
+  })) {
     return new ContextOverflowError('Provider reported a context overflow.');
   }
   return new ModelInvocationError(categoryForStatus(response.status), diagnostics(request, {
@@ -171,7 +176,7 @@ export function normalizeError(
   if (error instanceof ModelInvocationError || error instanceof ContextOverflowError) return error;
   if (error instanceof Error && error.name === 'AbortError') return error;
   const message = error instanceof Error ? error.message : '';
-  if (isContextOverflow(message)) {
+  if (isContextOverflowSignals({ messages: [message] })) {
     return new ContextOverflowError('Provider reported a context overflow.');
   }
   return new ModelInvocationError(
@@ -216,10 +221,13 @@ export function createStreamError(
     readString(nested?.message)
     ?? readString(payload.message),
   );
-  const details = `${providerErrorType ?? ''} ${providerErrorCode ?? ''} ${providerMessage ?? ''}`;
-  if (isContextOverflow(details)) {
+  if (isContextOverflowSignals({
+    codes: [providerErrorCode, providerErrorType],
+    messages: [providerMessage],
+  })) {
     return new ContextOverflowError('Provider reported a context overflow.');
   }
+  const details = `${providerErrorType ?? ''} ${providerErrorCode ?? ''} ${providerMessage ?? ''}`;
   return new ModelInvocationError(
     categoryForProviderError(details),
     diagnostics(request, {
@@ -348,14 +356,6 @@ function categoryForProviderError(value: string): ModelInvocationError['category
     return 'invalid_request';
   }
   return 'provider_failure';
-}
-
-function isContextOverflow(value: string): boolean {
-  const message = value.toLowerCase();
-  return message.includes('context_length_exceeded')
-    || message.includes('request_too_large')
-    || message.includes('prompt is too long')
-    || message.includes('maximum context length');
 }
 
 export function parseRecord(value: string, message: string): Record<string, unknown> {

@@ -1629,6 +1629,44 @@ describe('Built-in Protocol Clients', () => {
     expect(overflowError?.type === 'error' ? overflowError.error : undefined)
       .toBeInstanceOf(ContextOverflowError);
   });
+
+  it('normalizes llama.cpp context-size failures as context overflow', async () => {
+    const body = {
+      error: {
+        code: 400,
+        message: 'the request exceeds the available context size, try increasing it',
+        type: 'exceed_context_size_error',
+        n_prompt_tokens: 4096,
+        n_ctx: 2048,
+      },
+    };
+    const typed = new OpenAIChatCompletionsClient({
+      baseURL: 'https://example.test',
+      fetch: vi.fn(async () => new Response(JSON.stringify(body), {
+        status: 400,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch,
+    });
+    const typedEvents = await collect(typed, request);
+    const typedError = typedEvents.at(-1);
+    expect(typedError?.type === 'error' ? typedError.error : undefined)
+      .toBeInstanceOf(ContextOverflowError);
+
+    const messageOnly = new OpenAIChatCompletionsClient({
+      baseURL: 'https://example.test',
+      fetch: vi.fn(async () => new Response(JSON.stringify({
+        error: {
+          code: 400,
+          message: 'The request exceeds the available context size, try increasing it',
+          type: 'invalid_request_error',
+        },
+      }), { status: 400 })) as unknown as typeof fetch,
+    });
+    const messageOnlyEvents = await collect(messageOnly, request);
+    const messageOnlyError = messageOnlyEvents.at(-1);
+    expect(messageOnlyError?.type === 'error' ? messageOnlyError.error : undefined)
+      .toBeInstanceOf(ContextOverflowError);
+  });
 });
 
 function frame(value: unknown): string {
