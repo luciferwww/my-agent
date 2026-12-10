@@ -10,6 +10,7 @@ import {
   type ToolExecutionOutput,
 } from '../../tools/index.js';
 import { bindToolTurnAuthority } from '../../tools/execution.js';
+import type { ToolModelImage } from '../../tools/types.js';
 import type {
   AdmittedToolCall,
   AsyncToolExecutionFramework,
@@ -217,7 +218,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       (output) => this.handleSettlement(entry, {
         outcome: output.outcome,
         content: output.content,
-      }),
+      }, output.outcome === 'success' ? output.modelImage : undefined),
       (error: unknown) => this.handleSettlement(entry, this.rejectionFact(entry, error)),
     );
   }
@@ -238,8 +239,10 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
   private async handleSettlement(
     entry: ExecutionEntry,
     fact: ExecutionTerminalFact,
+    modelImage?: ToolModelImage,
   ): Promise<void> {
     entry.promiseSettled = true;
+    const deliverImage = !entry.controller.signal.aborted ? modelImage : undefined;
     if (!entry.controller.signal.aborted) entry.controller.abort('execution_finished');
     if (entry.location === 'detached') {
       entry.slot.release();
@@ -256,7 +259,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
 
     this.clearExecutionTimers(entry);
     entry.slot.release();
-    await this.sealTerminal(entry, fact, false);
+    await this.sealTerminal(entry, fact, false, deliverImage);
   }
 
   private rejectionFact(entry: ExecutionEntry, error: unknown): ExecutionTerminalFact {
@@ -279,6 +282,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     entry: ExecutionEntry,
     fact: ExecutionTerminalFact,
     quarantine: boolean,
+    modelImage?: ToolModelImage,
   ): Promise<void> {
     if (entry.location !== 'turn' || entry.sealing) return;
     entry.terminalCandidate ??= fact;
@@ -333,6 +337,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       input: entry.call.input,
       outcome: entry.terminalCandidate.outcome,
       content: entry.terminalCandidate.content,
+      ...(modelImage === undefined ? {} : { modelImage }),
       implementationStarted: entry.implementationStarted,
       ...(entry.startedAt === undefined
         ? {}

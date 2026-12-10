@@ -74,6 +74,12 @@ import {
 
 const logger = Logger.get('AgentRunner');
 
+function supportsModelReadImage(params: RunParams): boolean {
+  const { facts } = params.resolvedModel;
+  return facts.toolResultImages === true
+    && (facts.mediaKinds?.includes('image') ?? true);
+}
+
 interface InternalRunResult extends Omit<RunResult, 'content'> {
   content: ChatContentBlock[];
 }
@@ -532,7 +538,8 @@ export class AgentRunner {
     await this.repairOrphanToolUses(turnCtx);
 
     const resumingSteering = pendingSteering.size > 0;
-    const visibleTools = () => [...params.toolProjection.visibleDefinitions(params.toolPolicy)];
+    const visibleTools = () => [...params.toolProjection.visibleDefinitions(params.toolPolicy)]
+      .filter(tool => tool.name !== 'read_image' || supportsModelReadImage(params));
     const historyImages = this.attachmentReader && (params.resolvedModel.facts.mediaKinds?.includes('image') ?? true)
       ? { currentTurnId: params.turnId, candidates: new Map<ChatContentBlock, ImageAttachmentReference>() }
       : undefined;
@@ -676,7 +683,7 @@ export class AgentRunner {
         }
 
         const tools = visibleTools();
-        const imageUsage = this.attachmentReader
+        const imageUsage = this.attachmentReader || supportsModelReadImage(params)
           ? assertModelImageBudget(messages, params.resolvedModel.protocol)
           : { count: 0, bytes: 0 };
         if (compaction.enabled && llmCallCount > 0 && !toolFramework.hasUnsettledWork()) {
@@ -1683,6 +1690,9 @@ export class AgentRunner {
     if (params.toolPolicy.isDenied(toolUse.name)) {
       return rejected('denied', `Tool "${toolUse.name}" is denied by Application policy.`);
     }
+    if (toolUse.name === 'read_image' && !supportsModelReadImage(params)) {
+      return rejected('unavailable', 'This model route does not support receiving images from tools.');
+    }
 
     if (turnSignal.aborted) {
       return {
@@ -1753,7 +1763,7 @@ export class AgentRunner {
     allowSteering: boolean,
     pendingSteering?: Map<string, ChatMessage>,
   ): Promise<boolean> {
-    const hostCompletions: string[] = [];
+    const hostCompletions: Array<string | [text: string, image: ModelImageBlock]> = [];
     while (framework.hasUnsettledWork()) {
       const event = allowSteering && params.steeringSource
         ? await this.waitForFrameworkOrSteering(framework, params.steeringSource, turnSignal)
@@ -1886,7 +1896,7 @@ export class AgentRunner {
     params: RunParams,
     turnSignal: AbortSignal,
     turnCtx: TurnContext,
-  ): Promise<string> {
+  ): Promise<string | [text: string, image: ModelImageBlock]> {
     if (event.type === 'execution_persistence_failed'
       || event.type === 'execution_invariant_failed') {
       throw event.error;
@@ -1926,18 +1936,29 @@ export class AgentRunner {
       turnId: params.turnId,
       completion,
     });
-    return renderHostTaskCompletion(completion);
+    const text = renderHostTaskCompletion(completion);
+    if (event.modelImage && event.toolName === 'read_image' && supportsModelReadImage(params)) {
+      return [
+        `${text}\nThe next image is the result of tool call ${JSON.stringify(event.callId)}.`,
+        event.modelImage,
+      ];
+    }
+    return text;
   }
 
   private appendHostCompletionBatch(
     messages: ChatMessage[],
-    completions: string[],
+    completions: Array<string | [text: string, image: ModelImageBlock]>,
   ): void {
     if (completions.length === 0) return;
     messages.push({
       role: 'user',
       origin: 'host',
-      content: completions.join('\n\n'),
+      content: completions.every(completion => typeof completion === 'string')
+        ? completions.join('\n\n')
+        : completions.flatMap<ChatContentBlock>(completion => typeof completion === 'string'
+          ? [{ type: 'text', text: completion }]
+          : [{ type: 'text', text: completion[0] }, completion[1]]),
     });
     completions.length = 0;
   }

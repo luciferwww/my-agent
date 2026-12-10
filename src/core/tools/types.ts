@@ -1,4 +1,7 @@
 import type { ToolAuthorizationRequest } from './operation-authorization.js';
+import type { ChatContentBlock } from '../model-invocation/types.js';
+
+export type ToolModelImage = Extract<ChatContentBlock, { type: 'image' }>;
 
 /**
  * Tool execution context, passed to every tool invocation.
@@ -59,6 +62,8 @@ export interface ToolResult {
 export interface ToolExecutionOutput {
   readonly outcome: 'success' | 'failed';
   readonly content: string;
+  /** Optional visual input for the active model turn; never a public or persisted result. */
+  readonly modelImage?: ToolModelImage;
 }
 
 export type ToolResultOutcome =

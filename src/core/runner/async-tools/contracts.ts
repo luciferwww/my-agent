@@ -5,6 +5,7 @@ import type {
   SupervisedToolExecute,
 } from '../../tools/execution.js';
 import type { ToolAuthorizationRequest } from '../../tools/operation-authorization.js';
+import type { ToolModelImage } from '../../tools/types.js';
 
 export interface AdmittedToolCall {
   readonly callId: string;
@@ -35,6 +36,7 @@ export type TurnExecutionEvent =
       readonly input: Readonly<Record<string, unknown>>;
       readonly outcome: ExecutionOutcome;
       readonly content: string;
+      readonly modelImage?: ToolModelImage;
       readonly implementationStarted: boolean;
       readonly durationMs?: number;
     }

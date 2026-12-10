@@ -2,8 +2,17 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as files from 'node:fs/promises';
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFilesystemPlan } from '../../builtins/tools/environment/common/filesystem-plan.js';
+import { createFilesystemPolicy } from '../../builtins/tools/environment/common/filesystem-policy.js';
+import { createSandboxFsBridge } from '../../builtins/tools/environment/common/sandbox-fs-bridge.js';
+import { createReadImageTool } from '../../builtins/tools/environment/filesystem/read-image-tool.js';
+import { resolveSandboxConfig } from '../../builtins/tools/environment/process/sandbox/config.js';
+import { prepareStoredImage } from './attachment-pipeline.js';
 import { AttachmentStore, createAttachmentId } from './attachment-store.js';
+import { ATTACHMENT_RAW_MAX_BYTES } from './constants.js';
+import { sniffImage } from './image-metadata.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof files>();
@@ -33,6 +42,47 @@ describe('AttachmentStore', () => {
       code: 'EEXIST',
     });
     await expect(new AttachmentStore(home).readOriginal(reference)).resolves.toEqual(original);
+  });
+
+  it('reads an authorized image as an MCP image block and stores it after removing the source', async () => {
+    const fixturePath = join(home, 'chart.bin');
+    const png = await sharp({ create: { width: 2, height: 3, channels: 3, background: 'blue' } })
+      .png()
+      .toBuffer();
+    await writeFile(fixturePath, png, { flag: 'wx' });
+    const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true, read: [home] }))!;
+    const tool = createReadImageTool(home, createSandboxFsBridge(plan, createFilesystemPolicy(plan)!));
+    const signal = new AbortController().signal;
+    const authorize = vi.fn(async () => {});
+    const context = { signal, authorize };
+    await expect(tool.execute({ path: join(home, '..', 'outside.png') }, context)).rejects.toThrow('rejects read');
+    expect(authorize).not.toHaveBeenCalled();
+
+    vi.mocked(files.open).mockClear();
+    authorize.mockRejectedValueOnce(new Error('Permission denied'));
+    await expect(tool.execute({ path: 'chart.bin' }, context)).rejects.toThrow('Permission denied');
+    expect(files.open).not.toHaveBeenCalled();
+
+    await writeFile(join(home, 'oversize.png'), Buffer.alloc(ATTACHMENT_RAW_MAX_BYTES + 1));
+    await expect(tool.execute({ path: 'oversize.png' }, context)).rejects.toThrow('byte limit');
+    await writeFile(join(home, 'text.png'), 'not an image');
+    await expect(tool.execute({ path: 'text.png' }, context)).rejects.toThrow('Unsupported or unreadable image');
+
+    const { content: [image] } = await tool.execute({ path: 'chart.bin' }, context);
+    expect(image).toEqual({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' });
+
+    await rm(fixturePath);
+    const bytes = Buffer.from(image.data, 'base64');
+    const inspected = sniffImage(bytes, image.mimeType);
+    if (!inspected.ok) throw new Error(`Invalid fixture image: ${inspected.reason}`);
+    const prepared = await prepareStoredImage({ type: image.type, bytes, metadata: inspected.metadata });
+    const { mediaType, width, height } = prepared.metadata;
+    const store = new AttachmentStore(home);
+    const reference = await store.storeOriginal(createAttachmentId(), prepared.bytes, {
+      mediaType, dimensions: { width, height },
+    });
+    expect(reference).toMatchObject({ mediaType: 'image/png', dimensions: { width: 2, height: 3 } });
+    await expect(new AttachmentStore(home).readOriginal(reference)).resolves.toEqual(png);
   });
 
   it('retains an orphan while an earlier read is opening it', async () => {

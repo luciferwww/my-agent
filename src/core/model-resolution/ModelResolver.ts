@@ -138,6 +138,7 @@ export class ModelResolver {
         ...(facts.mediaKinds
           ? { mediaKinds: Object.freeze([...facts.mediaKinds]) }
           : {}),
+        ...(facts.toolResultImages === undefined ? {} : { toolResultImages: facts.toolResultImages }),
         ...(facts.reasoning === undefined ? {} : { reasoning: facts.reasoning }),
       }),
     });
@@ -169,6 +170,7 @@ export class ModelResolver {
     maximumOutputTokens?: number;
     toolUse?: boolean;
     mediaKinds?: readonly string[];
+    toolResultImages?: boolean;
     reasoning?: ProviderModelFacts['reasoning'];
   } {
     let reasoning: ProviderModelFacts['reasoning'];
@@ -200,6 +202,7 @@ export class ModelResolver {
       )
       || (facts.toolUse !== undefined && typeof facts.toolUse !== 'boolean')
       || (facts.mediaKinds !== undefined && !isMediaKinds(facts.mediaKinds))
+      || (facts.toolResultImages !== undefined && typeof facts.toolResultImages !== 'boolean')
     ) {
       throw new ModelResolutionError(
         'facts_insufficient',
@@ -219,6 +222,7 @@ export class ModelResolver {
         : {}),
       ...(facts.toolUse !== undefined ? { toolUse: facts.toolUse } : {}),
       ...(facts.mediaKinds ? { mediaKinds: facts.mediaKinds } : {}),
+      ...(facts.toolResultImages === undefined ? {} : { toolResultImages: facts.toolResultImages }),
       ...(reasoning === undefined ? {} : { reasoning }),
     };
   }

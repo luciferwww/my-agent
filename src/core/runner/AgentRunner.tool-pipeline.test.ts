@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import sharp from 'sharp';
+import { createEnvironmentContribution } from '../../builtins/tools/environment/contribution.js';
+import { OpenAIResponsesClient } from '../../builtins/providers/builtin/OpenAIResponsesClient.js';
 import type { ModelInvocationPort, ModelInvocationRequest } from '../model-invocation/index.js';
 import type { RuntimeContributionUnit } from '../registry/index.js';
 import { SessionManager } from '../session/index.js';
@@ -472,6 +475,143 @@ describe('AgentRunner canonical Tool pipeline', () => {
     releaseObserver();
     await runPromise;
     expect(requests).toHaveLength(2);
+  });
+
+  it('does not publish an extra image field on a normal Tool result', async () => {
+    const bytes = await sharp({
+      create: { width: 2, height: 3, channels: 3, background: '#138acd' },
+    }).png().toBuffer();
+    const content = 'Synthetic image generated.';
+    const execute = vi.fn(async () => ({
+      outcome: 'success' as const,
+      content,
+      image: { type: 'image', bytes, mimeType: 'image/png' },
+    }));
+    const snapshot = snapshotWithTool({ before: () => ({ action: 'allow' }), afterResults: [], execute });
+    const requests: ModelInvocationRequest[] = [];
+
+    await new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID,
+      message: 'Generate a test image',
+      systemPrompt: '',
+      turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'image-call',
+        name: 'demo',
+        input: { state: 'ready', value: { count: 1 } },
+      }, requests)),
+      toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks,
+      toolPolicy: allowPolicy,
+    });
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    const records = new SessionManager(agentHome).getAsyncToolRecords(MAIN_SESSION_ID);
+    const terminal = records.find(record => record.type === 'tool_execution_terminal');
+    const completion = records.find(record => record.type === 'host_task_completion');
+    expect(terminal).toMatchObject({ outcome: 'success', content });
+    expect(completion).toMatchObject({ completion: { content } });
+    expect(terminal).not.toHaveProperty('image');
+    expect(completion).not.toHaveProperty('completion.image');
+
+    expect(requests).toHaveLength(2);
+    const nextRequest = JSON.stringify(requests[1]?.messages);
+    expect(nextRequest).toContain(content);
+    expect(nextRequest).not.toContain('image/png');
+    expect(nextRequest).not.toContain(bytes.toString('base64'));
+  });
+
+  it('sends authorized local images with their own call IDs in reversed completion order without replaying their bytes', async () => {
+    const images = await Promise.all(['#138acd', '#f0a844'].map(background => sharp({
+      create: { width: 2, height: 3, channels: 3, background },
+    }).png().toBuffer()));
+    const paths = [join(agentHome, 'environment.png'), join(agentHome, 'detail.png')];
+    await Promise.all(paths.map((path, index) => writeFile(path, images[index]!)));
+    const unit = createEnvironmentContribution({
+      agentHome, webFetchEnabled: false, execEnabled: false, processEnabled: false,
+    });
+    const candidate = resolveStagedRegistryCandidate({ providers: [], units: [stageRegistryUnit(unit)] });
+    const snapshot = finalizeRegistrySnapshot({
+      candidate, acceptedUnits: candidate.units, channelBindings: [], generation: 1,
+    });
+    const requests: Array<{ input: unknown[]; tools?: Array<{ name: string }> }> = [];
+    const responseFrames = (frames: unknown[]) => new Response(
+      frames.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+    const port = new OpenAIResponsesClient({
+      baseURL: 'https://example.test',
+      fetch: async (_input, init) => {
+        requests.push(JSON.parse(String(init?.body)));
+        return responseFrames([
+          { type: 'response.created', response: { model: 'test' } },
+          ...(requests.length === 1
+            ? paths.map((path, index) => ({
+                type: 'response.output_item.done',
+                item: {
+                  type: 'function_call', call_id: `call-${index + 1}`,
+                  name: 'read_image', arguments: JSON.stringify({ path }),
+                },
+              }))
+            : [{ type: 'response.output_text.delta', delta: 'done' }]),
+          { type: 'response.completed', response: { usage: { input_tokens: 10, output_tokens: 2 } } },
+        ]);
+      },
+    });
+    const runner = new AgentRunner({ sessionManager });
+    const runParams = {
+      sessionId: MAIN_SESSION_ID,
+      systemPrompt: '',
+      resolvedModel: {
+        ...resolvedModel(port),
+        identity: { providerId: 'builtin', modelId: 'test' },
+        protocol: 'openai-responses',
+        facts: { ...resolvedModel(port).facts, mediaKinds: ['image'], toolResultImages: true },
+      },
+      toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks,
+      toolPolicy: allowPolicy,
+    };
+    const authorize = vi.fn<ToolAuthorizationPort['authorize']>(async (origin) => {
+      if (origin.callId === 'call-1') {
+        await vi.waitFor(() => {
+          expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID)).toContainEqual(expect.objectContaining({
+            type: 'host_task_completion',
+            completion: expect.objectContaining({ content: expect.stringContaining('detail.png') }),
+          }));
+        });
+      }
+    });
+    const initial = await runner.run({
+      ...runParams,
+      message: 'Use environment.png as the main environment reference and detail.png to supplement details.',
+      turnId: 'image-turn',
+      toolAuthorization: authorizationPort(authorize),
+    });
+    expect(initial.text).toBe('done');
+    expect(authorize.mock.calls.map(([origin, request]) => [origin.callId, request.operations])).toEqual(
+      paths.map((path, index) => [`call-${index + 1}`, [{ action: 'read', targets: [{ path, type: 'file' }] }]]),
+    );
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.tools).toContainEqual(expect.objectContaining({ name: 'read_image' }));
+    expect(requests[1]?.input.filter(item => (item as { type?: string }).type === 'function_call_output'))
+      .toEqual(['call-1', 'call-2'].map(id => expect.objectContaining({ call_id: id })));
+    expect(requests[1]?.input.at(-1)).toEqual({
+      role: 'user',
+      content: [1, 0].flatMap(index => [
+        {
+          type: 'input_text',
+          text: expect.stringMatching(new RegExp(`${index ? 'detail' : 'environment'}\\.png[\\s\\S]*tool call "call-${index + 1}"`)),
+        },
+        { type: 'input_image', image_url: `data:image/png;base64,${images[index]!.toString('base64')}` },
+      ]),
+    });
+
+    await new AgentRunner({ sessionManager: new SessionManager(agentHome) }).run({
+      ...runParams, message: 'Follow up.', turnId: 'next-turn',
+    });
+    expect(JSON.stringify(requests[2]?.input)).not.toContain('data:image/');
+    expect(JSON.stringify(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID))).not.toContain('modelImage');
   });
 
   it('uses one shared completion reserve for concurrent Tools and preserves queued steering', async () => {
