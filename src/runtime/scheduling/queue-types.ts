@@ -1,10 +1,10 @@
 import type { ChannelRuntimeBinding } from '../../core/channel/index.js';
 import type {
-  ChatContentBlock,
   ReasoningPreference,
   ResolvedReasoningPolicy,
 } from '../../core/model-invocation/index.js';
 import type { CanonicalModelIdentity } from '../../core/model-resolution/index.js';
+import type { ContentBlock } from '../../core/session/types.js';
 
 export type MessageRouteContext = {
   originChannel?: ChannelRuntimeBinding;
@@ -17,7 +17,7 @@ export type MessageRouteContext = {
 export type QueuedUserMessage = {
   requestId: string;
   sessionId: string;
-  message: string | ChatContentBlock[];
+  message: string | ContentBlock[];
   modelReference?: CanonicalModelIdentity;
   reasoningPreference?: ReasoningPreference;
   reasoningPolicy: ResolvedReasoningPolicy;

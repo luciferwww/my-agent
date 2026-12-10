@@ -39,6 +39,7 @@ import { WS_MAX_PAYLOAD_BYTES } from './websocket-constants.js';
 const CLOSE_CODE_SUPERSEDED = 1000;
 const CLOSE_CODE_MAX_CLIENTS = 1008;
 const CLIENT_PATH_TOKEN = '__MY_AGENT_WEBSOCKET_PATH__';
+const MAX_CONCURRENT_ATTACHMENT_READS = 4;
 
 type ChannelErrorCode =
   | 'INVALID_JSON'
@@ -123,6 +124,13 @@ type ClientMessage =
       limit?: number;
     }
   | {
+      type: 'get_session_attachment';
+      requestId: string;
+      sessionId: string;
+      entryId: string;
+      attachmentId: string;
+    }
+  | {
       type: 'rename_session';
       requestId: string;
       sessionId: string;
@@ -197,6 +205,7 @@ export class WebSocketChannel implements Channel {
   private interactionResponseHandler?: (response: TurnInteractionResponse) => void;
 
   private readonly clients = new Map<string, WebSocket>();
+  private readonly attachmentReads = new Set<WebSocket>();
   private readonly sessions = new Map<string, Set<string>>();
   private readonly clientSessions = new Map<string, Set<string>>();
   private readonly socketClientIds = new WeakMap<WebSocket, string>();
@@ -573,6 +582,9 @@ export class WebSocketChannel implements Channel {
         case 'get_session_history':
           await this.handleSessionHistoryRequest(socket, message);
           return;
+        case 'get_session_attachment':
+          await this.handleSessionAttachmentRequest(socket, message);
+          return;
         case 'get_session_approvals':
           await this.handleSessionApprovalsRequest(socket, message);
           return;
@@ -744,6 +756,17 @@ export class WebSocketChannel implements Channel {
           beforeEntryId: readOptionalNonEmptyString(parsed.beforeEntryId, 'beforeEntryId'),
           limit: readOptionalBoundedPositiveInteger(parsed.limit, 'limit', 100),
         };
+      case 'get_session_attachment': {
+        assertOnlyKeys(parsed, ['type', 'requestId', 'sessionId', 'entryId', 'attachmentId'], type);
+        const requestId = readNonEmptyString(parsed.requestId, 'requestId');
+        const sessionId = readNonEmptyString(parsed.sessionId, 'sessionId');
+        const entryId = readNonEmptyString(parsed.entryId, 'entryId');
+        const attachmentId = readNonEmptyString(parsed.attachmentId, 'attachmentId');
+        if ([requestId, sessionId, entryId, attachmentId].some((id) => id.length > 128)) {
+          throw new ProtocolError('INVALID_MESSAGE', 'Attachment request identifiers must be at most 128 characters.');
+        }
+        return { type, requestId, sessionId, entryId, attachmentId };
+      }
       case 'rename_session':
         return {
           type,
@@ -1037,6 +1060,61 @@ export class WebSocketChannel implements Channel {
       }
 
       throw error;
+    }
+  }
+
+  private async handleSessionAttachmentRequest(
+    socket: WebSocket,
+    message: Extract<ClientMessage, { type: 'get_session_attachment' }>,
+  ): Promise<void> {
+    const clientId = this.requireBoundClientId(socket);
+    const { requestId, sessionId, entryId, attachmentId } = message;
+    const isCurrent = () => socket.readyState === WebSocket.OPEN && this.clients.get(clientId) === socket;
+    const sendError = (code: ChannelErrorCode, description: string) => {
+      if (!isCurrent()) return;
+      const payload = JSON.stringify({
+        type: 'session_attachment_error', requestId, sessionId, code, message: description,
+      });
+      if (socket.bufferedAmount + Buffer.byteLength(payload) > WS_MAX_PAYLOAD_BYTES) {
+        socket.close(1013, 'Attachment response backpressure');
+        return;
+      }
+      socket.send(payload);
+    };
+
+    if (this.attachmentReads.has(socket) || this.attachmentReads.size >= MAX_CONCURRENT_ATTACHMENT_READS) {
+      sendError('SERVER_NOT_READY', 'Attachment reads are busy. Retry shortly.');
+      return;
+    }
+    this.attachmentReads.add(socket);
+    try {
+      const result = await this.invokeSessionObservation(capability => {
+        if (!capability.readAttachment) {
+          throw new ProtocolError('SERVER_NOT_READY', 'Attachment reads are not available.');
+        }
+        return capability.readAttachment({ sessionId, entryId, attachmentId });
+      });
+      // A replacement socket must re-request and re-authorize the attachment.
+      if (!isCurrent()) return;
+      const encodedBytes = 4 * Math.ceil(result.bytes.byteLength / 3);
+      if (socket.bufferedAmount + encodedBytes > WS_MAX_PAYLOAD_BYTES) {
+        sendError('SERVER_NOT_READY', 'Attachment response exceeds the available send buffer.');
+        return;
+      }
+      const data = Buffer.from(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength).toString('base64');
+      const payload = JSON.stringify({
+        type: 'session_attachment', requestId, sessionId, entryId, attachmentId, mediaType: result.mediaType, data,
+      });
+      if (socket.bufferedAmount + Buffer.byteLength(payload) > WS_MAX_PAYLOAD_BYTES) {
+        sendError('SERVER_NOT_READY', 'Attachment response exceeds the available send buffer.');
+        return;
+      }
+      socket.send(payload);
+    } catch (error) {
+      if (!(error instanceof ProtocolError)) throw error;
+      sendError(error.code, error.message);
+    } finally {
+      this.attachmentReads.delete(socket);
     }
   }
 

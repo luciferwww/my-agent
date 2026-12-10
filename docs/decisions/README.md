@@ -37,6 +37,7 @@ This directory contains durable architectural decisions. It does not own current
 | [ADR-029](adr-029-layered-exec-smart-approval.md) | Accepted; entry/scope/authorization expression superseded by ADR-030; prior bounded delivery retained | Finite Exec forms, actual Reviewer binding, truthful Root/Child context, accepted risk and actual-Sandbox mode prerequisite |
 | [ADR-030](adr-030-tool-owned-authorization.md) | Accepted; implemented, bounded delivery accepted | Tool-submitted typed operations, Runtime decisions, deny-only availability, execution-bound requests/results and 1:N Channel protocol |
 | [ADR-031](adr-031-shared-sandbox-filesystem-plan.md) | Accepted; implemented and validated for recorded Windows checks | One `FilesystemPlan` for host file tools and sandboxed Exec, with a bridge and Exec projection |
+| [ADR-032](adr-032-immutable-image-attachments.md) | Accepted; Stage 1 delivered and validated within the recorded scope | Immutable attachment snapshots, separate from Session work files |
 
 ## Authority rules
 

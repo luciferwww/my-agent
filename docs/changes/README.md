@@ -13,7 +13,7 @@ retaining a Change record.
 
 ## Active
 
-- None.
+- [Image Attachments](active/image-attachments/plan.md) — Stage 1 accepted and closed within the recorded validation scope. [ADR-032](../decisions/adr-032-immutable-image-attachments.md) and [Attachments Support](../specifications/attachments-support.md) own the durable decision and contract.
 
 ## Archived
 

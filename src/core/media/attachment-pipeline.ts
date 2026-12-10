@@ -1,12 +1,15 @@
 /**
- * 附件管线（单附件 + 整条消息，纯函数）。
+ * Attachment pipeline for individual images and whole messages.
  *
- * - `processImageAttachment`：MIME 白名单 → sniff → 必要时 resize → 构造带 dimensions 的 ImageBlock。
- *   失败返回中性 `reason`（不耦合 channel / runtime）。
- * - `processInboundMessage`：纯文本直通；数组逐 block 处理；附件数量、单文件 / 总量字节上限在此层判定。
- *   附件与文本原子处理：任一附件失败时不返回任何可入队内容。
+ * - `processImageAttachment` checks the MIME allowlist and image header, then
+ *   resizes if needed and builds an inline image block with dimensions.
+ * - `processInboundMessage` passes plain text through and processes mixed
+ *   content atomically: a failed attachment leaves nothing to enqueue.
+ * - `validateInboundMessage` checks upload limits and image headers without
+ *   converting the original bytes for model input.
  */
 
+import sharp from 'sharp';
 import type { ChatContentBlock } from '../model-invocation/index.js';
 import type { InboundContentBlock } from '../channel/index.js';
 import {
@@ -17,12 +20,14 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   type SupportedImageMime,
 } from './constants.js';
-import { sniffImage } from './image-metadata.js';
+import { isAnimatedPng, isAnimatedWebp, sniffImage, type ImageMetadata } from './image-metadata.js';
 import { optimizeImage } from './image-optimize.js';
+import { createAttachmentId, type AttachmentStore } from './attachment-store.js';
+import type { ContentBlock } from '../session/types.js';
 
-// ── 类型 ────────────────────────────────────────────────────
+// Types
 
-/** 单附件级失败原因（中性词汇，不耦合 runtime / channel） */
+/** Per-image failure reason, independent of Runtime and Channel concerns. */
 export type AttachmentDropReason =
   | 'unsupported_mime'
   | 'mime_mismatch'
@@ -30,13 +35,13 @@ export type AttachmentDropReason =
   | 'too_large'
   | 'resize_failed';
 
-/** 整条消息级丢弃记录（含 processInboundMessage 内判定的额外原因） */
+/** A rejected block and its reason, including message-wide limit violations. */
 export interface DroppedAttachment {
   blockIndex: number;
   reason: AttachmentDropReason | 'limit_exceeded' | 'total_exceeded';
 }
 
-/** resize 已发生时的附加信息（仅供 verbose 日志，不发事件） */
+/** Resize details for verbose logs only, not for events. */
 export interface AttachmentResizedInfo {
   fromBytes: number;
   toBytes: number;
@@ -53,14 +58,39 @@ export interface ProcessInboundResult {
   dropped: DroppedAttachment[];
 }
 
+type ValidatedInboundImage = { type: 'image'; bytes: Uint8Array; metadata: ImageMetadata };
 
+export type ValidatedInboundBlock =
+  | Extract<InboundContentBlock, { type: 'text' }>
+  | ValidatedInboundImage;
 
-// ── 单附件 ──────────────────────────────────────────────────
+export type ValidatedInboundMessage =
+  | { ok: true; message: string | ValidatedInboundBlock[] }
+  | { ok: false; dropped: DroppedAttachment[] };
 
-export async function processImageAttachment(
-  rawBytes: Uint8Array,
-  declaredMime: string,
-): Promise<AttachmentResult> {
+// Individual images
+
+export async function prepareStoredImage(image: ValidatedInboundImage): Promise<ValidatedInboundImage> {
+  const { bytes, metadata: { mediaType } } = image;
+  const decoder = sharp(bytes, { pages: 1, failOn: 'error' });
+  const animated =
+    (mediaType === 'image/png' && isAnimatedPng(bytes)) ||
+    (mediaType === 'image/webp' && isAnimatedWebp(bytes)) ||
+    (mediaType === 'image/gif' && ((await decoder.metadata()).pages ?? 1) > 1);
+  if (!animated) return image;
+
+  // Read only the default image of APNG or the first page of GIF/WebP. Never downscale the stored frame.
+  const { data, info } = await decoder.rotate().png().toBuffer({ resolveWithObject: true });
+  if (data.byteLength > ATTACHMENT_RAW_MAX_BYTES) {
+    throw new Error('Full-resolution static image exceeds the attachment byte limit.');
+  }
+
+  return { type: 'image', bytes: data, metadata: { mediaType: 'image/png', width: info.width, height: info.height } };
+}
+
+function validateImage(rawBytes: Uint8Array, declaredMime: string):
+  | { ok: true; metadata: ImageMetadata }
+  | { ok: false; reason: AttachmentDropReason } {
   if (!SUPPORTED_IMAGE_MIME.includes(declaredMime as SupportedImageMime)) {
     return { ok: false, reason: 'unsupported_mime' };
   }
@@ -72,9 +102,21 @@ export async function processImageAttachment(
       reason: sniff.reason === 'mime_mismatch' ? 'mime_mismatch' : 'metadata_unreadable',
     };
   }
+  return sniff;
+}
 
+export async function processImageAttachment(
+  rawBytes: Uint8Array,
+  declaredMime: string,
+): Promise<AttachmentResult> {
+  const image = validateImage(rawBytes, declaredMime);
+  if (!image.ok) return image;
+  return prepareInlineImage(rawBytes, image.metadata);
+}
+
+async function prepareInlineImage(rawBytes: Uint8Array, metadata: ImageMetadata): Promise<AttachmentResult> {
   let finalBytes: Uint8Array = rawBytes;
-  let finalMeta = sniff.metadata;
+  let finalMeta = metadata;
   let resized: AttachmentResizedInfo | undefined;
 
   if (rawBytes.byteLength > ATTACHMENT_INLINE_THRESHOLD_BYTES) {
@@ -113,14 +155,14 @@ export async function processImageAttachment(
   };
 }
 
-// ── 整条消息 ────────────────────────────────────────────────
+// Whole messages
 
-export async function processInboundMessage(
+/** Validate upload limits and image headers without altering the original bytes. */
+export function validateInboundMessage(
   message: string | InboundContentBlock[],
-): Promise<ProcessInboundResult> {
-  if (typeof message === 'string') return { normalized: message, dropped: [] };
+): ValidatedInboundMessage {
+  if (typeof message === 'string') return { ok: true, message };
 
-  const out: ChatContentBlock[] = [];
   const dropped: DroppedAttachment[] = [];
   const attachments: Array<{
     blockIndex: number;
@@ -156,11 +198,12 @@ export async function processInboundMessage(
     attachments.push({ blockIndex: i, block: b, raw });
   }
 
-  if (dropped.length > 0) return { normalized: [], dropped };
+  // Reject messages that exceed the upload limits before inspecting image headers.
+  if (dropped.length > 0) return { ok: false, dropped };
 
-  const normalizedImages = new Map<number, ChatContentBlock>();
+  const images = new Map<number, Extract<ValidatedInboundBlock, { type: 'image' }>>();
   for (const attachment of attachments) {
-    const r = await processImageAttachment(
+    const r = validateImage(
       attachment.raw,
       attachment.block.source.mediaType,
     );
@@ -168,14 +211,62 @@ export async function processInboundMessage(
       dropped.push({ blockIndex: attachment.blockIndex, reason: r.reason });
       continue;
     }
-    normalizedImages.set(attachment.blockIndex, r.block);
+    images.set(attachment.blockIndex, { type: 'image', bytes: attachment.raw, metadata: r.metadata });
   }
 
-  if (dropped.length > 0) return { normalized: [], dropped };
+  // Do not expose text or valid images from a partially rejected message.
+  if (dropped.length > 0) return { ok: false, dropped };
+  return {
+    ok: true,
+    message: message.map((block, index) => block.type === 'text' ? block : images.get(index)!),
+  };
+}
 
-  for (let i = 0; i < message.length; i++) {
-    const block = message[i]!;
-    out.push(block.type === 'text' ? block : normalizedImages.get(i)!);
+export async function storeInboundMessage(
+  message: string | InboundContentBlock[],
+  store: AttachmentStore,
+): Promise<{ normalized: string | ContentBlock[]; dropped: DroppedAttachment[] }> {
+  const validated = validateInboundMessage(message);
+  if (!validated.ok) return { normalized: [], dropped: validated.dropped };
+  if (typeof validated.message === 'string') return { normalized: validated.message, dropped: [] };
+  const prepared: ValidatedInboundBlock[] = [];
+  // Validate and convert the entire upload before writing its first object.
+  for (const block of validated.message) {
+    prepared.push(block.type === 'text' ? block : await prepareStoredImage(block));
   }
-  return { normalized: out, dropped };
+  const normalized: ContentBlock[] = [];
+  for (const block of prepared) {
+    if (block.type === 'text') normalized.push(block);
+    else {
+      const { mediaType, width, height } = block.metadata;
+      normalized.push(await store.storeOriginal(createAttachmentId(), block.bytes, {
+        mediaType, dimensions: { width, height },
+      }));
+    }
+  }
+  return { normalized, dropped: [] };
+}
+
+export async function processInboundMessage(
+  message: string | InboundContentBlock[],
+): Promise<ProcessInboundResult> {
+  const validated = validateInboundMessage(message);
+  if (!validated.ok) return { normalized: [], dropped: validated.dropped };
+  if (typeof validated.message === 'string') return { normalized: validated.message, dropped: [] };
+
+  const normalized: ChatContentBlock[] = [];
+  const dropped: DroppedAttachment[] = [];
+  for (const [blockIndex, block] of validated.message.entries()) {
+    if (block.type === 'text') {
+      normalized.push(block);
+      continue;
+    }
+    const result = await prepareInlineImage(block.bytes, block.metadata);
+    if (!result.ok) {
+      dropped.push({ blockIndex, reason: result.reason });
+      continue;
+    }
+    normalized.push(result.block);
+  }
+  return { normalized: dropped.length ? [] : normalized, dropped };
 }

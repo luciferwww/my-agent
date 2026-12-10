@@ -3,6 +3,7 @@ import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AttachmentStore, createAttachmentId } from '../media/attachment-store.js';
 import { SessionError } from './errors.js';
 import { withFileLock } from './lock.js';
 import { SessionManager } from './SessionManager.js';
@@ -49,8 +50,7 @@ describe('SessionManager lifecycle persistence', () => {
     return input.sessionId;
   }
 
-  it('preserves a Subagent file, cache and retention timer when deletion cannot commit', async () => {
-    vi.useFakeTimers();
+  it('preserves a Subagent file, cache and expiry when deletion cannot commit', async () => {
     const sessionId = await createChild();
     await manager.appendMessage(sessionId, { turnId: 'child-turn', role: 'assistant', content: 'result' });
     await manager.retainTransientSubagentTranscript(sessionId, 'ok');
@@ -65,11 +65,9 @@ describe('SessionManager lifecycle persistence', () => {
     await expect(access(transcriptPath)).resolves.toBeUndefined();
     expect(manager.resolveSession(sessionId)?.kind).toBe('subagent');
     expect(manager.getMessages(sessionId)[0]?.message.content).toBe('result');
-    expect(vi.getTimerCount()).toBe(1);
-
-    await manager.deleteTransientSubagentTranscript(sessionId);
+    now = 250 + 24 * 60 * 60 * 1000;
+    await manager.sweepExpiredSubagentTranscripts(new AbortController().signal);
     expect(manager.resolveSession(sessionId)).toBeUndefined();
-    expect(vi.getTimerCount()).toBe(0);
     await expect(access(transcriptPath)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
@@ -126,6 +124,26 @@ describe('SessionManager lifecycle persistence', () => {
     await rejected;
     await expect(access(join(agentHome, 'sessions', `${sessionId}.jsonl`)))
       .rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('does not delete an expired Child if shutdown starts before its Store mutation', async () => {
+    const sessionId = await createChild();
+    await manager.retainTransientSubagentTranscript(sessionId);
+    now = 250 + 24 * 60 * 60 * 1000;
+    const controller = new AbortController();
+    const storePath = join(agentHome, 'sessions', 'sessions.json');
+    const updateStore = sessionStore.updateStore;
+    vi.spyOn(sessionStore, 'updateStore').mockImplementationOnce((...args) => {
+      controller.abort();
+      return updateStore(...args);
+    });
+
+    await manager.sweepExpiredSubagentTranscripts(controller.signal);
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(manager.resolveSession(sessionId)?.kind).toBe('subagent');
+    expect(sessionStore.loadStore(storePath).sessions[sessionId]).toBeDefined();
+    await expect(access(join(agentHome, 'sessions', `${sessionId}.jsonl`))).resolves.toBeUndefined();
   });
 
   it('materializes metadata and a Transcript root without writing a user message', async () => {
@@ -232,7 +250,6 @@ describe('SessionManager lifecycle persistence', () => {
   });
 
   it('retains a terminal Subagent Transcript for 24 hours without extending on reads', async () => {
-    vi.useFakeTimers();
     const callerSessionId = await materialize('Caller');
     const childSessionId = randomUUID();
     manager.registerPreparingSubagentSession({
@@ -252,20 +269,25 @@ describe('SessionManager lifecycle persistence', () => {
     });
 
     await manager.retainTransientSubagentTranscript(childSessionId);
-    await vi.advanceTimersByTimeAsync(12 * 60 * 60 * 1000);
+    const sweep = () => manager.sweepExpiredSubagentTranscripts(new AbortController().signal);
+    now = 250 + 12 * 60 * 60 * 1000;
+    await sweep();
     expect(manager.resolveSession(childSessionId)?.kind).toBe('subagent');
     expect(manager.getMessages(childSessionId)[0]?.message.content).toBe('retained result');
+    await manager.retainTransientSubagentTranscript(childSessionId);
 
-    await vi.advanceTimersByTimeAsync((12 * 60 * 60 * 1000) - 1);
+    now = 250 + 24 * 60 * 60 * 1000 - 1;
+    await sweep();
     expect(manager.resolveSession(childSessionId)?.kind).toBe('subagent');
 
-    await vi.advanceTimersByTimeAsync(1);
-    await vi.waitFor(() => expect(manager.resolveSession(childSessionId)).toBeUndefined());
+    now++;
+    expect(manager.resolveSession(childSessionId)?.kind).toBe('subagent');
+    await sweep();
+    expect(manager.resolveSession(childSessionId)).toBeUndefined();
     expect(() => manager.getMessages(childSessionId)).toThrowError(SessionError);
   });
 
-  it('cancels retention when a transient Subagent Transcript is deleted explicitly', async () => {
-    vi.useFakeTimers();
+  it('removes a retained Subagent Transcript immediately when deleted explicitly', async () => {
     const callerSessionId = await materialize('Caller');
     const childSessionId = randomUUID();
     manager.registerPreparingSubagentSession({
@@ -281,7 +303,6 @@ describe('SessionManager lifecycle persistence', () => {
     await manager.retainTransientSubagentTranscript(childSessionId);
 
     await manager.deleteTransientSubagentTranscript(childSessionId);
-    expect(vi.getTimerCount()).toBe(0);
     expect(manager.resolveSession(childSessionId)).toBeUndefined();
     await expect(access(join(agentHome, 'sessions', `${childSessionId}.jsonl`)))
       .rejects.toMatchObject({ code: 'ENOENT' });
@@ -293,7 +314,6 @@ describe('SessionManager lifecycle persistence', () => {
   });
 
   it('restores an unexpired retained Subagent after the manager restarts', async () => {
-    vi.useFakeTimers();
     const callerSessionId = await materialize('Caller');
     const childSessionId = randomUUID();
     manager.registerPreparingSubagentSession({
@@ -332,8 +352,9 @@ describe('SessionManager lifecycle persistence', () => {
       'retained across restart',
     );
 
-    await vi.advanceTimersByTimeAsync(1);
-    await vi.waitFor(() => expect(manager.resolveSession(childSessionId)).toBeUndefined());
+    now++;
+    await manager.sweepExpiredSubagentTranscripts(new AbortController().signal);
+    expect(manager.resolveSession(childSessionId)).toBeUndefined();
   });
 
   it('marks a nonterminal Subagent interrupted when the manager restarts', async () => {
@@ -374,7 +395,7 @@ describe('SessionManager lifecycle persistence', () => {
     expect(store.sessions[childSessionId].expiresAt).toBe(500 + 24 * 60 * 60 * 1000);
   });
 
-  it('removes expired and missing-file Subagent entries at initialization', async () => {
+  it('recovers expired Subagents until the first sweep but removes missing entries at initialization', async () => {
     const callerSessionId = await materialize('Caller');
     const expiredSessionId = randomUUID();
     const missingSessionId = randomUUID();
@@ -401,8 +422,11 @@ describe('SessionManager lifecycle persistence', () => {
     manager = new SessionManager(agentHome, { now: () => now });
     await manager.initialize();
 
-    expect(manager.resolveSession(expiredSessionId)).toBeUndefined();
+    expect(manager.resolveSession(expiredSessionId)?.kind).toBe('subagent');
     expect(manager.resolveSession(missingSessionId)).toBeUndefined();
+    await expect(access(expiredPath)).resolves.toBeUndefined();
+    await manager.sweepExpiredSubagentTranscripts(new AbortController().signal);
+    expect(manager.resolveSession(expiredSessionId)).toBeUndefined();
     await expect(access(expiredPath)).rejects.toMatchObject({ code: 'ENOENT' });
     const store = JSON.parse(await readFile(
       join(agentHome, 'sessions', 'sessions.json'),
@@ -490,6 +514,58 @@ describe('SessionManager lifecycle persistence', () => {
       createdAt: 100,
     })).rejects.toBeInstanceOf(SessionError);
     expect(manager.listSessions()).toEqual([]);
+  });
+
+  it('retains objects if an indexed Transcript cannot be scanned', async () => {
+    const sessionId = await materialize();
+    const attachmentStore = new AttachmentStore(agentHome);
+    const bytes = Buffer.from([1, 2, 3]);
+    const reference = await attachmentStore.storeOriginal(createAttachmentId(), bytes, {
+      mediaType: 'image/png', dimensions: { width: 1, height: 1 },
+    });
+    await writeFile(join(agentHome, 'sessions', `${sessionId}.jsonl`), '{invalid');
+
+    await expect(attachmentStore.sweep(
+      new AbortController().signal,
+      (retain, signal) => manager.collectRetainedAttachments(retain, signal),
+      (_id, error) => { throw error; },
+    )).rejects.toThrow('contains invalid JSON');
+    await expect(attachmentStore.readOriginal(reference)).resolves.toEqual(bytes);
+  });
+
+  it('invalidates a reclamation scan if a Fork publishes image references during that scan', async () => {
+    const store = new AttachmentStore(agentHome);
+    manager = new SessionManager(agentHome, { now: () => now, attachmentStore: store });
+    const sessionId = await materialize();
+    const bytes = Buffer.from([1, 2, 3]);
+    const metadata = { mediaType: 'image/png', dimensions: { width: 1, height: 1 } } as const;
+    const reference = await store.storeOriginal(createAttachmentId(), bytes, metadata);
+    const orphan = await store.storeOriginal(createAttachmentId(), bytes, metadata);
+    const message = await manager.appendMessage(sessionId, { turnId: 'with-image', role: 'user', content: [reference] });
+    const signal = new AbortController().signal;
+    const failure = vi.fn();
+    let scanned!: () => void;
+    let resume!: () => void;
+    const ready = new Promise<void>(resolve => { scanned = resolve; });
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    const pass = store.sweep(signal, async (retain, scanSignal) => {
+      await manager.collectRetainedAttachments(retain, scanSignal);
+      scanned();
+      await paused;
+    }, failure);
+    try {
+      await Promise.race([ready, pass.then(() => { throw new Error('Sweep did not reach its root scan.'); })]);
+      const fork = await manager.forkSession(sessionId, message.id);
+      expect(manager.findHistoryAttachment(fork.sessionId, message.id, reference.attachmentId)).toEqual(reference);
+    } finally {
+      resume();
+      await pass;
+    }
+    await expect(store.readOriginal(orphan)).resolves.toEqual(bytes);
+    await store.sweep(signal, (retain, scanSignal) => manager.collectRetainedAttachments(retain, scanSignal), failure);
+    expect(failure).not.toHaveBeenCalled();
+    await expect(store.readOriginal(orphan)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(store.readOriginal(reference)).resolves.toEqual(bytes);
   });
 
   it('forks selected linear history and protects the source from deletion', async () => {

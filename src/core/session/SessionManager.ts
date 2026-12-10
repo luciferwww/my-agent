@@ -6,15 +6,18 @@ import { isDeepStrictEqual } from 'node:util';
 import { SessionError } from './errors.js';
 import { withFileLock } from './lock.js';
 import type { AuthorizationResult } from '../tools/operation-authorization.js';
-import { isCanonicalSessionId, loadStore, updateStore } from './store.js';
+import { isCanonicalSessionId, loadStore, loadStoreForMaintenance, updateStore } from './store.js';
 import {
   loadTranscript,
+  loadTranscriptForMaintenance,
   resolveLinearPath,
   appendToTranscript,
   findLastCompaction,
   replaceTranscript,
+  assertImageAttachmentBlock,
   assertPresentationBody,
 } from './transcript.js';
+import type { AttachmentStore, ImageAttachmentReference } from '../media/attachment-store.js';
 import type {
   ExecutionTerminalFact,
   HostTaskCompletion,
@@ -62,10 +65,24 @@ const TRANSCRIPT_VERSION = 3;
 const DEFAULT_HISTORY_LIMIT = 50;
 const MAX_HISTORY_LIMIT = 100;
 const SUBAGENT_RETENTION_MS = 24 * 60 * 60 * 1000;
+const CHILD_SWEEP_LIMIT = 32;
 const log = Logger.get('SessionManager');
+
+function attachmentReferences(content: string | readonly (ContentBlock | SessionHistoryContentBlock)[]): ImageAttachmentReference[] {
+  return typeof content === 'string' ? [] : content.filter(block => block.type === 'image_attachment');
+}
+
+function transcriptAttachments(record: TranscriptEntry): ImageAttachmentReference[] {
+  if (record.type === 'message') return attachmentReferences(record.message.content);
+  if (record.type === 'presentation' && record.body.type === 'message') {
+    return attachmentReferences(record.body.content);
+  }
+  return [];
+}
 
 /** SessionManager construction options. */
 export interface SessionManagerOptions {
+  attachmentStore?: Pick<AttachmentStore, 'publishReferences'>;
   /** Maximum number of leading tool-result characters to retain. */
   toolResultHeadChars?: number;
   /** Maximum number of trailing tool-result characters to retain. */
@@ -128,7 +145,6 @@ export class SessionManager {
   private transcripts = new Map<string, TranscriptState>();
   private preparingSubagentSessions = new Map<string, SubagentSessionEntry>();
   private transientSubagentSessions = new Map<string, SubagentSessionEntry>();
-  private retainedSubagentTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private transcriptWriteTails = new Map<string, Promise<void>>();
   private presentationRoutes = new Map<string, {
     identity: SubagentPresentationIdentity;
@@ -140,7 +156,6 @@ export class SessionManager {
     endEntryId: string;
     targets: readonly { sessionId: string; anchorId: string }[];
   }>();
-  private closed = false;
 
   constructor(agentHome: string, options: SessionManagerOptions = {}) {
     this.sessionsDir = join(agentHome, SESSIONS_DIR);
@@ -198,11 +213,6 @@ export class SessionManager {
             `Subagent Session "${sessionId}" has no expiration.`,
           );
         }
-        if (expiresAt <= now) {
-          delete store.sessions[sessionId];
-          deleteTranscriptIds.add(sessionId);
-          continue;
-        }
         recovered.push(retained);
       }
 
@@ -218,16 +228,10 @@ export class SessionManager {
 
     for (const entry of recovered) {
       this.transientSubagentSessions.set(entry.sessionId, this.toSubagentSessionEntry(entry));
-      this.scheduleTransientSubagentDeletion(entry.sessionId, entry.expiresAt!);
     }
   }
 
   async close(): Promise<void> {
-    this.closed = true;
-    for (const timer of this.retainedSubagentTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.retainedSubagentTimers.clear();
     this.preparingSubagentSessions.clear();
     this.transientSubagentSessions.clear();
     this.presentationRoutes.clear();
@@ -372,59 +376,83 @@ export class SessionManager {
     if (!this.transientSubagentSessions.has(sessionId)) {
       throw new SessionError('SESSION_NOT_FOUND', `Transcript "${sessionId}" was not found.`);
     }
-    if (this.retainedSubagentTimers.has(sessionId)) return;
-    let expiresAt!: number;
     await updateStore(this.storePath, (store) => {
       const entry = store.sessions[sessionId];
       if (!this.isSubagentStoreEntry(entry)) {
         throw new SessionError('SESSION_NOT_FOUND', `Transcript "${sessionId}" was not found.`);
       }
+      if (entry.expiresAt !== undefined) return;
       const completedAt = Math.max(this.now(), entry.createdAt);
-      expiresAt = completedAt + SUBAGENT_RETENTION_MS;
       store.sessions[sessionId] = {
         ...entry,
         updatedAt: completedAt,
         completedAt,
-        expiresAt,
+        expiresAt: completedAt + SUBAGENT_RETENTION_MS,
         outcome,
       };
     });
-    if (!this.closed) {
-      this.scheduleTransientSubagentDeletion(sessionId, expiresAt);
+  }
+
+  /** Runs one bounded expiry pass; retention is based on expiresAt, not reference tracing. */
+  async sweepExpiredSubagentTranscripts(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
+    const cutoff = this.now();
+    let remaining = CHILD_SWEEP_LIMIT;
+    for (const entry of Object.values(loadStore(this.storePath).sessions)) {
+      if (signal.aborted || remaining === 0) break;
+      if (!this.isSubagentStoreEntry(entry) || entry.expiresAt === undefined || entry.expiresAt > cutoff) continue;
+      remaining--;
+      try {
+        await this.deleteSubagentTranscript(entry.sessionId, { cutoff, signal });
+      } catch (error) {
+        log.warn('retained Subagent Transcript cleanup failed', {
+          sessionId: entry.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 
-  private scheduleTransientSubagentDeletion(sessionId: string, expiresAt: number): void {
-    const timer = setTimeout(() => {
-      void this.deleteTransientSubagentTranscript(sessionId).catch((error: unknown) => {
-        log.warn('retained Subagent Transcript cleanup failed', {
-          sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-    }, Math.max(0, expiresAt - this.now()));
-    timer.unref?.();
-    this.retainedSubagentTimers.set(sessionId, timer);
+  async collectRetainedAttachments(retain: (id: string) => void, signal: AbortSignal): Promise<void> {
+    const store = await loadStoreForMaintenance(this.storePath, signal);
+    for (const sessionId of Object.keys(store.sessions)) {
+      if (signal.aborted) return;
+      const state = await loadTranscriptForMaintenance(this.resolveTranscriptPathUnchecked(sessionId), signal);
+      for (const record of state.byId.values()) {
+        for (const reference of transcriptAttachments(record)) retain(reference.attachmentId);
+      }
+    }
   }
 
   async deleteTransientSubagentTranscript(sessionId: string): Promise<void> {
+    await this.deleteSubagentTranscript(sessionId);
+  }
+
+  private async deleteSubagentTranscript(
+    sessionId: string,
+    sweep?: { cutoff: number; signal: AbortSignal },
+  ): Promise<void> {
     this.assertSessionId(sessionId);
     await this.withTranscriptWrite(sessionId, async () => {
+      if (sweep?.signal.aborted) return;
       if (!this.transientSubagentSessions.has(sessionId)) {
+        if (sweep) return;
         throw new SessionError('SESSION_NOT_FOUND', `Transcript "${sessionId}" was not found.`);
       }
 
+      let deleted = false;
       await updateStore(this.storePath, (store) => {
         const entry = store.sessions[sessionId];
+        if (sweep && (sweep.signal.aborted || !this.isSubagentStoreEntry(entry)
+          || entry.expiresAt === undefined || entry.expiresAt > sweep.cutoff)) return;
         if (this.isSubagentStoreEntry(entry)) {
           delete store.sessions[sessionId];
         }
+        deleted = true;
       });
+      if (!deleted) return;
 
       // The Store commits logical deletion; leftover files are recovered at startup.
-      const retentionTimer = this.retainedSubagentTimers.get(sessionId);
-      if (retentionTimer) clearTimeout(retentionTimer);
-      this.retainedSubagentTimers.delete(sessionId);
       this.transcripts.delete(sessionId);
       this.transientSubagentSessions.delete(sessionId);
       this.presentationRoutes.delete(sessionId);
@@ -603,7 +631,8 @@ export class SessionManager {
       }
       return [record];
     });
-    await this.persistNewSession(entry, [root, ...records]);
+    await this.publishAttachments(records.flatMap(transcriptAttachments), () =>
+      this.persistNewSession(entry, [root, ...records]));
     return entry;
   }
 
@@ -665,14 +694,21 @@ export class SessionManager {
     sessionId: string,
     message: SessionMessageInput,
   ): Promise<MessageRecord> {
-    const record = await this.withTranscriptWrite(
-      sessionId,
-      () => this.appendMessageUnlocked(sessionId, message),
-    );
-    await this.copySourceRecord(sessionId, record);
-    return record;
+    return this.publishAttachments(attachmentReferences(message.content), async () => {
+      const record = await this.withTranscriptWrite(
+        sessionId,
+        () => this.appendMessageUnlocked(sessionId, message),
+      );
+      await this.copySourceRecord(sessionId, record);
+      return record;
+    });
   }
 
+  private publishAttachments<T>(references: readonly ImageAttachmentReference[], publish: () => Promise<T>): Promise<T> {
+    return this.options.attachmentStore
+      ? this.options.attachmentStore.publishReferences(references, publish)
+      : publish();
+  }
   private async appendMessageUnlocked(
     sessionId: string,
     message: SessionMessageInput,
@@ -720,6 +756,11 @@ export class SessionManager {
       ...(turnStopReason === undefined ? {} : { turnStopReason }),
       message: persistedMessage,
     };
+    if (Array.isArray(persistedMessage.content)) {
+      for (const block of persistedMessage.content) {
+        if (block.type === 'image_attachment') assertImageAttachmentBlock({ ...block }, record.id);
+      }
+    }
 
     const requiresV2 = normalizedMessagePayload.invocation !== undefined
       || normalizedMessagePayload.reasoning !== undefined
@@ -739,6 +780,37 @@ export class SessionManager {
   getMessages(key: string): MessageRecord[] {
     const state = this.ensureTranscriptLoaded(key);
     return resolveLinearPath(state, state.leafId) as MessageRecord[];
+  }
+
+  /** Resolves only references visible through the observing Session's active History. */
+  findHistoryAttachment(
+    sessionId: string,
+    entryId: string,
+    attachmentId: string,
+  ): ImageAttachmentReference | undefined {
+    const record = this.ensureTranscriptLoaded(sessionId).byId.get(entryId);
+    if (!record) return undefined;
+    const activeEntryId = record.type === 'message' ? record.id : record.parentId;
+    if (activeEntryId === null || !this.getMessages(sessionId).some(message => message.id === activeEntryId)) {
+      return undefined;
+    }
+    // Presentation belongs to the observer after it is copied; the source may be gone.
+    const content = record.type === 'message' ? record.message.content
+      : record.type === 'presentation' && record.body.type === 'message' ? record.body.content
+      : undefined;
+    return Array.isArray(content)
+      ? content.find((block): block is ImageAttachmentReference =>
+          block.type === 'image_attachment' && block.attachmentId === attachmentId)
+      : undefined;
+  }
+
+  findActiveMessageAttachment(sessionId: string, messageId: string, attachmentId: string): ImageAttachmentReference | undefined {
+    const record = this.getMessages(sessionId).find(item => item.messageId === messageId && item.message.role === 'user');
+    const content = record?.message.content;
+    return Array.isArray(content)
+      ? content.find((block): block is ImageAttachmentReference =>
+          block.type === 'image_attachment' && block.attachmentId === attachmentId)
+      : undefined;
   }
 
   getHistory(query: SessionHistoryQuery): SessionHistoryPage {
@@ -1367,11 +1439,9 @@ export class SessionManager {
                 execution_id: block.execution_id,
               }];
             case 'image':
-              return [{
-                type: 'image',
-                source: { type: 'base64', media_type: block.source.media_type, data: block.source.data },
-                dimensions: { width: block.dimensions.width, height: block.dimensions.height },
-              }];
+              return [];
+            case 'image_attachment':
+              return [block];
           }
           const tool: Extract<SessionHistoryContentBlock, { type: 'tool_use' }> = {
             type: 'tool_use', id: block.id, name: block.name, input: block.input,
@@ -1417,7 +1487,7 @@ export class SessionManager {
   ): import('./types.js').SessionHistoryMessage {
     const body = record.body;
     if (body.type !== 'message') throw this.lifecycleConflict('History candidate is not a message.');
-    const content = typeof body.content === 'string' ? body.content : body.content.map(block => {
+    const content = typeof body.content === 'string' ? body.content : body.content.filter(block => block.type !== 'image').map(block => {
       if (block.type !== 'tool_use') return block;
       const accepted = facts.find(fact => fact.sourceSessionId === record.sourceSessionId
         && fact.body.type === 'tool_execution_accepted'

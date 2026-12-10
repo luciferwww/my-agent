@@ -85,6 +85,7 @@ import {
 } from './agent-home-lock.js';
 
 const log = Logger.get('RuntimeBuilder');
+const SESSION_MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 
 export interface RuntimeApplicationKernel {
   readonly application: RuntimeApplication;
@@ -330,6 +331,13 @@ export async function buildRuntimeHandle(
           const { application } = kernel;
           return invokeSessionCapability(() => application.getSessionHistory(query));
         },
+        readAttachment(query: import('../../core/channel/types.js').SessionAttachmentReadQuery) {
+          if (!kernel) {
+            return Promise.reject(new Error('Runtime Session observation capability is not ready.'));
+          }
+          const { application } = kernel;
+          return invokeSessionCapability(() => application.readSessionAttachment(query));
+        },
       }),
     }),
   });
@@ -503,9 +511,35 @@ export async function buildRuntimeHandle(
     await releaseAgentHomeLockAfterFailure(agentHomeLock, error, cleanupConverged);
   }
 
+  const maintenanceAbort = new AbortController();
+  let maintenanceTimer: ReturnType<typeof setTimeout> | undefined;
+  let maintenancePass: Promise<void> | undefined;
+  const scheduleMaintenance = (delay: number): void => {
+    maintenanceTimer = setTimeout(() => {
+      const { attachmentStore, sessionManager } = bootstrap.resources;
+      const signal = maintenanceAbort.signal;
+      maintenancePass = sessionManager.sweepExpiredSubagentTranscripts(signal)
+        .then(() => attachmentStore.sweep(
+          signal,
+          (retain, scanSignal) => sessionManager.collectRetainedAttachments(retain, scanSignal),
+          (attachmentId, error) => log.warn('Attachment reclamation failed', { attachmentId, error: messageOf(error) }),
+        ))
+        .catch(error => {
+          if (!signal.aborted) log.warn('Session maintenance failed', { error: messageOf(error) });
+        })
+        .finally(() => {
+          if (!maintenanceAbort.signal.aborted) scheduleMaintenance(SESSION_MAINTENANCE_INTERVAL_MS);
+        });
+    }, delay);
+    maintenanceTimer.unref?.();
+  };
+  scheduleMaintenance(0);
+
   let closePromise: Promise<RuntimeShutdownReport> | undefined;
   const close = (reason?: string): Promise<RuntimeShutdownReport> => {
     if (closePromise) return closePromise;
+    maintenanceAbort.abort();
+    clearTimeout(maintenanceTimer);
     const budget = new RuntimeDeadlineBudget(deadlineDriver, deadlinePolicy);
     settingsManager?.beginShutdown(budget);
     compositionManager!.beginShutdown(budget);
@@ -522,7 +556,11 @@ export async function buildRuntimeHandle(
       }
 
       const sessionCleanup = await budget.raceRemainingLazy(
-        () => bootstrap.resources.sessionManager.close(),
+        async () => {
+          await maintenancePass;
+          await bootstrap.resources.attachmentStore.drainPublications();
+          await bootstrap.resources.sessionManager.close();
+        },
       );
       if (sessionCleanup.outcome === 'completed') {
         completed.push('sessionManager');

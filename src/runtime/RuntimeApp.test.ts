@@ -56,6 +56,11 @@ import { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
 import { ensureAgentContext } from '../core/agent-context/index.js';
 import { DEFAULT_MEMORY_CONFIG } from '../core/memory/index.js';
 
+// Fail-closed tests intentionally retain ownership; real lock behavior is covered in process integration tests.
+vi.mock('./composition/agent-home-lock.js', () => ({
+  acquireAgentHomeLock: async () => ({ release: async () => {} }),
+}));
+
 async function requestApprovalForTest(
   capability: CurrentCallApprovalCapability | undefined,
   request: Parameters<CurrentCallApprovalCapability['request']>[0],
@@ -212,6 +217,7 @@ describe('RuntimeApp', () => {
   it('routes Agent state, Environment Tools, and prompts to agentHome', async () => {
     const selectedAgentHome = join(agentHome, 'agent-home');
     const createSessionManager = vi.fn(() => ({
+      sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
       getSubagentPresentationRoute: vi.fn(),
       initialize: vi.fn(async () => undefined),
       close: vi.fn(async () => undefined),
@@ -298,6 +304,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: closeSessionManager,
@@ -328,6 +335,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => {
@@ -376,6 +384,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -439,6 +448,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -469,6 +479,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -673,6 +684,7 @@ describe('RuntimeApp', () => {
 
     const deps = createTestDependencies({
       createSessionManager: () => ({
+        sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
         getSubagentPresentationRoute: vi.fn(),
         initialize: vi.fn(async () => undefined),
         close: vi.fn(async () => undefined),
@@ -1096,6 +1108,7 @@ describe('RuntimeApp', () => {
           makeProvider('child'),
         ]),
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -1548,6 +1561,7 @@ describe('RuntimeApp', () => {
         dependencies: createTestDependencies({
           createBuiltinProviderUnit: createBuiltinLlmProviderUnit,
           createSessionManager: () => ({
+            sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
             getSubagentPresentationRoute: vi.fn(),
             initialize: vi.fn(async () => undefined),
             close: vi.fn(async () => undefined),
@@ -1719,6 +1733,7 @@ describe('RuntimeApp', () => {
       dependencies: createTestDependencies({
         createAgentRunner: () => ({ run: runnerRun }) as never,
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -4183,6 +4198,7 @@ function createTestDependencies(
 
     }]),
     createSessionManager: () => ({
+      sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
       getSubagentPresentationRoute: vi.fn(),
       initialize: vi.fn(async () => undefined),
       close: vi.fn(async () => undefined),

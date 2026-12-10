@@ -2,9 +2,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtemp, rm } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import sharp from 'sharp';
 import { AgentRunner as ProductionAgentRunner } from './AgentRunner.js';
 import { AgentExecutionFailure, ContextOverflowError } from './errors.js';
+import { DEFAULT_COMPACTION_CONFIG } from './compaction-config.js';
 import { ModelInvocationError } from '../model-invocation/index.js';
+import { AttachmentStore, createAttachmentId } from '../media/attachment-store.js';
 import { SessionManager } from '../session/SessionManager.js';
 import type { SessionMessageInput } from '../session/SessionManager.js';
 import { loadTranscript } from '../session/transcript.js';
@@ -24,7 +27,7 @@ import type {
 } from '../tools/types.js';
 import type { HookName, HookHandlerMap, HookRegistration } from './hooks/index.js';
 import type { HookProjection, ToolProjection } from '../registry/index.js';
-import type { AgentEvent, AgentRunnerConfig, RunParams, RunResult } from './types.js';
+import type { AgentEvent, AgentRunnerConfig, RunParams, RunResult, SteeringMessage } from './types.js';
 
 type LegacyTestRunParams = Omit<
   RunParams,
@@ -32,6 +35,7 @@ type LegacyTestRunParams = Omit<
 > & {
   model: string;
   contextWindowTokens?: number;
+  mediaKinds?: readonly string[];
   tools?: ToolDefinition[];
 };
 
@@ -55,6 +59,7 @@ const MAIN_SESSION_ID = '00000000-0000-4000-8000-000000000101';
 const CHILD_SESSION_ID = '00000000-0000-4000-8000-000000000102';
 const OTHER_SESSION_ID = '00000000-0000-4000-8000-000000000103';
 const CONCURRENT_SESSION_ID = '00000000-0000-4000-8000-000000000104';
+const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQ1kAAAAASUVORK5CYII=';
 
 async function createEmptyTestSession(
   sessionManager: SessionManager,
@@ -84,7 +89,7 @@ const permissiveValidator = compilePortableToolSchema({
   additionalProperties: true,
 });
 
-function testSteeringSource(claimReady: () => ChatMessage[]) {
+function testSteeringSource(claimReady: () => SteeringMessage[]) {
   let notified = false;
   return {
     claimReady,
@@ -133,7 +138,7 @@ class AgentRunner extends ProductionAgentRunner {
     if ('resolvedModel' in params) {
       return super.run(params);
     }
-    const { model, contextWindowTokens, tools = [], ...rest } = params;
+    const { model, contextWindowTokens, mediaKinds, tools = [], ...rest } = params;
     const toolProjection = this.makeToolProjection(tools);
     return super.run({
       ...rest,
@@ -151,7 +156,7 @@ class AgentRunner extends ProductionAgentRunner {
           effectiveContextLimit: contextWindowTokens ?? 200_000,
           maximumOutputTokens: 1_000_000,
           toolUse: true,
-          mediaKinds: ['image'],
+          ...(mediaKinds === undefined ? {} : { mediaKinds }),
         },
       },
     });
@@ -317,7 +322,152 @@ describe('AgentRunner', () => {
   // ── Basic conversation ──────────────────────────────
 
   describe('basic conversation', () => {
-    it('persists raw multimodal input and replays it without model-only sections on the next run', async () => {
+    it.each(['smaller image fits', 'text turn counts', 'provider overflow'] as const)(
+      'projects only eligible history images: %s',
+      async (scenario) => {
+        const store = new AttachmentStore(agentHome);
+        const small = Buffer.from(TINY_PNG, 'base64');
+        const saveTiny = () => store.storeOriginal(createAttachmentId(), small, {
+          mediaType: 'image/png', dimensions: { width: 1, height: 1 },
+        });
+        const outsideWindow = await saveTiny();
+        const older = await saveTiny();
+        const large = await sharp({ create: { width: 1500, height: 1500, channels: 3, background: 'blue' } }).png().toBuffer();
+        const newer = await store.storeOriginal(createAttachmentId(), large, {
+          mediaType: 'image/png', dimensions: { width: 1500, height: 1500 },
+        });
+        for (const [id, content] of [
+          ['outside', [outsideWindow]],
+          ['older', [older]],
+          ['newer', [newer]],
+          ...(scenario === 'text turn counts' ? [['text', 'Previous text-only input'] as const] : []),
+        ] as const) {
+          await appendPersistedMessage(sessionManager, { role: 'user', content: typeof content === 'string' ? content : [...content] }, id);
+          await appendPersistedMessage(sessionManager, { role: 'assistant', content: [{ type: 'text', text: 'Reply' }] }, id);
+        }
+
+        const requests: ChatMessage[][] = [];
+        const events: AgentEvent[] = [];
+        const llmClient: ModelInvocationPort = {
+          async *chatStream(request) {
+            requests.push(structuredClone(request.messages));
+            if (scenario === 'provider overflow' && requests.length === 1) {
+              throw new ContextOverflowError('Provider reported context overflow', 'overflow');
+            }
+            yield { type: 'message_start' };
+            yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 1 } };
+          },
+          async chat() { throw new Error('Unexpected compaction'); },
+        };
+        const read = vi.spyOn(store, 'readOriginal');
+        await new AgentRunner({ sessionManager, llmClient, attachmentReader: store, onEvent: event => events.push(event) }).run({
+          sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'current',
+          message: 'Text-only current input', contextWindowTokens: 1200,
+          compaction: { ...DEFAULT_COMPACTION_CONFIG, reserveTokens: 0 },
+        });
+
+        const imagesIn = (messages: ChatMessage[]) => messages.flatMap(message =>
+          typeof message.content === 'string' ? [] : message.content.filter(block => block.type === 'image'));
+        expect(read.mock.calls.map(([reference]) => reference.attachmentId)).toEqual(
+          scenario === 'text turn counts' ? [newer.attachmentId] : [newer.attachmentId, older.attachmentId],
+        );
+        expect(imagesIn(requests[0]!)).toEqual(scenario === 'text turn counts' ? [] : [{
+          type: 'image', source: { type: 'base64', media_type: 'image/png', data: TINY_PNG },
+          dimensions: { width: 1, height: 1 },
+        }]);
+        expect(requests[0]?.at(-1)?.content).toBe('Text-only current input');
+        expect(requests).toHaveLength(scenario === 'provider overflow' ? 2 : 1);
+        if (scenario === 'provider overflow') expect(imagesIn(requests[1]!)).toEqual([]);
+        expect(events.some(event => event.type === 'compaction_start')).toBe(false);
+        expect(events.filter(event => event.type === 'history_images_omitted').map(event => event.count))
+          .toEqual(scenario === 'provider overflow' ? [1, 1] : [1]);
+        expect(sessionManager.getMessages(MAIN_SESSION_ID)[0]?.message.content).toEqual([outsideWindow]);
+      },
+    );
+
+    it('does not read or replay history images when model capabilities exclude images', async () => {
+      const store = new AttachmentStore(agentHome);
+      const image = await store.storeOriginal(createAttachmentId(), Buffer.from(TINY_PNG, 'base64'), {
+        mediaType: 'image/png', dimensions: { width: 1, height: 1 },
+      });
+      await appendPersistedMessage(sessionManager, { role: 'user', content: [
+        { type: 'text', text: 'Previous message' }, image,
+      ] }, 'previous');
+      const llmClient = createMockLLMClient([[{ type: 'message_start' },
+        { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } }]]);
+      const call = vi.spyOn(llmClient, 'chatStream');
+      const read = vi.spyOn(store, 'readOriginal');
+      await new AgentRunner({ sessionManager, llmClient, attachmentReader: store }).run({
+        sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'current',
+        message: 'Text-only current input', mediaKinds: [],
+      });
+
+      expect(read).not.toHaveBeenCalled();
+      const messages = call.mock.calls[0]![0].messages;
+      expect(messages.some(message => Array.isArray(message.content) && message.content.some(block => block.type === 'image'))).toBe(false);
+    });
+
+    it('reads required images before appending and keeps references out of the Provider prompt', async () => {
+      const store = new AttachmentStore(agentHome);
+      const png = Buffer.from(TINY_PNG, 'base64');
+      const dims = { width: 1, height: 1 };
+      const image = await store.storeOriginal(createAttachmentId(), png, { mediaType: 'image/png', dimensions: dims });
+      const llmClient = createMockLLMClient([[{ type: 'message_start' }, { type: 'text_delta', text: 'answer' },
+        { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } }]]);
+      const call = vi.spyOn(llmClient, 'chatStream');
+      const runner = new AgentRunner({ sessionManager, llmClient, attachmentReader: store });
+      const params = { sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '' };
+
+      await expect(runner.run({
+        ...params, turnId: 'missing', message: [{ ...image, attachmentId: createAttachmentId() }],
+      })).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(call).not.toHaveBeenCalled();
+      expect(sessionManager.getMessages(MAIN_SESSION_ID)).toHaveLength(0);
+
+      await runner.run({
+        ...params, turnId: 'present', message: [image], userPrompt: [{ type: 'text', text: 'model-only text' }, image],
+      });
+      expect(call.mock.calls[0]?.[0].messages.filter(message => message.role === 'user')).toEqual([{ role: 'user', content: [
+        { type: 'text', text: 'model-only text' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') }, dimensions: dims },
+      ] }]);
+      expect(sessionManager.getMessages(MAIN_SESSION_ID)[0]?.message.content).toEqual([image]);
+    });
+
+    it('keeps the initiating and steering images together in the continuation', async () => {
+      const store = new AttachmentStore(agentHome);
+      const image = await store.storeOriginal(createAttachmentId(), Buffer.from(TINY_PNG, 'base64'), {
+        mediaType: 'image/png', dimensions: { width: 1, height: 1 },
+      });
+      const response = [
+        { type: 'message_start' },
+        { type: 'text_delta', text: 'answer' },
+        { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } },
+      ] satisfies ModelStreamEvent[];
+      const llmClient = createMockLLMClient([response, response]);
+      const call = vi.spyOn(llmClient, 'chatStream');
+      const runner = new AgentRunner({ sessionManager, llmClient, attachmentReader: store });
+      const claimReady = vi.fn<() => SteeringMessage[]>().mockReturnValueOnce([
+        { role: 'user', content: [image] },
+      ]).mockReturnValue([]);
+
+      await runner.run({
+        sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'steered',
+        message: [image], steeringSource: testSteeringSource(claimReady),
+      });
+      expect(call).toHaveBeenCalledTimes(2);
+      const userMessages = call.mock.calls[1]?.[0].messages.filter(message => message.role === 'user');
+      const sentImage = {
+        type: 'image', source: { type: 'base64', media_type: 'image/png', data: TINY_PNG },
+        dimensions: { width: 1, height: 1 },
+      };
+      expect(userMessages?.map(message => message.content)).toEqual([[sentImage], [sentImage]]);
+      expect(sessionManager.getMessages(MAIN_SESSION_ID)
+        .filter(record => record.message.role === 'user')
+        .map(record => record.message.content)).toEqual([[image], [image]]);
+    });
+
+    it('does not replay persisted inline images or model-only prompt sections on the next turn', async () => {
       const requests: ModelInvocationRequest[] = [];
       const llmClient: ModelInvocationPort = {
         async *chatStream(request) {
@@ -347,13 +497,14 @@ describe('AgentRunner', () => {
       });
       expect(requests[0]!.messages).toEqual([{ role: 'user', content: userPrompt }]);
       expect(sessionManager.getMessages(MAIN_SESSION_ID)[0]!.message.content).toEqual(message);
+      const replay = [message[0]];
       expect(sessionManager.getHistory({ sessionId: MAIN_SESSION_ID }).items[0]!.content)
-        .toEqual(message);
+        .toEqual(replay);
       await runner.run({
         sessionId: MAIN_SESSION_ID, turnId: 'second', message: 'next',
         model: 'test', systemPrompt: '',
       });
-      expect(requests[1]!.messages[0]).toEqual({ role: 'user', content: message });
+      expect(requests[1]!.messages[0]).toEqual({ role: 'user', content: replay });
       expect(requests[1]!.messages.at(-1)).toEqual({ role: 'user', content: 'next' });
       expect(message[0]).toEqual({
         type: 'text', text: '<turn_start>user literal</turn_start>\n\nlook',
@@ -1556,7 +1707,7 @@ describe('AgentRunner', () => {
         return [{ role: 'user' as const, content: 'Use JSON only', messageId: 'steering-json' }];
       });
       const preparedPrompt = `${'model context '.repeat(50)}Use JSON only`;
-      const prepareSteeringMessages = vi.fn(async (messages: ChatMessage[]) =>
+      const prepareSteeringMessages = vi.fn(async (messages: SteeringMessage[]) =>
         messages.map(message => ({ ...message, userPrompt: preparedPrompt })));
       const runner = new AgentRunner({ llmClient, sessionManager });
       const result = await runner.run({
@@ -2723,7 +2874,8 @@ describe('AgentRunner', () => {
       expect(compactionRequests.length).toBeGreaterThanOrEqual(2);
       expect(compactionRequests.every((request) => request.sessionId === MAIN_SESSION_ID)).toBe(true);
       const summaryRequest = JSON.stringify(compactionRequests[0]?.messages);
-      expect(summaryRequest).toContain('[Image]: media_type=image/png, ~64 tokens');
+      expect(summaryRequest).toContain('OLD_QUESTION_');
+      expect(compactionRequests[0]?.messages).toEqual([{ role: 'user', content: expect.any(String) }]);
       expect(summaryRequest).not.toContain(persistedImageData);
 
       let nextTurnMessages: ModelInvocationRequest['messages'] = [];

@@ -144,8 +144,10 @@ descendants; this does not add membership or grant Child control. The route
 remains until terminal ancestor persistence and accepted Fanout settle.
 A queued `request_end` has no Session ID, so WebSocket resolves its audience
 from the earlier `user_message` through `originMessageId`; an uncorrelated
-event is not sent. `user_message.attachmentSummaries` may expose type, MIME,
-byte count, and dimensions, but never raw base64.
+event is not sent. `user_message.attachmentSummaries` may expose type, name, MIME,
+byte count, and Attachment ID, but never raw base64. WebSocket uses
+`get_session_attachment` for a separate correlated read through the Runtime
+Session observation boundary.
 
 ### 3.4 Runtime capabilities
 

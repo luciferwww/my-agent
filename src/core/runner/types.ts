@@ -1,5 +1,4 @@
 import type {
-  ChatContentBlock,
   ChatMessage,
   PresentationContentBlock,
   ReasoningPreference,
@@ -14,12 +13,15 @@ import type { HookProjection, ToolProjection } from '../registry/index.js';
 import type { ApplicationToolPolicy, ToolResult } from '../tools/types.js';
 import type { ReviewerUsage, ToolAuthorizationPort } from '../tools/authorization.js';
 import type { CompactionConfig } from './compaction-config.js';
+import type { AttachmentStore } from '../media/attachment-store.js';
+import type { ContentBlock } from '../session/types.js';
 
 export type { ToolResult };
 
-export interface SteeringMessage extends ChatMessage {
+export interface SteeringMessage extends Omit<ChatMessage, 'content'> {
+  readonly content: string | ContentBlock[];
   /** Model-only input; content remains the original message saved in Session. */
-  readonly userPrompt?: string | ChatContentBlock[];
+  readonly userPrompt?: string | ContentBlock[];
   readonly messageId?: string;
   readonly reasoning?: ReasoningPreference;
 }
@@ -51,6 +53,8 @@ export interface TurnContext {
 export interface AgentRunnerConfig {
   /** Session manager. */
   sessionManager: import('../session/SessionManager.js').SessionManager;
+  /** Reads the immutable images referenced by admitted Session input. */
+  attachmentReader?: Pick<AttachmentStore, 'readOriginal'>;
   /** Runtime-wide Tool execution slots and quarantine ownership. */
   toolExecutionRuntimeState?: import('./async-tools/index.js').ToolExecutionRuntimeState;
   /** Runtime event callback. */
@@ -64,9 +68,9 @@ export interface RunParams {
   /** Subagent nesting depth; root Turns default to zero. */
   subagentDepth?: number;
   /** User text or multimodal content blocks. */
-  message: string | ChatContentBlock[];
+  message: string | ContentBlock[];
   /** Model-only input built by the caller; defaults to message and is not persisted. */
-  userPrompt?: string | ChatContentBlock[];
+  userPrompt?: string | ContentBlock[];
   /** Model, invocation port, facts, and limits fixed for this Turn. */
   resolvedModel: ResolvedModel;
   /** Original message-level selection, persisted on the user message when present. */
@@ -144,6 +148,7 @@ export interface AttachmentSummary {
   bytes?: number;
   /** MIME type, when available. */
   mime?: string;
+  attachmentId?: string;
 }
 
 /** Runtime events. */
@@ -267,6 +272,12 @@ export type AgentEvent =
       toolUseId: string;
       originalChars: number;
       prunedChars: number;
+    }
+  | {
+      type: 'history_images_omitted';
+      sessionId: string;
+      turnId: string;
+      count: number;
     }
   /** Compaction start, before LLM summarization. */
   | {

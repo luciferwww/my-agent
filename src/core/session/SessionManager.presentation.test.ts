@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Logger } from '../../platform/logger/index.js';
+import { AttachmentStore, createAttachmentId } from '../media/attachment-store.js';
 import { SessionManager } from './SessionManager.js';
 import * as sessionStore from './store.js';
 import { loadTranscript } from './transcript.js';
@@ -12,11 +13,13 @@ import type { SubagentPresentationIdentity } from './types.js';
 describe('ancestor presentation retention', () => {
   let directory: string;
   let manager: SessionManager;
+  let attachmentStore: AttachmentStore;
   let root: string;
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), 'ancestor-presentation-'));
-    manager = new SessionManager(directory);
+    attachmentStore = new AttachmentStore(directory);
+    manager = new SessionManager(directory, { attachmentStore });
     root = randomUUID();
     await manager.materializeSession({ sessionId: root, createdAt: 1 });
     await manager.appendMessage(root, {
@@ -100,6 +103,34 @@ describe('ancestor presentation retention', () => {
       ]),
     });
     await reloaded.close();
+  });
+
+  it('resolves an ancestor image reference after deleting its source Child', async () => {
+    const source = await child();
+    const bytes = Buffer.from([1, 2, 3]);
+    const reference = await attachmentStore.storeOriginal(createAttachmentId(), bytes, {
+      mediaType: 'image/png', dimensions: { width: 16, height: 12 },
+    });
+    const message = await manager.appendMessage(source.sessionId, {
+      turnId: source.turnId, role: 'user', content: [reference],
+    });
+    await manager.deleteTransientSubagentTranscript(source.sessionId);
+    const orphan = await attachmentStore.storeOriginal(createAttachmentId(), bytes, reference);
+    const failures = vi.fn();
+    await attachmentStore.sweep(
+      new AbortController().signal,
+      (retain, signal) => manager.collectRetainedAttachments(retain, signal),
+      failures,
+    );
+    expect(failures).not.toHaveBeenCalled();
+    await expect(attachmentStore.readOriginal(reference)).resolves.toEqual(bytes);
+    await expect(attachmentStore.readOriginal(orphan)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const reloaded = new SessionManager(directory);
+    const copy = reloaded.getHistory({ sessionId: root }).items.find(item => item.sourceEntryId === message.id);
+    expect(copy?.content).toEqual([reference]);
+    expect(reloaded.findHistoryAttachment(root, copy!.entryId, reference.attachmentId)).toEqual(reference);
+    expect(reloaded.findHistoryAttachment(root, message.id, reference.attachmentId)).toBeUndefined();
   });
 
   it('copies immutable Tool facts idempotently and keeps the original delegation anchor', async () => {

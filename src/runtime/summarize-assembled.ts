@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer';
-import type { ChatContentBlock } from '../core/model-invocation/index.js';
+import type { ContentBlock } from '../core/session/types.js';
 import type { AttachmentSummary } from '../core/runner/index.js';
 import { Logger } from '../platform/logger/index.js';
 
@@ -12,7 +12,7 @@ const log = Logger.get('summarizeAssembled');
  * Raw bytes never enter the event stream; images include only MIME type and byte count.
  */
 export function summarizeAssembled(
-  assembled: string | ChatContentBlock[],
+  assembled: string | ContentBlock[],
 ): { text: string; attachmentSummaries: AttachmentSummary[] } {
   if (typeof assembled === 'string') {
     return { text: assembled, attachmentSummaries: [] };
@@ -27,6 +27,12 @@ export function summarizeAssembled(
       continue;
     }
 
+    if (block.type === 'image_attachment') {
+      attachmentSummaries.push({
+        type: 'image', mime: block.mediaType, bytes: block.byteLength, attachmentId: block.attachmentId,
+      });
+      continue;
+    }
     if (block.type === 'image') {
       const source = block.source as { type: string; media_type?: string; data?: string };
       if (source.type === 'base64') {

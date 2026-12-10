@@ -16,8 +16,10 @@ import { createSessionUiState } from '../client/session-state';
 let MessageItem: Component;
 let ApprovalPanel: Component;
 let ConversationPanel: Component;
+let HistoryAttachment: Component;
 
 beforeAll(async () => {
+  HistoryAttachment = await loadComponent('./HistoryAttachment.vue');
   MessageItem = await loadComponent('./MessageItem.vue');
   ApprovalPanel = await loadComponent('./ApprovalPanel.vue');
   ConversationPanel = await loadComponent('./ConversationPanel.vue');
@@ -40,6 +42,8 @@ async function loadComponent(path: string): Promise<Component> {
       if (specifier === '../client/markdown') return markdown;
       if (specifier === '../client/tool-presentation') return toolPresentation;
       if (specifier === './MessageItem.vue') return { default: MessageItem };
+      if (specifier === './HistoryAttachment.vue') return { default: HistoryAttachment };
+      if (specifier === './ApprovalPanel.vue') return { default: ApprovalPanel };
       return require(specifier);
     },
     module,
@@ -61,8 +65,18 @@ function renderConversation(items: ConversationItem[], children: Record<string, 
     scopes: [], currentSessionLabel: 'Root', pendingApprovalCount: 0,
     isConnected: true, connectionStatus: 'connected', historyStatus: 'loaded',
     historyHasMore: false, historyError: '', canRetryHistory: false,
+    readAttachment: async () => new Blob(),
   }));
 }
+
+it('renders a stored history image without an attachment summary', async () => {
+  const items = buildHistoryItems([{
+    entryId: 'upload', messageId: 'upload', role: 'user',
+    content: [{ type: 'image_attachment', attachmentId: 'image', byteLength: 32, dimensions: { width: 1, height: 1 } }],
+  }]);
+  const html = await renderConversation(items);
+  expect(html).toContain('aria-label="Open Image (1\u00d71)"');
+});
 
 describe('Assistant Turn headings', () => {
   function messages(turnId = 'c5b64474-turn'): ConversationItem[] {

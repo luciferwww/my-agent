@@ -97,6 +97,7 @@ function testProvider(id: string): ProviderProjectionEntry {
 function createHarness(options: {
   memoryClose?: () => void | Promise<void>;
   sessionClose?: () => void | Promise<void>;
+  sessionSweep?: (signal: AbortSignal) => Promise<void>;
   processShutdown?: () => Promise<void>;
   providerUnit?: LoadedRuntimeUnit;
   providerFactory?: () => LoadedRuntimeUnit;
@@ -108,6 +109,8 @@ function createHarness(options: {
   const sessionClose = vi.fn(async () => {
     await options.sessionClose?.();
   });
+  const sessionSweep = vi.fn(async (signal: AbortSignal) => options.sessionSweep?.(signal));
+  const attachmentSweep = vi.fn(async () => undefined);
   const processShutdown = vi.fn(options.processShutdown ?? (async () => {}));
   const optionalStop = vi.fn();
   const events: NonNullable<RuntimeAppOptions['onEvent']> extends (event: infer T) => void ? T[] : never[] = [];
@@ -133,7 +136,11 @@ function createHarness(options: {
   vi.mocked(bootstrapRuntime).mockResolvedValue({
     resources: {
       memoryManager: options.memoryClose ? { close: options.memoryClose } : null,
-      sessionManager: { close: sessionClose },
+      sessionManager: {
+        close: sessionClose,
+        sweepExpiredSubagentTranscripts: sessionSweep,
+      },
+      attachmentStore: { sweep: attachmentSweep, drainPublications: vi.fn().mockResolvedValue(undefined) },
       managedProcessLifecycle: {
         cleanupSession: vi.fn(async () => undefined),
         shutdown: processShutdown,
@@ -222,6 +229,7 @@ function createHarness(options: {
       nextCursor: null,
       hasMore: false,
     })),
+    readSessionAttachment: vi.fn(),
     renameSession: vi.fn(async (sessionId: string, title: string | null) => ({
       sessionId,
       createdAt: 1,
@@ -286,6 +294,8 @@ function createHarness(options: {
     application,
     close,
     sessionClose,
+    sessionSweep,
+    attachmentSweep,
     processShutdown,
     channelBindingsForTurn,
     presentationRouteForEvent,
@@ -609,6 +619,37 @@ describe('Runtime Builder', () => {
     expect(harness.baseStop).toHaveBeenCalledTimes(1);
     const lock = await vi.mocked(acquireAgentHomeLock).mock.results[0]?.value;
     expect(lock?.release).not.toHaveBeenCalled();
+  });
+
+  it('starts maintenance after readiness and drains an aborted pass before releasing Agent Home', async () => {
+    let finish!: () => void;
+    let start!: (signal: AbortSignal) => void;
+    const sweepStarted = new Promise<AbortSignal>(resolve => { start = resolve; });
+    const sweepFinished = new Promise<void>(resolve => { finish = resolve; });
+    const harness = createHarness({
+      async sessionSweep(signal) {
+        start(signal);
+        await sweepFinished;
+      },
+    });
+    const handle = await buildRuntimeHandle(harness.runtimeOptions, harness.createApplication);
+    let closing: ReturnType<typeof handle.close> | undefined;
+    try {
+      expect(harness.sessionSweep).not.toHaveBeenCalled();
+      const signal = await sweepStarted;
+      closing = handle.close();
+      expect(signal.aborted).toBe(true);
+      expect(harness.sessionClose).not.toHaveBeenCalled();
+      const lock = await vi.mocked(acquireAgentHomeLock).mock.results[0]?.value;
+      expect(lock?.release).not.toHaveBeenCalled();
+      finish();
+      await closing;
+      expect(harness.sessionClose).toHaveBeenCalledTimes(1);
+      expect(lock?.release).toHaveBeenCalledTimes(1);
+    } finally {
+      finish();
+      await (closing ?? handle.close());
+    }
   });
 
   it('cleans up startup resources when application creation fails', async () => {

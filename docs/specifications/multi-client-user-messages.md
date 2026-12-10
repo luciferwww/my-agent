@@ -17,6 +17,7 @@ interface AttachmentSummary {
   name?: string;
   bytes?: number;
   mime?: string;
+  attachmentId?: string;
 }
 
 type UserMessageEvent = {
@@ -44,7 +45,7 @@ A standalone `run_start.originMessageId` equals the originating message ID. A st
 
 - Emit once after successful assembly and immediately before FIFO append.
 - String input becomes text without summaries; text blocks join with two newlines.
-- Base64 images produce summaries with MIME and decoded bytes; unknown/future blocks produce `other`.
+- Stored images produce summaries with the Attachment ID, MIME, and byte count; unknown/future blocks produce `other`.
 - Raw base64 and source data never enter event JSON.
 - Degenerate input emits neither event nor Run.
 - Attachment validation is atomic; any failure rejects the complete input before this event, queueing, or Provider invocation.

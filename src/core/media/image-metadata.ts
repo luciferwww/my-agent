@@ -2,8 +2,8 @@
  * Header-only image sniffer.
  *
  * Reads the leading bytes of an image to recover its MIME and pixel dimensions
- * without decoding the bitmap. Pure JS, zero deps. Never throws — every failure
- * returns a discriminated `{ ok: false }` variant.
+ * without decoding the bitmap. Pure JS, zero deps. `sniffImage` reports
+ * failures as a discriminated `{ ok: false }` variant.
  *
  * Supports: PNG, JPEG (with EXIF orientation 5/6/7/8 → swap w/h), WebP
  * (VP8 / VP8L / VP8X), GIF (87a/89a).
@@ -78,6 +78,23 @@ function sniffWhich(bytes: Uint8Array): SupportedImageMime | null {
     return 'image/gif';
   }
   return null;
+}
+
+export function isAnimatedPng(bytes: Uint8Array): boolean {
+  let animated = false;
+  for (let offset = 8; offset + 12 <= bytes.length;) {
+    const end = offset + 12 + readU32BE(bytes, offset);
+    if (end > bytes.length) throw new Error('Invalid PNG chunk length.');
+    const kind = String.fromCharCode(bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7]);
+    if (kind === 'acTL') animated = true;
+    if (kind === 'IDAT') return animated;
+    offset = end;
+  }
+  throw new Error('PNG does not contain image data.');
+}
+
+export function isAnimatedWebp(bytes: Uint8Array): boolean {
+  return bytesEqual(bytes, 12, [0x56, 0x50, 0x38, 0x58]) && (bytes[20] & 0x02) !== 0;
 }
 
 function parsePng(bytes: Uint8Array): SniffResult {
@@ -245,13 +262,13 @@ function parseGif(bytes: Uint8Array): SniffResult {
  * Parse MIME + dimensions from raw bytes. Header-only (typically reads < 256 bytes);
  * never decodes pixels; never throws. Failures take a discriminated union branch.
  */
-export function sniffImage(bytes: Uint8Array, declaredMime: string): SniffResult {
-  if (!SUPPORTED_IMAGE_MIME.includes(declaredMime as SupportedImageMime)) {
+export function sniffImage(bytes: Uint8Array, declaredMime?: string): SniffResult {
+  if (declaredMime !== undefined && !SUPPORTED_IMAGE_MIME.includes(declaredMime as SupportedImageMime)) {
     return { ok: false, reason: 'mime_mismatch' };
   }
   const actual = sniffWhich(bytes);
   if (!actual) return { ok: false, reason: 'unreadable' };
-  if (actual !== declaredMime) return { ok: false, reason: 'mime_mismatch' };
+  if (declaredMime !== undefined && actual !== declaredMime) return { ok: false, reason: 'mime_mismatch' };
 
   switch (actual) {
     case 'image/png':

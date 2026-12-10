@@ -38,10 +38,13 @@ import type {
   TurnInteractionResponse,
 } from '../core/channel/index.js';
 import { ChannelOperationError } from '../core/channel/index.js';
+import type { SessionAttachmentReadQuery, SessionAttachmentReadResult } from '../core/channel/types.js';
 import { Logger } from '../platform/logger/index.js';
 import { loadContextFiles } from '../core/agent-context/index.js';
 import type { ContextFile } from '../core/agent-context/types.js';
-import { processInboundMessage } from '../core/media/attachment-pipeline.js';
+import { storeInboundMessage } from '../core/media/attachment-pipeline.js';
+import { isAttachmentId, type ImageAttachmentReference } from '../core/media/attachment-store.js';
+import type { ContentBlock } from '../core/session/types.js';
 import { classifyRuntimeError, createRuntimeError } from './errors.js';
 import {
   buildRuntimeHandle,
@@ -165,6 +168,8 @@ export class RuntimeApp {
   private readonly sessionPermissions = new SessionPermissionRegistry();
   private readonly inFlightRuns = new Set<Promise<unknown>>();
   private readonly messageScheduler = new SessionMessageScheduler();
+  private readonly liveAttachmentMessages = new Map<string, { item: QueuedUserMessage; release: () => void }>();
+  private readonly steeringAttachmentMessages = new Map<string, string[]>();
 
   /**
   * AbortController for each active Session Turn, used by abortTurn and shutdown.
@@ -297,6 +302,31 @@ export class RuntimeApp {
     return Promise.resolve(this.sessionCoordinator.getHistory(query));
   }
 
+  async readSessionAttachment(query: SessionAttachmentReadQuery): Promise<SessionAttachmentReadResult> {
+    const unavailable = () => new ChannelOperationError('ATTACHMENT_UNAVAILABLE', 'Attachment is not available in this Session.');
+    const { sessionId, entryId, attachmentId } = query;
+    const { sessionManager } = this.resources;
+    if (!isAttachmentId(attachmentId)) throw unavailable();
+    const live = this.liveAttachmentMessages.get(entryId)?.item;
+    let reference = live?.sessionId === sessionId && Array.isArray(live.message)
+      ? live.message.find((block): block is ImageAttachmentReference =>
+          block.type === 'image_attachment' && block.attachmentId === attachmentId)
+      : undefined;
+    if (!reference && sessionManager.resolveSession(sessionId)?.entry) {
+      reference = sessionManager.findHistoryAttachment(sessionId, entryId, attachmentId)
+        ?? sessionManager.findActiveMessageAttachment(sessionId, entryId, attachmentId);
+    }
+    if (!reference) throw unavailable();
+
+    try {
+      const bytes = await this.resources.attachmentStore.readOriginal(reference);
+      return { mediaType: reference.mediaType, bytes };
+    } catch (error) {
+      log.warn('Unable to read a visible image attachment', { sessionId, entryId, attachmentId, error });
+      throw unavailable();
+    }
+  }
+
   renameSession(sessionId: string, title: string | null): Promise<SessionEntry> {
     return this.sessionCoordinator.renameSession(sessionId, title);
   }
@@ -322,6 +352,7 @@ export class RuntimeApp {
   }
 
   async forkSession(sessionId: string, entryId?: string): Promise<SessionEntry> {
+    this.assertAcceptsIntake();
     const entry = await this.sessionCoordinator.forkSession(sessionId, entryId);
     this.sessionPermissions.initialize(entry.sessionId);
     return entry;
@@ -764,16 +795,42 @@ export class RuntimeApp {
       messageChars: typeof req.message === 'string' ? req.message.length : undefined,
       attachmentCount: Array.isArray(req.message) ? req.message.length : 0,
     });
-    const { normalized, dropped } = await processInboundMessage(req.message);
-    if (dropped.length > 0) {
-      throw new ChannelOperationError(
-        'ATTACHMENT_REJECTED',
-        `Inbound message rejected because ${dropped.length} attachment validation failure(s) occurred.`,
-      );
+    this.sessionCoordinator.assertLiveSession(req.sessionId);
+    this.assertAcceptsIntake();
+    const finish = Array.isArray(req.message) && req.message.some(block => block.type === 'image')
+      ? this.resources.attachmentStore.beginPublication()
+      : undefined;
+    try {
+      const result = await storeInboundMessage(req.message, this.resources.attachmentStore).catch((error: unknown) => {
+        log.warn('Attachment preparation or storage failed', { sessionId: req.sessionId, error });
+        throw new ChannelOperationError('ATTACHMENT_REJECTED', 'Unable to prepare or save the uploaded image.', { cause: error });
+      });
+      if (result.dropped.length > 0) {
+        throw new ChannelOperationError(
+          'ATTACHMENT_REJECTED',
+          `Inbound message rejected because ${result.dropped.length} attachment validation failure(s) occurred.`,
+        );
+      }
+      const assembled = this.assembleInboundMessage(result.normalized);
+      if (assembled === undefined) return;
+      this.enqueueInboundMessage(channel, req, normalizedReasoning, assembled);
+    } finally {
+      finish?.();
     }
 
-    const assembled = this.assembleInboundMessage(normalized);
-    if (assembled === undefined) return;
+    const started = this.scheduleNextQueuedTurn(req.sessionId);
+    if (started) {
+      await started;
+    }
+  }
+
+  private enqueueInboundMessage(
+    channel: ChannelRuntimeBinding,
+    req: ChannelRunRequest,
+    normalizedReasoning: ReturnType<typeof normalizeReasoningPreference>,
+    assembled: string | ContentBlock[],
+  ): void {
+    const { attachmentStore } = this.resources;
 
     const assembledMessageChars =
       typeof assembled === 'string' ? assembled.length : undefined;
@@ -798,7 +855,16 @@ export class RuntimeApp {
 
     this.sessionCoordinator.assertLiveSession(req.sessionId);
     this.assertAcceptsIntake();
-    this.fanoutAgentEvent({
+    const references = typeof assembled === 'string' ? [] : assembled.filter(block => block.type === 'image_attachment');
+    const release = references.length ? attachmentStore.reserveReferences(references) : undefined;
+    try {
+      this.messageScheduler.enqueue(queuedMessage);
+    } catch (error) {
+      release?.();
+      throw error;
+    }
+    if (release) this.liveAttachmentMessages.set(messageId, { item: queuedMessage, release });
+    void Promise.resolve(this.fanoutAgentEvent({
       type: 'user_message',
       sessionId: req.sessionId,
       messageId,
@@ -809,9 +875,10 @@ export class RuntimeApp {
         : { reasoning: normalizedReasoning.preference }),
       originClientId: req.clientId ?? null,
       timestamp: Date.now(),
+    })).catch((error: unknown) => {
+      log.warn('user_message Fanout failed', { sessionId: req.sessionId, messageId, error });
     });
 
-    this.messageScheduler.enqueue(queuedMessage);
     log.info('channel message enqueued', {
       channelId: channel.id,
       clientId: req.clientId,
@@ -819,13 +886,12 @@ export class RuntimeApp {
       queueLength: this.messageScheduler.pendingCount(req.sessionId),
       messageChars: assembledMessageChars,
       attachmentCount: assembledAttachmentCount,
-      droppedAttachments: dropped.length,
     });
+  }
 
-    const started = this.scheduleNextQueuedTurn(req.sessionId);
-    if (started) {
-      await started;
-    }
+  private releaseLiveAttachmentMessage(messageId: string): void {
+    this.liveAttachmentMessages.get(messageId)?.release();
+    this.liveAttachmentMessages.delete(messageId);
   }
 
   /**
@@ -834,15 +900,15 @@ export class RuntimeApp {
    * undefined means there is no text, successful attachment, or placeholder to queue.
    */
   private assembleInboundMessage(
-    normalized: string | ChatContentBlock[],
-  ): string | ChatContentBlock[] | undefined {
+    normalized: string | ContentBlock[],
+  ): string | ContentBlock[] | undefined {
     if (typeof normalized === 'string') {
       return normalized.trim() === '' ? undefined : normalized;
     }
 
     // Meaningful arrays contain a non-text block or non-empty trimmed text.
     const hasContent = normalized.some(
-      (b) => b.type !== 'text' || (b as { type: 'text'; text: string }).text.trim() !== '',
+      (b) => b.type !== 'text' || b.text.trim() !== '',
     );
     if (!hasContent) {
       return undefined;
@@ -864,6 +930,7 @@ export class RuntimeApp {
     item: QueuedUserMessage,
     reason: 'abort_queue_drop' | 'shutdown',
   ): Promise<void> | undefined {
+    this.releaseLiveAttachmentMessage(item.originMessageId);
     const gate = this.requestGates.get(item.requestId);
     if (gate && !gate.seal({ outcome: 'cancelled', reason })) return undefined;
     const event = Object.freeze({
@@ -917,6 +984,7 @@ export class RuntimeApp {
         originMessageId: item.originMessageId,
       });
     } finally {
+      this.releaseLiveAttachmentMessage(item.originMessageId);
       this.routeContextByTurn.delete(turnId);
       log.debug('queued turn routing cleared', {
         sessionKey: item.sessionId,
@@ -1387,7 +1455,7 @@ export class RuntimeApp {
         request: {
           tools: visibleToolDefinitions.length > 0,
           mediaKinds: Array.isArray(params.message)
-            && params.message.some((block) => block.type === 'image')
+            && params.message.some((block) => block.type === 'image' || block.type === 'image_attachment')
             ? ['image']
             : [],
         },
@@ -1439,6 +1507,7 @@ export class RuntimeApp {
         sessionId: params.sessionId,
         depth: 0,
         turnId: params.turnId,
+        rootTurnId: params.turnId,
         signal: controller.signal,
         skills: agentState.rootSkills,
         effectiveReference,
@@ -1520,6 +1589,10 @@ export class RuntimeApp {
         ...(result.reviewer === undefined ? {} : { reviewer: result.reviewer }),
       };
     } finally {
+      for (const messageId of this.steeringAttachmentMessages.get(params.turnId) ?? []) {
+        this.releaseLiveAttachmentMessage(messageId);
+      }
+      this.steeringAttachmentMessages.delete(params.turnId);
       if (parentRecord && this.activeParentTurns.get(params.turnId) === parentRecord) {
         this.activeParentTurns.delete(params.turnId);
       }
@@ -1530,17 +1603,16 @@ export class RuntimeApp {
     }
   }
 
-  private async buildUserPrompt(
-    message: string | ChatContentBlock[],
-  ): Promise<string | ChatContentBlock[]> {
+  private async buildUserPrompt<T extends import('../core/session/types.js').ContentBlock>(
+    message: string | T[],
+  ): Promise<string | Array<T | Extract<ChatContentBlock, { type: 'text' }>>> {
     if (typeof message === 'string') {
       return (await this.resources.userPromptBuilder.build({ text: message })).text;
     }
 
     const hostIndex = message.findIndex((block) => block.type === 'text');
-    const hostText = hostIndex >= 0
-      ? (message[hostIndex] as { type: 'text'; text: string }).text
-      : '';
+    const textBlock = message[hostIndex];
+    const hostText = textBlock?.type === 'text' ? textBlock.text : '';
     const prepended = (await this.resources.userPromptBuilder.build({
       text: hostText,
     })).text;
@@ -1563,6 +1635,11 @@ export class RuntimeApp {
     );
 
     for (const item of claimed) {
+      if (this.liveAttachmentMessages.has(item.originMessageId)) {
+        const tracked = this.steeringAttachmentMessages.get(turnId) ?? [];
+        tracked.push(item.originMessageId);
+        this.steeringAttachmentMessages.set(turnId, tracked);
+      }
       this.activeParentTurns.get(turnId)?.appendUserAuthorization?.(item.message);
       const event: AgentEvent = {
         type: 'user_message_bound',
@@ -1596,7 +1673,7 @@ export class RuntimeApp {
     resolvedModel: ResolvedModel,
   ): boolean {
     const mediaKinds = Array.isArray(item.message)
-      && item.message.some((block) => block.type === 'image')
+      && item.message.some((block) => block.type === 'image' || block.type === 'image_attachment')
       ? ['image']
       : [];
     const supportedMediaKinds = resolvedModel.facts.mediaKinds;

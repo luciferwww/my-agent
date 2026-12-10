@@ -7,6 +7,7 @@ import type {
 } from '../client/conversation';
 import MessageItem from './MessageItem.vue';
 import type { SubagentScope } from '../client/history';
+import type { ReadAttachment } from '../client/attachment-reads';
 
 const CHAT_FOLLOW_THRESHOLD_PX = 80;
 
@@ -23,6 +24,7 @@ const props = defineProps<{
   historyStatus: string;
   displayedChatItems: ConversationItem[];
   sessionId: string;
+  readAttachment: ReadAttachment;
   itemsBySession: Record<string, ConversationItem[]>;
   scopes: SubagentScope[];
   historyHasMore: boolean;
@@ -183,6 +185,8 @@ defineExpose({
       :item="item"
       :is-connected="isConnected"
       :source-session-id="sessionId"
+      :observing-session-id="sessionId"
+      :read-attachment="readAttachment"
       :items-by-session="itemsBySession"
       :scopes="scopes"
     />

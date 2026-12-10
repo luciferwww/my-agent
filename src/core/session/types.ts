@@ -11,6 +11,7 @@ import type {
 import type { SubagentTerminalFailure, SubagentTerminalResult } from '../subagent/types.js';
 import type { ToolAuthorizationMetadata } from '../approval/index.js';
 import type { ToolAuthorizationOperation } from '../tools/operation-authorization.js';
+import type { ImageAttachmentReference } from '../media/attachment-store.js';
 
 // Session metadata stored in sessions.json.
 
@@ -229,9 +230,9 @@ export type TranscriptEntry =
   | PresentationRecord
   | AsyncToolTranscriptRecord;
 
-// Content blocks aligned with the model message format.
+// Persisted attachments have no Provider payload.
 
-export type ContentBlock = ChatContentBlock;
+export type ContentBlock = ChatContentBlock | ImageAttachmentReference;
 
 export type SessionHistoryContentBlock =
   | Exclude<ContentBlock, { type: 'tool_use' } | { type: 'thinking' }>

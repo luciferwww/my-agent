@@ -4,6 +4,7 @@ import {
   ATTACHMENT_RAW_MAX_BYTES,
   MAX_ATTACHMENTS_PER_MESSAGE,
   base64DecodedSize,
+  detectAttachmentAnimation,
   validateAttachmentSelection,
 } from '../attachments';
 import {
@@ -29,7 +30,45 @@ import {
   resolveThemePreference,
 } from './theme';
 
+describe('detectAttachmentAnimation', () => {
+  it.each([
+    ['image/png',
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACGFjVEwAAAACAAAAAPONk3AAAAANSURBVHicY/jPwPAfAAUAAf+JmT0d' +
+      'AAAAGmZjVEwAAAAAAAAAAQAAAAEAAAAAAAAAAAABAAoAAFp/MNAAAAARZmRBVAAAAAF4nGNgYPj/HwADAgH/iRqADAAAABpmY1RMAAAA' +
+      'AgAAAAEAAAABAAAAAAAAAAAAAQAKAAC36eM5AAAAEWZkQVQAAAADeJxjYPjP8B8ABAEB///oCOoAAAAASUVORK5CYII=',
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQ1kAAAAASUVORK5CYII='],
+    ['image/webp',
+      'UklGRoQAAABXRUJQVlA4WAoAAAACAAAAAAAAAAAAQU5JTQYAAAD/////AQBBTk1GKAAAAAAAAAAAAAAAAAAAAGQAAAJWUDhMDwAA' +
+      'AC8AAAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAAAAAAAAGQAAABWUDhMDwAAAC8AAAAABxDR//4HIqL/AQA=',
+      'UklGRhwAAABXRUJQVlA4TA8AAAAvAAAAAAcQ/Y/+ByKi/wEA'],
+    ['image/gif',
+      'R0lGODlhAQABAIAAAP8AAAAAACwAAAAAAQABAAACAkQBACwAAAAAAQABAIAAAP8AAAACAkQBADs=',
+      'R0lGODlhAQABAIAAAP8AAAAAACwAAAAAAQABAAACAkQBADs='],
+  ])('distinguishes animated and still %s without relying on its MIME alone', async (type, animated, still) => {
+    const image = (base64: string) => new Blob([Uint8Array.from(atob(base64), ch => ch.charCodeAt(0))], { type });
+    await expect(detectAttachmentAnimation(image(animated))).resolves.toBe('animated');
+    await expect(detectAttachmentAnimation(image(still))).resolves.toBe('still');
+    await expect(detectAttachmentAnimation(image(animated).slice(0, 24, type))).resolves.toBe('unknown');
+  });
+});
+
 describe('WebSocket Client core', () => {
+  it('uses the retained attachment reference and observing entry when merging a realtime placeholder', () => {
+    const [historyItem] = buildHistoryItems([{
+      entryId: 'observer-entry', sourceSessionId: 'child', sourceEntryId: 'child-entry',
+      messageId: 'message', turnId: 'turn', role: 'user',
+      content: [{ type: 'image_attachment', attachmentId: 'image', byteLength: 32 }],
+    }], 'child');
+    const [merged] = mergeRealtimeWithHistory([historyItem!], [{
+      id: 'local', kind: 'user', label: 'You', timestamp: 1, messageId: 'message',
+      attachmentSummaries: [{ type: 'image', bytes: 32 }],
+    }]);
+    expect(merged).toMatchObject({
+      id: 'local', entryId: 'observer-entry', imageReferences: [{ id: 'image', sizeBytes: 32 }],
+    });
+    expect(merged?.attachmentSummaries).toBeUndefined();
+  });
+
   it.each([
     { successor: 'text_delta', endFirst: false },
     { successor: 'tool_call_requested', endFirst: false },

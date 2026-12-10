@@ -2,7 +2,6 @@ import type { AppConfig, AgentDefaults, DeepPartial } from '../platform/config/t
 import type { ApplicationConfigProjection } from '../platform/config/types.js';
 import type { AgentConfigSnapshot } from '../platform/config/agent-config-loader.js';
 import type {
-  ChatContentBlock,
   PresentationContentBlock,
   ReasoningPreference,
   ResolvedReasoningPolicy,
@@ -11,6 +10,7 @@ import type {
 import type { ModelReference } from '../core/model-resolution/index.js';
 import type { BuiltinLlmProviderConfig } from '../builtins/providers/builtin/index.js';
 import type { MemoryManager } from '../core/memory/MemoryManager.js';
+import type { AttachmentStore } from '../core/media/attachment-store.js';
 import type { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
 import type { SessionManager, SessionManagerOptions } from '../core/session/SessionManager.js';
 import type { RuntimeContributionUnit } from '../core/registry/index.js';
@@ -32,6 +32,7 @@ export interface RuntimeResourceSet {
   readonly resolvedConfig: AgentDefaults;
   readonly agentHome: string;
   readonly sessionManager: SessionManager;
+  readonly attachmentStore: AttachmentStore;
   readonly memoryManager: MemoryManager | null;
   readonly systemPromptBuilder: SystemPromptBuilder;
   readonly userPromptBuilder: UserPromptBuilder;
@@ -107,7 +108,7 @@ export interface RunTurnParams {
   /** Root request identity allocated by Channel intake. */
   requestId: string;
   sessionId: string;
-  message: string | ChatContentBlock[];
+  message: string | import('../core/session/types.js').ContentBlock[];
   modelReference?: ModelReference;
   reasoningPreference?: ReasoningPreference;
   reasoningPolicy?: ResolvedReasoningPolicy;

@@ -2,6 +2,7 @@ import type {
   ChannelCompletion,
   ModelCatalogSnapshot,
 } from '../../core/channel/index.js';
+import type { SessionAttachmentReadQuery, SessionAttachmentReadResult } from '../../core/channel/types.js';
 import type { SettingsCapability } from '../../core/settings/index.js';
 import type { AvailableSubagentEntry } from '../../core/subagent/index.js';
 import type { ContextFile } from '../../core/agent-context/index.js';
@@ -36,6 +37,7 @@ export interface RuntimeApplication {
   listSessions(input?: { archived?: boolean }): Promise<SessionEntry[]>;
   resolveSession(sessionId: string): Promise<ResolvedSession>;
   getSessionHistory(query: SessionHistoryQuery): Promise<SessionHistoryPage>;
+  readSessionAttachment(query: SessionAttachmentReadQuery): Promise<SessionAttachmentReadResult>;
   renameSession(sessionId: string, title: string | null): Promise<SessionEntry>;
   archiveSession(sessionId: string): Promise<SessionEntry>;
   unarchiveSession(sessionId: string): Promise<SessionEntry>;

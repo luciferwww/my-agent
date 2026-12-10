@@ -887,6 +887,39 @@ describe('WebSocketChannel', () => {
       });
     });
 
+    it('returns a max-size attachment in a correlated response and refuses overlapping reads', async () => {
+      const bytes = Buffer.alloc(10 * 1024 * 1024, 0x61);
+      let finishRead!: (value: { mediaType: 'image/png'; bytes: Uint8Array }) => void;
+      const read = new Promise<{ mediaType: 'image/png'; bytes: Uint8Array }>(resolve => { finishRead = resolve; });
+      const readAttachment = vi.fn(() => read);
+      const runtime = capabilities();
+      channel = createChannel({ port: 0 });
+      channel.onMessage(async () => undefined);
+      channel.bindRuntimeCapabilities({ ...runtime, sessionObservation: { ...runtime.sessionObservation, readAttachment } });
+      await channel.start();
+
+      const client = await connectClient(channel);
+      clients.push(client);
+      client.send(JSON.stringify({ type: 'hello', clientId: 'attachment-client' }));
+      await expectMessage(client, { type: 'hello_ack', clientId: 'attachment-client' });
+      const query = { sessionId: 'session', entryId: 'entry', attachmentId: 'attachment' };
+      client.send(JSON.stringify({ type: 'get_session_attachment', requestId: 'read-1', ...query }));
+      client.send(JSON.stringify({ type: 'get_session_attachment', requestId: 'read-2', ...query }));
+      await expectMessage(client, {
+        type: 'session_attachment_error', requestId: 'read-2', sessionId: query.sessionId,
+        code: 'SERVER_NOT_READY', message: 'Attachment reads are busy. Retry shortly.',
+      });
+      expect(readAttachment).toHaveBeenCalledExactlyOnceWith(query);
+
+      const response = nextMessage(client);
+      finishRead({ mediaType: 'image/png', bytes });
+      const { data, ...metadata } = await response;
+      expect(metadata).toEqual({ type: 'session_attachment', requestId: 'read-1', ...query, mediaType: 'image/png' });
+      if (typeof data !== 'string') throw new TypeError('Expected base64 attachment data.');
+      expect(data.length).toBe(13_981_016);
+      expect(Buffer.from(data, 'base64').equals(bytes)).toBe(true);
+    });
+
     it('creates and re-subscribes a Pending Session before its first run', async () => {
       const sessionId = '123e4567-e89b-42d3-a456-426614174000';
       const createSession = vi.fn(async () => ({

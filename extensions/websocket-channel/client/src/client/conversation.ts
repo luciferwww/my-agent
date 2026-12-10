@@ -54,6 +54,7 @@ export interface ConversationItem {
   interrupted?: boolean;
   messageId?: string;
   segments?: ConversationSegment[];
+  imageReferences?: Array<{ id: string; name: string; sizeBytes: number }>;
   attachments?: Array<{
     id: string | number;
     previewUrl: string;
@@ -62,6 +63,7 @@ export interface ConversationItem {
     willResize: boolean;
   }>;
   attachmentSummaries?: Array<{
+    attachmentId?: string;
     type: string;
     mime?: string;
     bytes?: number;
@@ -118,6 +120,7 @@ export interface AgentEvent {
   readonly tokensBefore?: number;
   readonly tokensAfter?: number;
   readonly droppedMessages?: number;
+  readonly count?: number;
   readonly toolUseId?: string;
   readonly parentTurnId?: string;
   readonly parentToolUseId?: string;
@@ -499,6 +502,19 @@ export function applyAgentEvent(
       effects.push({ type: 'refresh_history', turnId: event.turnId });
       break;
 
+    case 'history_images_omitted':
+      if (event.count === undefined) {
+        pushEvent('history_images_omitted', 'Attachment omission notice is missing its image count.');
+        break;
+      }
+      appendConversationItem(state, {
+        kind: 'system',
+        label: 'Attachments',
+        turnId: event.turnId,
+        text: `${event.count} earlier ${event.count === 1 ? 'image was' : 'images were'} omitted from model input to stay within the request limits.`,
+      }, context);
+      break;
+
     case 'compaction_start':
       appendConversationItem(state, {
         kind: 'system',
@@ -525,12 +541,20 @@ export function applyAgentEvent(
       break;
 
     case 'user_message': {
+      const imageReferences = (event.attachmentSummaries ?? []).flatMap(summary =>
+        typeof summary.attachmentId === 'string'
+          ? [{ id: summary.attachmentId, name: 'Image', sizeBytes: summary.bytes ?? 0 }]
+          : []);
       if (event.originClientId === context.clientId) {
         state.isSending = false;
         const pendingLocal = state.chatItems.find(
           item => item.kind === 'user' && !item.messageId,
         );
-        if (pendingLocal) pendingLocal.messageId = event.messageId;
+        if (pendingLocal) {
+          pendingLocal.messageId = event.messageId;
+          pendingLocal.imageReferences = imageReferences;
+          if (imageReferences.length) pendingLocal.attachmentSummaries = undefined;
+        }
         break;
       }
       const label = event.originClientId
@@ -543,7 +567,8 @@ export function applyAgentEvent(
         isSteer: false,
         messageId: event.messageId,
         turnId: null,
-        attachmentSummaries: event.attachmentSummaries ?? [],
+        attachmentSummaries: (event.attachmentSummaries ?? []).filter(summary => !summary.attachmentId),
+        imageReferences,
         reasoning: event.reasoning,
       }, context);
       break;
