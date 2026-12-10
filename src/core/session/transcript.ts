@@ -315,6 +315,7 @@ function assertTranscriptEntry(
       }
       return;
     case 'tool_execution_terminal':
+      assertTerminalArtifact(entry, id);
       assertNonEmptyString(
         entry.executionId,
         `terminal execution "${entry.id}" execution identity`,
@@ -536,6 +537,15 @@ function isJsonValue(value: unknown): boolean {
   return isRecord(value) && Object.values(value).every(isJsonValue);
 }
 
+export function assertTerminalArtifact(value: { artifact?: unknown; outcome?: unknown }, entryId: string): void {
+  const { artifact } = value;
+  if (artifact === undefined) return;
+  if (value.outcome !== 'success' || !isRecord(artifact) || artifact.type !== 'image_attachment') {
+    throw new SessionDataError(`Session terminal "${entryId}" has an invalid image artifact.`);
+  }
+  assertImageAttachmentBlock(artifact, entryId);
+}
+
 export function assertImageAttachmentBlock(block: Record<string, unknown>, entryId: string): void {
   const dimensions = block.dimensions;
   if (
@@ -660,13 +670,14 @@ export function assertPresentationBody(
       if (Object.keys(value).some(key => !['type', 'turnId', 'callId', 'executionId', 'toolName', 'authorization'].includes(key))) throw invalid();
       return;
     case 'tool_execution_terminal':
+      assertTerminalArtifact(value, entryId);
       assertNonEmptyString(value.executionId, 'presentation executionId');
       if (!EXECUTION_OUTCOMES.has(String(value.outcome)) || typeof value.content !== 'string') throw invalid();
       if (
         ((value.outcome === 'success' || value.outcome === 'failed') && value.reason !== undefined)
         || (value.outcome === 'aborted' && !ABORTED_REASONS.has(String(value.reason)))
         || (value.outcome === 'outcome_unknown' && !OUTCOME_UNKNOWN_REASONS.has(String(value.reason)))
-        || Object.keys(value).some(key => !['type', 'executionId', 'outcome', 'content', 'reason'].includes(key))
+        || Object.keys(value).some(key => !['type', 'executionId', 'outcome', 'content', 'reason', 'artifact'].includes(key))
       ) throw invalid();
       return;
     case 'subagent_start':

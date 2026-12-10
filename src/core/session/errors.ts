@@ -19,3 +19,9 @@ export class SessionError extends Error {
     this.name = 'SessionError';
   }
 }
+
+export class SessionWorkDirectoryError extends SessionError {
+  constructor(message: string, options?: ErrorOptions) {
+    super('SESSION_PERSISTENCE_FAILED', message, options);
+  }
+}

@@ -13,6 +13,15 @@ export interface LlmCallBoundary {
   readonly group: ToolCallGroup;
 }
 
+export interface ArtifactSummary {
+  readonly entryId: string;
+  readonly attachmentId: string;
+  readonly mediaType: string;
+  readonly byteLength: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export interface ConversationSegment {
   id: string | number;
   messageId?: string;
@@ -22,6 +31,7 @@ export interface ConversationSegment {
   expanded?: boolean;
   resultExpanded?: boolean;
   resultContent?: string;
+  artifact?: ArtifactSummary;
   input?: unknown;
   name?: string;
   callId?: string;

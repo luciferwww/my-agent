@@ -139,6 +139,7 @@ export interface ToolAuthorizationResultRecord extends TranscriptEntryBase {
 export type ToolExecutionTerminalRecord = TranscriptEntryBase & {
   type: 'tool_execution_terminal';
   executionId: string;
+  readonly artifact?: ImageAttachmentReference;
 } & ExecutionTerminalFact;
 
 /** Trusted Host-origin completion queued for Model delivery. */
@@ -234,6 +235,11 @@ export type TranscriptEntry =
 
 export type ContentBlock = ChatContentBlock | ImageAttachmentReference;
 
+export interface SessionHistoryArtifact {
+  readonly entryId: string;
+  readonly reference: ImageAttachmentReference;
+}
+
 export type SessionHistoryContentBlock =
   | Exclude<ContentBlock, { type: 'tool_use' } | { type: 'thinking' }>
   | PresentationThinkingBlock
@@ -246,6 +252,7 @@ export type SessionHistoryContentBlock =
       status?: import('../tools/types.js').ToolResultStatus;
       result_content?: string;
       authorization?: ToolAuthorizationMetadata;
+      artifact?: SessionHistoryArtifact;
     };
 
 export interface SessionHistoryQuery {

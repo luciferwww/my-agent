@@ -13,9 +13,9 @@ retaining a Change record.
 
 ## Active
 
-- [Image Attachments](active/image-attachments/plan.md) — Stage 1 accepted and closed within the recorded validation scope. [ADR-032](../decisions/adr-032-immutable-image-attachments.md) and [Attachments Support](../specifications/attachments-support.md) own the durable decision and contract.
-
 ## Archived
+
+- [Image Attachments](archive/image-attachments/plan.md) — Stage 1 and the [Stage 2 Windows work-directory slice](archive/image-attachments/stage-2-specification.md) are closed. Stage 2 verified publication, stable HTTP preview, and byte-identical Chrome download without sandboxing. External paths, sandboxed sources, delegated file exchange, and other Hosts were not enabled. [ADR-032](../decisions/adr-032-immutable-image-attachments.md) and [Attachments Support](../specifications/attachments-support.md) own the durable decision and contract.
 
 - [Sandbox Filesystem Plan and Bridge](archive/sandbox-filesystem-bridge/plan.md), with its [Validated Specification](archive/sandbox-filesystem-bridge/specification.md) and [Validation](archive/sandbox-filesystem-bridge/validation.md) — FSB-0至FSB-5 Completed，owner接受并归档；一份 `FilesystemPlan` 同时驱动软件策略、`SandboxFsBridge` 与 Exec 投影，自动化、lint、build通过，未做新的原生 Linux MXC 复验。[ADR-031](../decisions/adr-031-shared-sandbox-filesystem-plan.md)与[Sandbox Execution](../specifications/sandbox-execution.md)拥有长久契约。
 

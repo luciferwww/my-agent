@@ -2,14 +2,14 @@
 
 > Status: Stable Authority
 > Contract status: Implemented and Validated
-> Verified: 2026-12-08 (see validation scope below)
-> Authority: Uploaded image ingress, retention, presentation, and model projection
+> Verified: 2026-12-10 (see validation scope below)
+> Authority: Image uploads, published image Artifacts, and their storage, presentation, and model projection
 
 ## Scope
 
 User input may be text or ordered content blocks. Version 1 accepts base64 PNG, JPEG, WebP, and GIF images. Channel validates wire shape; Media validates decoded bytes and normalizes content. Text and attachments are atomic: one bad attachment rejects the complete message before queueing, broadcast, persistence, or Provider invocation.
 
-Excluded: URL fetching, documents/PDFs, OCR, generic file reads, server thumbnails, native model image output, and publishing files produced by tools.
+Excluded: URL fetching, documents/PDFs, OCR, generic file publishing, server thumbnails, and native model image output. Explicit publication of one local image is described below.
 
 ## Contracts
 
@@ -25,7 +25,7 @@ type InboundContentBlock =
 - Store still images byte for byte. For GIF/WebP animation store only the first frame as a full-resolution PNG; for APNG use its default image, which can be a separate cover. Reject conversion failure or a static PNG exceeding the 10 MiB stored-image limit. Do not retain the animated upload or a model-sized derivative.
 - Store by server-issued Attachment ID in Agent Home, outside Session work files. Validation or storage failure rejects the complete message before queueing or successful presentation; WebSocket reports `ATTACHMENT_REJECTED`. Upload reservations cover admission through ownership transfer or cleanup.
 
-## History, reads, and retention
+## Upload history, reads, and retention
 
 - Queue, Transcript, and presentation use references and metadata, not inline bytes or filesystem paths. Forks and retained ancestor presentation reuse references. Compaction does not rewrite them. No migration, retrieval, replay, or placeholder for old inline images.
 - Read one image by observing Session, visible entry or live message identity, and Attachment ID. A caller must be able to observe that Session, and the entry must reference that attachment; knowing an ID or being subscribed is not sufficient. Ancestor reads resolve the retained copy, without needing the source Child. Reads add no authentication or isolation beyond the Session observation boundary.
@@ -39,9 +39,15 @@ type InboundContentBlock =
 - Each projected image is at most 2000 px on the longest side and 2 MiB. Each request allows at most 20 image occurrences and 16 MiB of encoded image fields, including data-URL prefixes where present. The model's effective input budget also applies; image token estimates are not exact Provider accounting.
 - Automatic replay considers only the previous two user Turns in the retained model history, including text-only Turns. Select newer images first within the remaining budgets, preserve message order, and use short text placeholders when images are omitted. Optional images must not trigger text pruning or compaction. On Provider context overflow, retry without optional images before compacting. The compaction summary request is text-only.
 
+## Published image Artifacts
+
+- On Windows with sandboxing disabled, the built-in `publish_image` is available in eligible root Chat Turns with a system prompt. It accepts one relative image path in that Session's `work/<sessionId>/files/` directory under Agent Home. It uses existing Manual approval and confined file reads. Absolute/external paths, delegated Turns, sandboxed publication, and other Hosts are not enabled. If work-directory preparation fails, Runtime logs the failure and omits the tool for that Turn.
+- A successful tool terminal commits a reference to an immutable snapshot. Still images retain their original bytes; animations use the same full-resolution static PNG conversion and 10 MiB size limits as uploads. Changing the source file does not change the snapshot. The model gets text only, and History carries metadata and references, not image bytes or local paths.
+- Tool cards in History follow the active branch. A published reference retained by a Fork or ancestor resolves to the same snapshot through that Session's own record. The browser previews and downloads via a stable HTTP address for a committed record, without a WebSocket connection, token, or link expiry. Switching branches does not invalidate an existing address; removing the addressed record does. The route cannot read uploaded images or arbitrary local files and adds no per-user access controls.
+
 ## Validation scope
 
-See the [Stage 1 delivery evidence](../changes/active/image-attachments/plan.md#stage-1-progress) for automated, production build, browser, and live Provider results. Live visual input and history replay were verified using a synthetic PNG on the configured `gpt-6.1-sol` OpenAI Responses route. Live JPEG and other Provider routes were not verified.
+Live upload visual input and history replay were verified using a synthetic PNG on the configured `gpt-6.1-sol` OpenAI Responses route. Live JPEG and other Provider routes were not verified for upload replay. The Windows publishing tool was verified with still PNG and animated GIF work files using a fixture model. Chrome decoded the published PNG and saved a byte-identical copy via native download.
 
 ## Related authority
 

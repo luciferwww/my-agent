@@ -85,6 +85,9 @@ async function main() {
     );
 
     const installDir = join(installationProject, 'node_modules', 'my-agent');
+    if (process.platform === 'win32') {
+      await verifyInstalledSessionSourceRead(installDir, join(temporaryRoot, 'session-source-home'));
+    }
     await verifyInstalledClientDist(installDir);
     const firstStartInstallationBefore = await snapshotTree(installDir);
     const firstStartStartupCwdBefore = await snapshotTree(startupCwd);
@@ -281,6 +284,35 @@ async function verifyInstalledExtensionAcquisition(installationProject) {
       && result.loadedUnits[0]?.unitId === 'websocket-channel',
     'Installed official Extensions did not load through Host acquisition.',
   );
+}
+
+async function verifyInstalledSessionSourceRead(installDir, agentHome) {
+  const sessionModule = pathToFileURL(join(
+    installDir, 'dist', 'host', 'core', 'session', 'SessionManager.js',
+  )).href;
+  // Release the Windows native addon before the verifier removes the installation.
+  const child = spawnManaged(process.execPath, ['--input-type=module', '--eval', `
+    import assert from 'node:assert/strict';
+    import { randomUUID } from 'node:crypto';
+    import { mkdir, writeFile } from 'node:fs/promises';
+    import { join } from 'node:path';
+    const [sessionModule, agentHome] = process.argv.slice(1);
+    const { SessionManager } = await import(sessionModule);
+    const sessions = new SessionManager(agentHome);
+    try {
+      const sessionId = randomUUID();
+      await sessions.materializeSession({ sessionId, createdAt: 1 });
+      const files = join(agentHome, 'work', sessionId, 'files');
+      await mkdir(files, { recursive: true });
+      await writeFile(join(files, 'fixture.bin'), 'synthetic');
+      const data = await sessions.readSessionWorkFile(sessionId, 'fixture.bin', new AbortController().signal);
+      assert.equal(data.toString(), 'synthetic');
+    } finally {
+      await sessions.close();
+    }
+  `, sessionModule, agentHome], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const result = await collectChild(child, PROCESS_TIMEOUT_MS);
+  assert(result.code === 0, `Installed Session reader failed:\n${redactSubprocessOutput(result.stderr, agentHome)}`);
 }
 
 async function verifyInstalledClientDist(installDir) {

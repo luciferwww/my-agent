@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readdir, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ATTACHMENT_RAW_MAX_BYTES, type SupportedImageMime } from './constants.js';
 
@@ -149,6 +149,28 @@ export class AttachmentStore {
     }
   }
 
+  /** Protects the new snapshot until the awaited publication callback settles. */
+  async withNewSnapshot<T>(
+    bytes: Uint8Array,
+    metadata: Pick<ImageAttachmentReference, 'mediaType' | 'dimensions'>,
+    publish: (reference: ImageAttachmentReference) => Promise<T>,
+  ): Promise<T> {
+    return this.withPublication(async () => {
+      const reference = await this.storeOriginal(createAttachmentId(), bytes, metadata);
+      return publish(reference);
+    });
+  }
+
+  async withPublication<T>(publish: () => Promise<T>): Promise<T> {
+    const finish = this.beginPublication();
+    try {
+      // Wait for the callback before releasing protection, including on rejection.
+      return await publish();
+    } finally {
+      finish();
+    }
+  }
+
   private async writeOriginal(path: string, bytes: Uint8Array): Promise<void> {
     await mkdir(this.directory, { recursive: true });
     // The caller protects this ID before writing and publishes it only after close.
@@ -172,6 +194,41 @@ export class AttachmentStore {
   }
 
   async readOriginal(reference: ImageAttachmentReference): Promise<Buffer> {
+    return this.withOriginalFile(reference, async file => {
+      // Bound the read by the validated size even if the file grows after stat.
+      const bytes = Buffer.alloc(reference.byteLength);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+        if (bytesRead === 0) throw new Error('Stored attachment ended before the expected length.');
+        offset += bytesRead;
+      }
+      return bytes;
+    });
+  }
+
+  async withOriginalChunks<T>(
+    reference: ImageAttachmentReference,
+    signal: AbortSignal,
+    consume: (chunks: AsyncIterable<Uint8Array>) => Promise<T>,
+  ): Promise<T> {
+    signal.throwIfAborted();
+    return this.withOriginalFile(reference, async file => {
+      signal.throwIfAborted();
+      const chunks = readChunks(file, reference.byteLength, signal);
+      try {
+        return await consume(chunks);
+      } finally {
+        // Settle any pending read before closing the handle and releasing the reservation.
+        await chunks.return(undefined);
+      }
+    });
+  }
+
+  private async withOriginalFile<T>(
+    reference: ImageAttachmentReference,
+    use: (file: FileHandle) => Promise<T>,
+  ): Promise<T> {
     const path = this.pathFor(reference.attachmentId);
     assertSize(reference.byteLength);
     const release = this.reserveReferences([reference]);
@@ -182,15 +239,7 @@ export class AttachmentStore {
         if (!stat.isFile() || stat.size !== reference.byteLength) {
           throw new Error('Stored attachment does not match the expected length.');
         }
-        // Bound the read by the validated size even if the file grows after stat.
-        const bytes = Buffer.alloc(reference.byteLength);
-        let offset = 0;
-        while (offset < bytes.length) {
-          const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
-          if (bytesRead === 0) throw new Error('Stored attachment ended before the expected length.');
-          offset += bytesRead;
-        }
-        return bytes;
+        return await use(file);
       } finally {
         await file.close();
       }
@@ -206,6 +255,19 @@ export class AttachmentStore {
 }
 
 export const createAttachmentId = randomUUID;
+
+async function* readChunks(file: FileHandle, length: number, signal: AbortSignal): AsyncGenerator<Uint8Array> {
+  let offset = 0;
+  while (offset < length) {
+    signal.throwIfAborted();
+    const chunk = Buffer.alloc(Math.min(64 * 1024, length - offset));
+    const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
+    signal.throwIfAborted();
+    if (bytesRead === 0) throw new Error('Stored attachment ended before the expected length.');
+    offset += bytesRead;
+    yield chunk.subarray(0, bytesRead);
+  }
+}
 
 function assertSize(size: number): void {
   if (!Number.isSafeInteger(size) || size < 1 || size > ATTACHMENT_RAW_MAX_BYTES) {

@@ -148,6 +148,9 @@ export class SystemPromptBuilder {
     if (!params.agentHome) return;
     lines.push('# Agent Home');
     lines.push(`Your agent home directory is: ${params.agentHome}`);
+    if (params.artifactWorkDirectory) {
+      lines.push(`To deliver an image, write it to ${params.artifactWorkDirectory}, then call publish_image with its relative path.`);
+    }
     lines.push('');
   }
 

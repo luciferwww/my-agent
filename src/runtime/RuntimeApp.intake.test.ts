@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'fs/promises';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'fs/promises';
 import { unusedInvocationPort } from '../test-fixtures/provider.js';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -11,7 +11,7 @@ import type {
   InboundContentBlock,
 } from '../core/channel/index.js';
 import { ChannelOperationError } from '../core/channel/index.js';
-import type { ChatContentBlock, ChatMessage, ModelInvocationRequest } from '../core/model-invocation/index.js';
+import type { ChatContentBlock, ChatMessage, ModelInvocationRequest, ModelStreamEvent } from '../core/model-invocation/index.js';
 import type {
   ProviderProjectionEntry,
   ReasoningCapabilities,
@@ -39,13 +39,16 @@ import { createDefaultAgentConfig } from '../platform/config/default-composition
 import { DEFAULT_LOGGER_CONFIG } from '../platform/logger/index.js';
 import { DEFAULT_MEMORY_CONFIG } from '../core/memory/index.js';
 
+const TWO_FRAME_GIF = 'R0lGODlhAQABAIAAAP8AAAAAACwAAAAAAQABAAACAkQBACwAAAAAAQABAIAAAP8AAAACAkQBADs=';
+
 // Bypass image decoding so tests can inject normalized and dropped results.
 const processInboundMock = vi.fn<
   (msg: string | InboundContentBlock[], store: AttachmentStore) =>
     Promise<Omit<ProcessInboundResult, 'normalized'> & { normalized: RunParams['message'] }>
 >();
 
-vi.mock('../core/media/attachment-pipeline.js', () => ({
+vi.mock(import('../core/media/attachment-pipeline.js'), async importOriginal => ({
+  ...await importOriginal(),
   storeInboundMessage: (msg: string | InboundContentBlock[], store: AttachmentStore) =>
     processInboundMock(msg, store),
 }));
@@ -60,6 +63,93 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
 
   afterEach(async () => {
     await rm(agentHome, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform !== 'win32').each(['png', 'gif'] as const)('publishes a Session work %s through the registered tool', async (format) => {
+    let sessionId: string;
+    const filename = `output.${format}`;
+    const source = format === 'gif' ? Buffer.from(TWO_FRAME_GIF, 'base64') : await sharp({
+      create: { width: 2, height: 3, channels: 3, background: '#2a70c0' },
+    }).png().toBuffer();
+    const requests: ModelInvocationRequest[] = [];
+    const { app, testChannel, agentEvents } = await buildApp(agentHome, {
+      useRealRunner: true,
+      publishImage: filename,
+      beforeModelRequest: async request => {
+        requests.push(request);
+        if (requests.length === 1) {
+          const files = join(agentHome, 'work', sessionId, 'files');
+          await writeFile(join(files, filename), source);
+          await writeFile(join(files, '..', 'outside.png'), source);
+        }
+      },
+    });
+    try {
+      ({ sessionId } = await app.application.createSession());
+      processInboundMock.mockResolvedValue({ normalized: 'Publish the output image.', dropped: [] });
+      await testChannel.dispatch({ sessionId, message: 'Publish the output image.' });
+      await vi.waitFor(() => {
+        expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' }));
+      });
+      expect(requests).toHaveLength(2);
+      const page = await app.application.getSessionHistory({ sessionId });
+      const blocks = page.items.flatMap(item => typeof item.content === 'string' ? [] : [...item.content]);
+      const tools = blocks.filter(block => block.type === 'tool_use' && block.name === 'publish_image');
+      expect(tools).toHaveLength(2);
+      expect(tools).toContainEqual(expect.objectContaining({ input: { path: '../outside.png' }, status: 'error' }));
+      const artifacts = tools.flatMap(tool => 'artifact' in tool && tool.artifact ? [tool.artifact] : []);
+      expect(artifacts).toHaveLength(1);
+      const [artifact] = artifacts;
+      expect(JSON.stringify(requests[1])).not.toContain(artifact.reference.attachmentId);
+      expect(artifact.reference.mediaType).toBe('image/png');
+      expect(JSON.stringify(requests[1])).toContain('Published image:');
+      const downloaded = await app.application.withSessionArtifactRead({
+        sessionId, entryId: artifact.entryId, attachmentId: artifact.reference.attachmentId,
+      }, new AbortController().signal, async ({ chunks }) => {
+        const parts: Uint8Array[] = [];
+        for await (const part of chunks) parts.push(part);
+        return Buffer.concat(parts);
+      });
+      if (format === 'gif') {
+        expect((await sharp(source).metadata()).pages).toBe(2);
+        expect(await sharp(downloaded).metadata()).toMatchObject({ format: 'png', width: 1, height: 1 });
+        expect(await sharp(downloaded).removeAlpha().raw().toBuffer()).toEqual(Buffer.from([255, 0, 0]));
+      } else {
+        expect(downloaded).toEqual(source);
+      }
+      expect(JSON.stringify(requests[1])).not.toContain(source.toString('base64'));
+      expect(JSON.stringify(requests[1])).not.toContain(downloaded.toString('base64'));
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32')('continues a text Turn when the image work directory cannot be prepared', async () => {
+    const requests: ModelInvocationRequest[] = [];
+    const { app, testChannel, agentEvents } = await buildApp(agentHome, {
+      useRealRunner: true,
+      publishImage: 'output.png',
+      beforeModelRequest: async request => { requests.push(request); },
+    });
+    try {
+      const { sessionId } = await app.application.createSession();
+      const work = join(agentHome, 'work', sessionId);
+      await mkdir(work, { recursive: true });
+      await writeFile(join(work, 'files'), 'not a directory');
+      processInboundMock.mockResolvedValue({ normalized: 'Answer with text.', dropped: [] });
+      await testChannel.dispatch({ sessionId, message: 'Answer with text.' });
+      await vi.waitFor(() => {
+        expect(agentEvents).toContainEqual(expect.objectContaining({
+          type: 'run_end', result: expect.objectContaining({ text: 'ok' }),
+        }));
+      });
+      expect(requests).toHaveLength(1);
+      expect(requests[0].tools?.map(tool => tool.name)).toContain('read_file');
+      expect(requests[0].tools?.map(tool => tool.name)).not.toContain('publish_image');
+      expect(requests[0].system).not.toContain('publish_image');
+    } finally {
+      await app.close();
+    }
   });
 
   it('permits reading an attachment only through its visible Session entry', async () => {
@@ -93,6 +183,95 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
     }
   });
 
+  it('reads committed Artifacts across branch switches and drains admitted reads on shutdown', async () => {
+    const store = new AttachmentStore(agentHome);
+    const sessions = new SessionManager(agentHome, { attachmentStore: store });
+    const sessionId = '11111111-1111-4111-8111-111111111111';
+    const otherSessionId = '22222222-2222-4222-8222-222222222222';
+    for (const id of [sessionId, otherSessionId]) {
+      await sessions.materializeSession({ sessionId: id, createdAt: 1 });
+    }
+    const beforeCall = await sessions.appendMessage(sessionId, {
+      turnId: 'turn', role: 'user', content: 'publish the fixture',
+    });
+    await sessions.appendMessage(sessionId, {
+      turnId: 'turn', role: 'assistant', content: [{ type: 'tool_use', id: 'call', name: 'publish', input: {} }],
+    });
+    await sessions.appendToolExecutionAccepted(sessionId, {
+      turnId: 'turn', callId: 'call', executionId: 'execution', toolName: 'publish',
+    });
+    const signal = new AbortController().signal;
+    const bytes = await sharp({
+      create: { width: 256, height: 256, channels: 3, background: '#2a70c0' },
+    }).png({ compressionLevel: 0 }).toBuffer();
+    const workDir = join(agentHome, 'work', sessionId, 'files');
+    const sourcePath = join(workDir, 'output.png');
+    let captured = bytes;
+    if (process.platform === 'win32') {
+      await mkdir(workDir, { recursive: true });
+      await writeFile(sourcePath, bytes);
+      captured = await sessions.readSessionWorkFile(sessionId, 'output.png', signal);
+    }
+    const { entryId } = await sessions.publishToolExecutionArtifact(sessionId, {
+      executionId: 'execution', outcome: 'success', content: 'done',
+    }, { bytes: captured, mediaType: 'image/png', dimensions: { width: 256, height: 256 } }, signal);
+    if (process.platform === 'win32') await writeFile(sourcePath, 'replaced after publishing');
+    const artifact = sessions.getAsyncToolRecords(sessionId).find(record => record.id === entryId);
+    if (artifact?.type !== 'tool_execution_terminal' || !artifact.artifact) throw new Error('Missing Artifact fixture.');
+    const query = { sessionId, entryId, attachmentId: artifact.artifact.attachmentId };
+    await sessions.close();
+
+    const { app } = await buildApp(agentHome, { useRealRunner: true });
+    const unblock = createDeferred<void>();
+    let closing: Promise<unknown> | undefined;
+    const lookup = SessionManager.prototype.findPublishedArtifact;
+    const read = app.application.withSessionArtifactRead.bind(app.application);
+    const blocked = { code: 'ATTACHMENT_UNAVAILABLE', message: 'Artifact is not available in this Session.' };
+    const consume = vi.fn();
+    try {
+      await expect(read({ ...query, sessionId: otherSessionId }, signal, consume)).rejects.toMatchObject(blocked);
+      await expect(app.application.readSessionAttachment(query)).rejects.toMatchObject({ code: 'ATTACHMENT_UNAVAILABLE' });
+      const lookupSpy = vi.spyOn(SessionManager.prototype, 'findPublishedArtifact').mockImplementationOnce(function (this: SessionManager, ...args) {
+        const reference = lookup.call(this, ...args);
+        queueMicrotask(() => this.branch(sessionId, beforeCall.id));
+        return reference;
+      });
+      try {
+        await expect(read(query, signal, async ({ mediaType, byteLength, chunks }) => {
+          expect(mediaType).toBe('image/png');
+          expect(byteLength).toBe(bytes.length);
+          const parts: Uint8Array[] = [];
+          for await (const part of chunks) parts.push(part);
+          return Buffer.concat(parts);
+        })).resolves.toEqual(bytes);
+      } finally {
+        lookupSpy.mockRestore();
+      }
+
+      const started = createDeferred<void>();
+      const aborted = createDeferred<void>();
+      const active = read(query, signal, async ({ signal: readSignal }) => {
+        readSignal.addEventListener('abort', () => aborted.resolve(), { once: true });
+        started.resolve();
+        await unblock.promise;
+        readSignal.throwIfAborted();
+      });
+      const cancelled = expect(active).rejects.toThrow('Runtime is shutting down.');
+      await started.promise;
+      let closed = false;
+      closing = app.close().then(report => { closed = true; return report; });
+      await aborted.promise;
+      expect(closed).toBe(false);
+      await expect(read(query, signal, consume)).rejects.toMatchObject(blocked);
+      unblock.resolve();
+      await cancelled;
+      await expect(closing).resolves.toMatchObject({ outcome: 'completed', residuals: [] });
+    } finally {
+      unblock.resolve();
+      await (closing ?? app.close());
+    }
+  });
+
   it('serves a queued GIF as the same static image later sent to the model and read from history', async () => {
     const { storeInboundMessage } = await vi.importActual<typeof import('../core/media/attachment-pipeline.js')>(
       '../core/media/attachment-pipeline.js',
@@ -111,7 +290,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
     const first = testChannel.dispatch({ sessionId, message: 'Hold the queue' });
     try {
       await vi.waitFor(() => expect(requests).toHaveLength(1));
-      const gif = 'R0lGODlhAQABAIAAAP8AAAAAACwAAAAAAQABAAACAkQBACwAAAAAAQABAIAAAP8AAAACAkQBADs=';
+      const gif = TWO_FRAME_GIF;
       expect((await sharp(Buffer.from(gif, 'base64')).metadata()).pages).toBe(2);
       await testChannel.dispatch({ sessionId, message: [{
         type: 'image',
@@ -954,7 +1133,7 @@ describe('RuntimeApp handleInboundChannelMessage user_message emit', () => {
         message: [{
           type: 'image',
           source: {
-            type: 'base64', mediaType: 'image/gif', data: 'R0lGODlhAQABAIAAAP8AAAAAACwAAAAAAQABAAACAkQBACwAAAAAAQABAIAAAP8AAAACAkQBADs=',
+            type: 'base64', mediaType: 'image/gif', data: TWO_FRAME_GIF,
           },
         }],
         clientId: 'client-B',
@@ -1044,20 +1223,25 @@ function defaultRunResult(text: string): RunResult {
   };
 }
 
-function createTestChannel(id: string): {
+function createTestChannel(id: string, approve = false): {
   channel: Channel;
   unit: LoadedRuntimeUnit;
   dispatch(req: ChannelRunRequest): Promise<void>;
 } {
   let handler: ((req: ChannelRunRequest) => Promise<void>) | undefined;
+  let respond: Parameters<NonNullable<Channel['interaction']>['onInteractionResponse']>[0] | undefined;
   const completion = createDeferred<ChannelCompletion>();
   const channel: Channel = {
     id,
     completion: completion.promise,
     interaction: {
-      sendInteractionRequest: () => ({ status: 'unavailable', reason: 'delivery_failed' }),
+      sendInteractionRequest(request) {
+        if (!approve || request.kind !== 'approval') return { status: 'unavailable', reason: 'delivery_failed' };
+        respond?.({ id: request.id, kind: 'approval', outcome: 'submitted', decision: 'allow' });
+        return { status: 'accepted' };
+      },
       sendInteractionClosed: () => {},
-      onInteractionResponse: () => {},
+      onInteractionResponse(next) { respond = next; },
     },
     send() {},
     onMessage(next) {
@@ -1096,6 +1280,7 @@ async function buildApp(
     beforeModelRequest?: (request: ModelInvocationRequest) => Promise<void>;
     mediaKinds?: readonly ['image'] | readonly [] | null;
     reasoning?: ReasoningCapabilities | null;
+    publishImage?: string;
   } = {},
 ): Promise<{
   app: RuntimeHandle;
@@ -1119,11 +1304,22 @@ async function buildApp(
 
   const deps: Partial<RuntimeDependencies> = {
     createBuiltinProviderUnit: () => {
+      let initial = true;
       const invocationPort = options.useRealRunner
         ? ({
-          async *chatStream(request: ModelInvocationRequest) {
+          async *chatStream(request: ModelInvocationRequest): AsyncGenerator<ModelStreamEvent> {
             await options.beforeModelRequest?.(request);
             yield { type: 'message_start' };
+            if (options.publishImage && initial && request.tools?.some(tool => tool.name === 'publish_image')) {
+              initial = false;
+              for (const [index, path] of ['../outside.png', options.publishImage].entries()) {
+                yield { type: 'tool_call', call: {
+                  callId: `image-${index}`, name: 'publish_image', input: { state: 'ready', value: { path } },
+                } };
+              }
+              yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+              return;
+            }
             yield { type: 'text_delta', text: 'ok' };
             yield {
               type: 'message_end',
@@ -1188,19 +1384,19 @@ async function buildApp(
           }) as never,
         }),
     createMemoryManager: async () => null,
-    createSystemPromptBuilder: () => ({ build: () => 'SYSTEM_PROMPT' }) as never,
+    ...(options.publishImage ? {} : { createSystemPromptBuilder: () => ({ build: () => 'SYSTEM_PROMPT' }) as never }),
     createAgentRunner: (config: AgentRunnerConfig) => options.useRealRunner
       ? new AgentRunner(config)
       : ({
           run: runnerRun,
           on: vi.fn(),
         }) as unknown as AgentRunner,
-    getBuiltinContributionUnits: () => [builtinUnit(builtinTool)],
+    ...(options.publishImage ? {} : { getBuiltinContributionUnits: () => [builtinUnit(builtinTool)] }),
   };
 
   const runtimeEvents: RuntimeEvent[] = [];
   const agentEvents: AgentEvent[] = [];
-  const testChannel = createTestChannel('intake-test');
+  const testChannel = createTestChannel('intake-test', options.publishImage !== undefined);
 
   const app = await RuntimeApp.create({
     agentHome: agentHome,

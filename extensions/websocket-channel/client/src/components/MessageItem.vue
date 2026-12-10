@@ -17,6 +17,7 @@ import {
 import { renderAssistantMarkdown } from '../client/markdown';
 import type { SubagentScope } from '../client/history';
 import type { ReadAttachment } from '../client/attachment-reads';
+import ArtifactActions from './ArtifactActions.vue';
 import HistoryAttachment from './HistoryAttachment.vue';
 import { taskAgentLabel, toolDisplayTitle, toolGroupTitle } from '../client/tool-presentation';
 
@@ -163,6 +164,15 @@ function childSessionId(segment: ConversationSegment): string | undefined {
               >{{ segment.resultExpanded ? 'Show preview' : 'Show full result' }}</button>
             </template>
           </template>
+          <div v-if="segment.artifact" class="tool-card-summary">
+            Image artifact · {{ segment.artifact.mediaType }} · {{ segment.artifact.width }}×{{ segment.artifact.height }}
+            · {{ formatBytes(segment.artifact.byteLength) }}
+          </div>
+          <ArtifactActions
+            v-if="segment.artifact && observingSessionId"
+            :key="`${observingSessionId}:${segment.artifact.entryId}:${segment.artifact.attachmentId}`"
+            :query="{ sessionId: observingSessionId, entryId: segment.artifact.entryId, attachmentId: segment.artifact.attachmentId }"
+          />
           <section
             v-if="childSessionId(segment)"
             class="subagent-execution"

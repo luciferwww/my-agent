@@ -1,6 +1,19 @@
 import type { ToolExecutionContext, ToolExecutionOutput } from './types.js';
+import type { ImageAttachmentReference } from '../media/attachment-store.js';
 
 const turnAuthoritySignals = new WeakMap<ToolExecutionContext, AbortSignal>();
+export type PreparedToolArtifact = Pick<ImageAttachmentReference, 'mediaType' | 'dimensions'> & { readonly bytes: Uint8Array };
+const preparedArtifacts = new WeakMap<ToolExecutionOutput, PreparedToolArtifact>();
+
+export function toolArtifactOutput(content: string, artifact: PreparedToolArtifact): ToolExecutionOutput {
+  const output: ToolExecutionOutput = { outcome: 'success', content };
+  preparedArtifacts.set(output, artifact);
+  return output;
+}
+
+export function getToolArtifact(output: ToolExecutionOutput): PreparedToolArtifact | undefined {
+  return preparedArtifacts.get(output);
+}
 
 export const MAX_TOOL_EXECUTION_SLOTS = 8;
 export const TOOL_IDLE_TIMEOUT_MS = 5 * 60 * 1_000;

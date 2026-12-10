@@ -52,7 +52,7 @@ the message before queueing or successful presentation and reports the Channel-o
 
 ## 6. Downstream use
 
-Runtime routes attachment references and authorizes reads through Session observation. Maintenance first expires eligible Children, then scans all retained Transcript branches and ancestor copies; in-flight operations and incomplete or stale scans cannot permit unsafe reclamation. [Attachments Support](../specifications/attachments-support.md) owns exact read, retention, steering, and model-budget contracts.
+Runtime resolves upload reads through Session observation. For published images, it resolves the committed tool result or retained Presentation copy and streams the validated snapshot; current branch selection affects History, not reads of that committed record. Both paths use the same store. Maintenance first expires eligible Children, then scans all retained Transcript branches and ancestor copies; in-flight operations and incomplete or stale scans cannot permit unsafe reclamation. [Attachments Support](../specifications/attachments-support.md) owns exact read, retention, steering, and model-budget contracts.
 
 ## 7. Evidence
 

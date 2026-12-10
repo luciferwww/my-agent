@@ -16,6 +16,7 @@ import type {
   SessionHistoryQuery,
   ResolvedSession,
 } from '../core/session/index.js';
+import { SessionWorkDirectoryError } from '../core/session/index.js';
 import type {
   ModelReference,
   ReasoningCapabilities,
@@ -38,7 +39,7 @@ import type {
   TurnInteractionResponse,
 } from '../core/channel/index.js';
 import { ChannelOperationError } from '../core/channel/index.js';
-import type { SessionAttachmentReadQuery, SessionAttachmentReadResult } from '../core/channel/types.js';
+import type { SessionArtifactRead, SessionAttachmentReadQuery, SessionAttachmentReadResult } from '../core/channel/types.js';
 import { Logger } from '../platform/logger/index.js';
 import { loadContextFiles } from '../core/agent-context/index.js';
 import type { ContextFile } from '../core/agent-context/types.js';
@@ -76,6 +77,7 @@ import { SessionCoordinator } from './session/SessionCoordinator.js';
 import { SessionPermissionRegistry } from './session/SessionPermissionRegistry.js';
 import { PendingSessionRegistry } from './session/PendingSessionRegistry.js';
 import { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
+import { PUBLISH_IMAGE } from './session/publish-image.js';
 import type { ActiveParentTurn } from './subagent-orchestration.js';
 import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './policy/smart-approval.js';
 import { createToolAuthorizationPort, formatAuthorizationSummary } from './policy/tool-authorization.js';
@@ -167,6 +169,8 @@ export class RuntimeApp {
   private readonly sessionCoordinator: SessionCoordinator;
   private readonly sessionPermissions = new SessionPermissionRegistry();
   private readonly inFlightRuns = new Set<Promise<unknown>>();
+  private readonly artifactReadShutdown = new AbortController();
+  private readonly artifactReads = new Set<Promise<unknown>>();
   private readonly messageScheduler = new SessionMessageScheduler();
   private readonly liveAttachmentMessages = new Map<string, { item: QueuedUserMessage; release: () => void }>();
   private readonly steeringAttachmentMessages = new Map<string, string[]>();
@@ -262,6 +266,12 @@ export class RuntimeApp {
       },
       abortTurn: (sessionId) => app.abortTurn(sessionId),
       blockingTurnIds: (generation) => app.blockingTurnIds(generation),
+      hasActiveExecutionTree: (sessionId) => {
+        for (const tree of app.activeRootGenerations.values()) {
+          if (tree.sessionId === sessionId) return true;
+        }
+        return false;
+      },
       abortGeneration: (generation) => app.abortGeneration(generation),
       channelBindingsForTurn: (turnId) => app.channelBindingsForTurn(turnId),
       presentationRouteForEvent: (event) => 'sessionId' in event && event.sessionId !== undefined
@@ -324,6 +334,36 @@ export class RuntimeApp {
     } catch (error) {
       log.warn('Unable to read a visible image attachment', { sessionId, entryId, attachmentId, error });
       throw unavailable();
+    }
+  }
+
+  private requireSessionArtifact(query: SessionAttachmentReadQuery): ImageAttachmentReference {
+    const { sessionId, entryId, attachmentId } = query;
+    const { sessionManager } = this.resources;
+    const reference = this.acceptsNewTurns() && isAttachmentId(attachmentId) && sessionManager.resolveSession(sessionId)?.entry
+      ? sessionManager.findPublishedArtifact(sessionId, entryId, attachmentId)
+      : undefined;
+    if (!reference) throw new ChannelOperationError('ATTACHMENT_UNAVAILABLE', 'Artifact is not available in this Session.');
+    return reference;
+  }
+
+  async withSessionArtifactRead<T>(
+    query: SessionAttachmentReadQuery,
+    signal: AbortSignal,
+    consume: (read: SessionArtifactRead) => Promise<T>,
+  ): Promise<T> {
+    const reference = this.requireSessionArtifact(query);
+    const readSignal = AbortSignal.any([signal, this.artifactReadShutdown.signal]);
+    readSignal.throwIfAborted();
+    const read = this.resources.attachmentStore.withOriginalChunks(reference, readSignal, async chunks => {
+      this.requireSessionArtifact(query);
+      return consume({ mediaType: reference.mediaType, byteLength: reference.byteLength, chunks, signal: readSignal });
+    });
+    this.artifactReads.add(read);
+    try {
+      return await read;
+    } finally {
+      this.artifactReads.delete(read);
     }
   }
 
@@ -1260,6 +1300,7 @@ export class RuntimeApp {
       ]));
 
       try {
+        this.artifactReadShutdown.abort(new Error('Runtime is shutting down.'));
         for (const sessionKey of this.messageScheduler.pendingSessionIds()
           .sort((left, right) => left.localeCompare(right))) {
           for (const item of this.messageScheduler.dropPending(sessionKey)) {
@@ -1337,6 +1378,17 @@ export class RuntimeApp {
             });
           } else if (fanout.outcome === 'failed') {
             failed.push({ resource: 'terminalFanout', message: fanout.message });
+          }
+        }
+
+        if (this.artifactReads.size > 0) {
+          const drain = await budget.raceRemaining(Promise.allSettled([...this.artifactReads]));
+          if (drain.outcome === 'deadline-exhausted') {
+            residuals.push({
+              owner: 'resource',
+              phase: 'artifact-read-drain',
+              message: 'Artifact reads did not close before the shutdown deadline.',
+            });
           }
         }
 
@@ -1421,7 +1473,8 @@ export class RuntimeApp {
     tree: ActiveRootTree,
   ): Promise<RunTurnResult> {
     const agentState = this.captureAgentState();
-    const toolPolicy = agentState.rootToolPolicy;
+    const snapshot = generationPin.snapshot;
+    const builtinPublisher = snapshot.tools.resolve(PUBLISH_IMAGE)?.unitId === 'builtin-environment';
     // Defensive stale cleanup for unexpected paths that bypassed normal finally cleanup.
     const stale = this.activeAborts.get(params.sessionId);
     if (stale) {
@@ -1444,7 +1497,18 @@ export class RuntimeApp {
         await this.reloadContextFiles();
       }
 
-      const snapshot = generationPin.snapshot;
+      let artifactWorkDirectory: string | undefined;
+      if (builtinPublisher && params.promptMode !== 'none' && !agentState.rootToolPolicy.isDenied(PUBLISH_IMAGE)) {
+        try {
+          artifactWorkDirectory = await this.resources.sessionManager.prepareSessionWorkDirectory(params.sessionId, controller.signal);
+        } catch (error) {
+          if (!(error instanceof SessionWorkDirectoryError)) throw error;
+          log.warn('Image publication unavailable for this Turn', { sessionId: params.sessionId, error });
+        }
+      }
+      const toolPolicy = builtinPublisher && !artifactWorkDirectory
+        ? { isDenied: (name: string) => name === PUBLISH_IMAGE || agentState.rootToolPolicy.isDenied(name) }
+        : agentState.rootToolPolicy;
       const visibleToolDefinitions = snapshot.tools.visibleDefinitions(
         toolPolicy,
       );
@@ -1482,6 +1546,7 @@ export class RuntimeApp {
           toolNames: visibleToolDefinitions.map(({ name }) => name),
           overrides: params,
           agentHome: this.resources.agentHome,
+          artifactWorkDirectory,
           availableSkills,
           // Tool policy is the public delegation enablement control.
           availableSubagents: visibleToolDefinitions.some(({ name }) => name === 'task')
@@ -1507,9 +1572,9 @@ export class RuntimeApp {
         sessionId: params.sessionId,
         depth: 0,
         turnId: params.turnId,
-        rootTurnId: params.turnId,
         signal: controller.signal,
         skills: agentState.rootSkills,
+        ...(artifactWorkDirectory ? { artifactWorkDirectory } : {}),
         effectiveReference,
         contextFiles: Object.freeze([...this.resources.contextFiles]),
         registrySnapshot: snapshot,

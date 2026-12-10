@@ -237,10 +237,22 @@ export interface SessionAttachmentReadResult {
   readonly bytes: Uint8Array;
 }
 
+export interface SessionArtifactRead {
+  readonly mediaType: SupportedImageMime;
+  readonly byteLength: number;
+  readonly chunks: AsyncIterable<Uint8Array>;
+  readonly signal: AbortSignal;
+}
+
 export interface SessionObservationCapability {
   resolveSession(sessionId: string): Promise<ResolvedSession>;
   getHistory(query: SessionHistoryQuery): Promise<SessionHistoryPage>;
   readAttachment?(query: SessionAttachmentReadQuery): Promise<SessionAttachmentReadResult>;
+  withArtifactRead?(
+    query: SessionAttachmentReadQuery,
+    signal: AbortSignal,
+    consume: (read: SessionArtifactRead) => Promise<void>,
+  ): Promise<void>;
 }
 
 export interface ChannelRuntimeCapabilities {

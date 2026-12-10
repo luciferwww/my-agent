@@ -18,6 +18,7 @@ import type { ContextFile } from '../core/agent-context/types.js';
 import type { AgentDefinitionSnapshot } from '../core/agent-context/index.js';
 import type { AgentEvent, AgentRunner, AgentRunnerConfig } from '../core/runner/index.js';
 import type { RunnerConfig } from '../core/runner/config.js';
+import type { Tool } from '../core/tools/types.js';
 import type { UserPromptBuilder } from '../core/prompt/UserPromptBuilder.js';
 import type {
   ExtensionAcquisitionOptions,
@@ -56,6 +57,7 @@ export interface RuntimeMemoryOptions {
 }
 
 export interface RuntimeBuiltinToolOptions {
+  readonly publishImage?: Tool;
   agentHome: string;
   webFetchEnabled?: boolean;
   execEnabled?: boolean;

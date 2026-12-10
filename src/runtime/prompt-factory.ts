@@ -10,6 +10,7 @@ export interface BuildSystemPromptParamsInput {
   overrides: Pick<RunTurnParams, 'promptMode'>;
   /** Agent Home absolute path injected by RuntimeApp for the prompt path section. */
   agentHome?: string;
+  artifactWorkDirectory?: string;
   /**
    * Entries for the `<available-subagents>` section (spec §11 Section 8).
    * RuntimeApp supplies them only when the `task` Tool is visible to the current Agent.
@@ -26,6 +27,7 @@ export function buildSystemPromptParams(
     contextFiles: input.contextFiles,
     toolNames: input.toolNames,
     agentHome: input.agentHome,
+    ...(input.artifactWorkDirectory ? { artifactWorkDirectory: input.artifactWorkDirectory } : {}),
     availableSubagents: input.availableSubagents,
     availableSkills: input.availableSkills,
   };

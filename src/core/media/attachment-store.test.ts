@@ -85,6 +85,29 @@ describe('AttachmentStore', () => {
     await expect(new AttachmentStore(home).readOriginal(reference)).resolves.toEqual(png);
   });
 
+  it('protects an unpublished snapshot until a failing publication callback finishes', async () => {
+    const store = new AttachmentStore(home);
+    const failure = vi.fn();
+    const sweep = () => store.sweep(new AbortController().signal, async () => {}, failure);
+    const cancelled = new Error('Publication cancelled');
+    let snapshot: Awaited<ReturnType<AttachmentStore['storeOriginal']>> | undefined;
+    let drain: Promise<void> | undefined;
+    let drained = false;
+    await expect(store.withNewSnapshot(original, metadata, async reference => {
+      snapshot = reference;
+      drain = store.drainPublications().then(() => { drained = true; });
+      await sweep();
+      expect(drained).toBe(false);
+      await expect(store.readOriginal(reference)).resolves.toEqual(original);
+      throw cancelled;
+    })).rejects.toBe(cancelled);
+    if (!snapshot || !drain) throw new Error('Publication callback did not receive the snapshot.');
+    await drain;
+    await sweep();
+    expect(failure).not.toHaveBeenCalled();
+    await expect(store.readOriginal(snapshot)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('retains an orphan while an earlier read is opening it', async () => {
     const store = new AttachmentStore(home);
     const reference = await store.storeOriginal(createAttachmentId(), original, metadata);
@@ -110,6 +133,32 @@ describe('AttachmentStore', () => {
     }
     await store.sweep(signal, async () => {}, failure);
     expect(failure).not.toHaveBeenCalled();
+    await expect(store.readOriginal(reference)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('holds the snapshot reservation through a backpressured chunk read', async () => {
+    const store = new AttachmentStore(home);
+    const bytes = Buffer.alloc(64 * 1024 + 7, 42);
+    const reference = await store.storeOriginal(createAttachmentId(), bytes, metadata);
+    const controller = new AbortController();
+    const failure = vi.fn();
+    const sweep = () => store.sweep(new AbortController().signal, async () => {}, failure);
+    const reason = new Error('Disconnected');
+    const consume = vi.fn();
+    await expect(store.withOriginalChunks({ ...reference, byteLength: 1 }, controller.signal, consume))
+      .rejects.toThrow('expected length');
+    expect(consume).not.toHaveBeenCalled();
+
+    await expect(store.withOriginalChunks(reference, controller.signal, async chunks => {
+      for await (const chunk of chunks) {
+        expect(Buffer.from(chunk)).toEqual(bytes.subarray(0, 64 * 1024));
+        await sweep();
+        expect(failure).not.toHaveBeenCalled();
+        await expect(store.readOriginal(reference)).resolves.toEqual(bytes);
+        controller.abort(reason);
+      }
+    })).rejects.toBe(reason);
+    await sweep();
     await expect(store.readOriginal(reference)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 

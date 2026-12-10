@@ -297,7 +297,7 @@ function classifyBoundary(sourcePath: string): Boundary | undefined {
   if (sourcePath === 'src/platform/logger/types.ts') {
     return 'Application';
   }
-  if (sourcePath.startsWith('src/platform/logger/')) {
+  if (sourcePath.startsWith('src/platform/logger/') || sourcePath.startsWith('src/platform/filesystem/')) {
     return 'Infrastructure';
   }
   if (sourcePath.startsWith('src/platform/config/') || sourcePath === 'src/runtime/composition/bootstrap.ts') {

@@ -9,7 +9,7 @@ import {
   type ExecutionTerminalFact,
   type ToolExecutionOutput,
 } from '../../tools/index.js';
-import { bindToolTurnAuthority } from '../../tools/execution.js';
+import { bindToolTurnAuthority, getToolArtifact, type PreparedToolArtifact } from '../../tools/execution.js';
 import type { ToolModelImage } from '../../tools/types.js';
 import type {
   AdmittedToolCall,
@@ -30,6 +30,7 @@ interface FrameworkOptions {
   readonly now?: () => number;
   readonly createExecutionId?: () => string;
 }
+
 
 interface ExecutionEntry {
   readonly executionId: string;
@@ -218,7 +219,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       (output) => this.handleSettlement(entry, {
         outcome: output.outcome,
         content: output.content,
-      }, output.outcome === 'success' ? output.modelImage : undefined),
+      }, output.outcome === 'success' ? output.modelImage : undefined, getToolArtifact(output)),
       (error: unknown) => this.handleSettlement(entry, this.rejectionFact(entry, error)),
     );
   }
@@ -240,9 +241,14 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     entry: ExecutionEntry,
     fact: ExecutionTerminalFact,
     modelImage?: ToolModelImage,
+    artifact?: PreparedToolArtifact,
   ): Promise<void> {
     entry.promiseSettled = true;
     const deliverImage = !entry.controller.signal.aborted ? modelImage : undefined;
+    if (artifact && entry.controller.signal.aborted) {
+      fact = this.rejectionFact(entry, entry.controller.signal.reason);
+      artifact = undefined;
+    }
     if (!entry.controller.signal.aborted) entry.controller.abort('execution_finished');
     if (entry.location === 'detached') {
       entry.slot.release();
@@ -259,7 +265,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
 
     this.clearExecutionTimers(entry);
     entry.slot.release();
-    await this.sealTerminal(entry, fact, false, deliverImage);
+    await this.sealTerminal(entry, fact, false, deliverImage, artifact);
   }
 
   private rejectionFact(entry: ExecutionEntry, error: unknown): ExecutionTerminalFact {
@@ -283,6 +289,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     fact: ExecutionTerminalFact,
     quarantine: boolean,
     modelImage?: ToolModelImage,
+    artifact?: PreparedToolArtifact,
   ): Promise<void> {
     if (entry.location !== 'turn' || entry.sealing) return;
     entry.terminalCandidate ??= fact;
@@ -291,10 +298,21 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     this.clearExecutionTimers(entry);
 
     try {
-      await this.sessionManager.appendToolExecutionTerminal(entry.context.sessionId, {
-        executionId: entry.executionId,
-        ...entry.terminalCandidate,
-      });
+      const { sessionId, signal } = entry.context;
+      const input = { executionId: entry.executionId, ...entry.terminalCandidate };
+      if (artifact && input.outcome === 'success') {
+        try {
+          await this.sessionManager.publishToolExecutionArtifact(sessionId, input, artifact, signal);
+        } catch (error) {
+          if (!signal.aborted || error !== signal.reason) throw error;
+          entry.terminalCandidate = this.rejectionFact(entry, error);
+          await this.sessionManager.appendToolExecutionTerminal(sessionId, {
+            executionId: entry.executionId, ...entry.terminalCandidate,
+          });
+        }
+      } else {
+        await this.sessionManager.appendToolExecutionTerminal(sessionId, input);
+      }
     } catch (error) {
       this.detachAfterFatalFailure(entry, quarantine);
       this.emitEvent({

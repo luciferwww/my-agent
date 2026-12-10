@@ -2,7 +2,7 @@
 
 > Status: Accepted
 > Owner: Project owner
-> Implementation: Stage 1 delivered and validated within the recorded scope
+> Implementation: Stage 1 delivered; Stage 2 Windows work-directory slice implemented and browser-verified
 > Specifications: [Attachments Support](../specifications/attachments-support.md)
 
 ## Context and decision drivers
@@ -17,9 +17,9 @@ Inline images tie the presentation and persisted Transcript to one model-facing 
 
 ## Decision
 
-Choose option 3. The attachment store owns immutable snapshots by Attachment ID. Still uploads are stored unchanged; animated uploads are normalized to a still image before publication as specified for Stage 1. Transcript and presentation references do not expose physical paths; visibility comes from Session entries, not knowledge of an ID. References held by live input, retained history, Forks and ancestor presentation extend retention. Compaction does not revoke them. Reclaim only when no effective references remain.
+Choose option 3. The attachment store owns immutable snapshots by Attachment ID. Still images are stored unchanged; animations are normalized to a still image. Transcript and presentation references do not expose physical paths. Upload reads use existing Session observation. Published outputs use a stable HTTP address identifying a committed result record, independent of the active history branch. Neither address type accepts a raw store ID alone. References held by live input, retained history, Forks and ancestor presentation extend retention. Compaction does not revoke them. Reclaim only when no effective references remain.
 
-Session files are mutable and follow Session lifecycle. A future publishing tool reads a permitted file in the current Session and creates an attachment snapshot; normal tool files are not automatically published. Provider input is a separate projection of the stored snapshot and can be resized or omitted independently. Native model output is not an attachment producer.
+Session files are mutable and follow Session lifecycle. The initial `publish_image` tool reads a permitted file in the current root Chat Session's work directory on Windows without sandboxing. Normal tool files are not automatically published. Published outputs are not Provider input; uploaded or explicitly read images have a separate model projection. Native model output is not an attachment producer.
 
 ## Consequences and transition
 

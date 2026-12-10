@@ -920,6 +920,116 @@ describe('WebSocketChannel', () => {
       expect(Buffer.from(data, 'base64').equals(bytes)).toBe(true);
     });
 
+    it('serves stable Artifact URLs without a WebSocket and cleans up interrupted reads', async () => {
+      const query = { sessionId: 'session', entryId: 'terminal', attachmentId: 'artifact' };
+      const bytes = Buffer.from('synthetic fixture');
+      const runtime = capabilities();
+      const unavailable = () => new ChannelOperationError('ATTACHMENT_UNAVAILABLE', 'Artifact is unavailable.');
+      type Read = NonNullable<ChannelRuntimeCapabilities['sessionObservation']['withArtifactRead']>;
+      async function* chunks() { yield bytes; }
+      const withArtifactRead = vi.fn<Read>(async (candidate, signal, consume) => {
+        if (candidate.sessionId !== query.sessionId || candidate.entryId !== query.entryId
+          || candidate.attachmentId !== query.attachmentId) throw unavailable();
+        await consume({ mediaType: 'image/png', byteLength: bytes.length, chunks: chunks(), signal });
+      });
+      channel = createChannel({ port: 0 });
+      channel.onMessage(async () => undefined);
+      channel.bindRuntimeCapabilities({
+        ...runtime, sessionObservation: { ...runtime.sessionObservation, withArtifactRead },
+      });
+      await channel.start();
+      const base = clientUrl(channel);
+      const get = async (url: URL, status: number) => {
+        const response = await fetch(url);
+        expect(response.status).toBe(status);
+        expect(response.headers.get('cache-control')).toBe('no-store');
+        expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+        expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+        return response;
+      };
+      const inline = new URL(`/_my_agent/artifact?${new URLSearchParams(query)}`, base);
+      const download = new URL(inline);
+      download.searchParams.set('download', '1');
+      for (const [url, disposition] of [[inline, 'inline'], [download, 'attachment'], [download, 'attachment']] as const) {
+        const response = await get(url, 200);
+        expect(response.headers.get('content-type')).toBe('image/png');
+        expect(response.headers.get('content-length')).toBe(String(bytes.length));
+        expect(response.headers.get('content-disposition')).toBe(`${disposition}; filename="artifact.png"`);
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(bytes);
+      }
+      const mismatch = new URL(inline);
+      mismatch.searchParams.set('sessionId', 'wrong');
+      const missing = new URL(inline.pathname, base);
+      for (const url of [missing, mismatch]) expect(await (await get(url, 404)).text()).toBe('Not found');
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+      try {
+        expect(Buffer.from(await (await get(inline, 200)).arrayBuffer())).toEqual(bytes);
+      } finally {
+        clock.mockRestore();
+      }
+
+      const disconnect = new AbortController();
+      let startCleanup!: () => void;
+      let releaseCleanup!: () => void;
+      const cleaning = new Promise<void>(resolve => { startCleanup = resolve; });
+      const finishCleanup = new Promise<void>(resolve => { releaseCleanup = resolve; });
+      withArtifactRead.mockImplementationOnce(async (_candidate, signal, consume) => {
+        async function* interruptedChunks() {
+          const aborted = new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+          yield bytes;
+          await aborted;
+          signal.throwIfAborted();
+        }
+        try {
+          await consume({ mediaType: 'image/png', byteLength: 2 * bytes.length, chunks: interruptedChunks(), signal });
+        } finally {
+          startCleanup();
+          await finishCleanup;
+        }
+      });
+      try {
+        const response = await fetch(inline, { signal: disconnect.signal });
+        expect(response.status).toBe(200);
+        const reader = response.body?.getReader();
+        if (!reader) throw new Error('Expected a streaming Artifact response.');
+        expect(Buffer.from((await reader.read()).value ?? [])).toEqual(bytes);
+        disconnect.abort();
+        await cleaning;
+      } finally {
+        disconnect.abort();
+        releaseCleanup();
+      }
+      await vi.waitFor(async () => {
+        const response = await fetch(inline);
+        const received = Buffer.from(await response.arrayBuffer());
+        expect(response.status).toBe(200);
+        expect(received).toEqual(bytes);
+      });
+
+      let opening!: () => void;
+      let finishClose!: () => void;
+      const opened = new Promise<void>(resolve => { opening = resolve; });
+      const closed = new Promise<void>(resolve => { finishClose = resolve; });
+      withArtifactRead.mockImplementationOnce(async (_candidate, signal) => {
+        const aborted = new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+        opening();
+        await aborted;
+        await closed;
+        signal.throwIfAborted();
+      });
+      const blockedRead = get(inline, 404);
+      await opened;
+      let stopped = false;
+      const stop = channel.stop().then(() => { stopped = true; });
+      try {
+        expect(await (await blockedRead).text()).toBe('Not found');
+        expect(stopped).toBe(false);
+      } finally {
+        finishClose();
+        await stop;
+      }
+    });
+
     it('creates and re-subscribes a Pending Session before its first run', async () => {
       const sessionId = '123e4567-e89b-42d3-a456-426614174000';
       const createSession = vi.fn(async () => ({

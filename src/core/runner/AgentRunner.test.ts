@@ -1267,7 +1267,9 @@ describe('AgentRunner', () => {
       });
     });
 
-    it('recovers persisted async executions without replay or duplicate Host completion', async () => {
+    it.each(['text', 'artifact'] as const)('recovers persisted %s executions without replay or duplicate Host completion', async (kind) => {
+      const store = new AttachmentStore(agentHome);
+      if (kind === 'artifact') sessionManager = new SessionManager(agentHome, { attachmentStore: store });
       await sessionManager.appendMessage(MAIN_SESSION_ID, {
         turnId: 'interrupted-turn',
         role: 'user',
@@ -1293,11 +1295,25 @@ describe('AgentRunner', () => {
         executionId: 'execution-recovery-2',
         toolName: 'second_tool',
       });
-      await sessionManager.appendToolExecutionTerminal(MAIN_SESSION_ID, {
+      const terminal = {
         executionId: 'execution-recovery-1',
-        outcome: 'success',
+        outcome: 'success' as const,
         content: 'persisted result',
-      });
+      };
+      const artifact = kind === 'artifact'
+        ? await store.withNewSnapshot(Buffer.from(TINY_PNG, 'base64'), {
+            mediaType: 'image/png', dimensions: { width: 1, height: 1 },
+          }, async reference => {
+            await sessionManager.settleToolExecutionTerminal(MAIN_SESSION_ID, terminal, reference);
+            return reference;
+          })
+        : undefined;
+      if (!artifact) await sessionManager.appendToolExecutionTerminal(MAIN_SESSION_ID, terminal);
+      expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).some(record => record.type === 'host_task_completion'))
+        .toBe(false);
+      await sessionManager.close();
+      sessionManager = new SessionManager(agentHome, { attachmentStore: store });
+      await sessionManager.initialize();
 
       const requests: ModelInvocationRequest['messages'][] = [];
       const llmClient: ModelInvocationPort = {
@@ -1314,7 +1330,7 @@ describe('AgentRunner', () => {
         async chat() { throw new Error('Not used'); },
       };
       const toolExecutor = vi.fn(async () => ({ content: 'must not run' }));
-      const runner = new AgentRunner({ llmClient, sessionManager, toolExecutor });
+      const runner = new AgentRunner({ llmClient, sessionManager, toolExecutor, attachmentReader: store });
 
       await runner.run({
         sessionId: MAIN_SESSION_ID,
@@ -1377,6 +1393,15 @@ describe('AgentRunner', () => {
         origin: 'host',
         content: expect.stringContaining('persisted result'),
       }));
+      if (artifact) {
+        expect(lifecycle).toContainEqual(expect.objectContaining({
+          type: 'tool_execution_terminal', ...terminal, artifact,
+        }));
+        expect(JSON.stringify(lifecycle.filter(record => record.type === 'host_task_completion')))
+          .not.toContain(artifact.attachmentId);
+        expect(JSON.stringify(requests)).not.toContain(artifact.attachmentId);
+        expect(JSON.stringify(requests)).not.toContain(TINY_PNG);
+      }
     });
 
     it('repairs a max-call Tool exchange with unavailable results and never executes it', async () => {

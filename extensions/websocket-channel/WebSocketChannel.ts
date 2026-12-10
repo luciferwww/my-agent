@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { createServer, type Server as HttpServer } from 'node:http';
+import { createServer, type Server as HttpServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 import {
   ChannelOperationError,
@@ -40,6 +42,16 @@ const CLOSE_CODE_SUPERSEDED = 1000;
 const CLOSE_CODE_MAX_CLIENTS = 1008;
 const CLIENT_PATH_TOKEN = '__MY_AGENT_WEBSOCKET_PATH__';
 const MAX_CONCURRENT_ATTACHMENT_READS = 4;
+const ARTIFACT_PATH = '/_my_agent/artifact';
+const ARTIFACT_TRANSFER_MS = 30_000;
+const MAX_ARTIFACT_READS = 4;
+const ARTIFACT_HEADERS = {
+  'cache-control': 'no-store',
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+};
+
+type ArtifactQuery = Parameters<NonNullable<ChannelRuntimeCapabilities['sessionObservation']['withArtifactRead']>>[0];
 
 type ChannelErrorCode =
   | 'INVALID_JSON'
@@ -206,6 +218,7 @@ export class WebSocketChannel implements Channel {
 
   private readonly clients = new Map<string, WebSocket>();
   private readonly attachmentReads = new Set<WebSocket>();
+  private readonly artifactReads = new Map<AbortController, Promise<void>>();
   private readonly sessions = new Map<string, Set<string>>();
   private readonly clientSessions = new Map<string, Set<string>>();
   private readonly socketClientIds = new WeakMap<WebSocket, string>();
@@ -319,7 +332,18 @@ export class WebSocketChannel implements Channel {
     }
 
     const httpServer = createServer((request, response) => {
-      const requestPath = new URL(request.url ?? '/', 'http://localhost').pathname;
+      const url = new URL(request.url ?? '/', 'http://localhost');
+      const requestPath = url.pathname;
+      if (requestPath === ARTIFACT_PATH) {
+        const sessionId = url.searchParams.get('sessionId');
+        const entryId = url.searchParams.get('entryId');
+        const attachmentId = url.searchParams.get('attachmentId');
+        const query = request.method === 'GET' && sessionId && entryId && attachmentId
+          && [sessionId, entryId, attachmentId].every(id => /^[A-Za-z0-9_-]{1,128}$/u.test(id))
+          ? { sessionId, entryId, attachmentId } : undefined;
+        this.handleArtifactGet(query, url.searchParams.get('download') === '1', response);
+        return;
+      }
       const resource = clientsByPath.get(requestPath);
       if (resource === undefined || (request.method !== 'GET' && request.method !== 'HEAD')) {
         response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
@@ -433,6 +457,8 @@ export class WebSocketChannel implements Channel {
   async stop(): Promise<void> {
     if (this.stopRequested) return;
     this.stopRequested = true;
+    const artifactReads = [...this.artifactReads];
+    for (const [abort] of artifactReads) abort.abort();
     this.unsubscribePermissionModeChanged?.();
     this.unsubscribePermissionModeChanged = undefined;
     if (!this.server || !this.httpServer) {
@@ -468,6 +494,7 @@ export class WebSocketChannel implements Channel {
           });
         });
       }
+      await Promise.all(artifactReads.map(([, done]) => done));
       this.settleCompletion({ outcome: 'closed', reason: 'stopped' });
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error));
@@ -1116,6 +1143,59 @@ export class WebSocketChannel implements Channel {
     } finally {
       this.attachmentReads.delete(socket);
     }
+  }
+
+  private handleArtifactGet(query: ArtifactQuery | undefined, download: boolean, response: ServerResponse): void {
+    const capability = this.runtimeCapabilities?.sessionObservation;
+    const withRead = capability?.withArtifactRead?.bind(capability);
+    const notFound = () => {
+      if (response.headersSent || response.destroyed || response.writableEnded) return;
+      response.writeHead(404, { ...ARTIFACT_HEADERS, 'content-type': 'text/plain; charset=utf-8' });
+      response.end('Not found');
+    };
+    if (!query || !withRead || this.stopRequested || this.artifactReads.size >= MAX_ARTIFACT_READS) {
+      notFound();
+      return;
+    }
+    const abort = new AbortController();
+    const onClose = () => { if (!response.writableFinished) abort.abort(); };
+    response.once('close', onClose);
+    const timer = setTimeout(() => abort.abort(), ARTIFACT_TRANSFER_MS);
+    const onAbort = () => {
+      if (response.headersSent) response.destroy();
+      else notFound();
+    };
+    abort.signal.addEventListener('abort', onAbort, { once: true });
+
+    const done = (async () => {
+      try {
+        await withRead(query, abort.signal, async ({ mediaType, byteLength, chunks, signal }) => {
+          if (signal.aborted || response.destroyed) return;
+          const extension = mediaType === 'image/jpeg' ? 'jpg' : mediaType.slice('image/'.length);
+          const disposition = download ? 'attachment' : 'inline';
+          response.writeHead(200, {
+            ...ARTIFACT_HEADERS,
+            'content-type': mediaType,
+            'content-length': byteLength,
+            'content-disposition': `${disposition}; filename="artifact.${extension}"`,
+          });
+          await pipeline(Readable.from(chunks), response, { signal });
+        });
+        notFound();
+      } catch (error) {
+        if (!abort.signal.aborted && !(error instanceof ChannelOperationError && error.code === 'ATTACHMENT_UNAVAILABLE')) {
+          this.logger.warn('Artifact HTTP read failed', { channelId: this.id });
+        }
+        if (response.headersSent && !response.writableFinished) response.destroy();
+        else notFound();
+      }
+    })().finally(() => {
+      clearTimeout(timer);
+      response.off('close', onClose);
+      abort.signal.removeEventListener('abort', onAbort);
+      this.artifactReads.delete(abort);
+    });
+    this.artifactReads.set(abort, done);
   }
 
   private async handleSessionApprovalsRequest(

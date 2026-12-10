@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AttachmentStore, createAttachmentId } from '../media/attachment-store.js';
+import { ATTACHMENT_RAW_MAX_BYTES } from '../media/constants.js';
 import { SessionError } from './errors.js';
 import { withFileLock } from './lock.js';
 import { SessionManager } from './SessionManager.js';
@@ -49,6 +50,107 @@ describe('SessionManager lifecycle persistence', () => {
     await manager.createTransientSubagentTranscript(input);
     return input.sessionId;
   }
+
+  it('prepares the same work directory repeatedly for a persisted root, but not for a Child or deleted root', async () => {
+    const root = await materialize();
+    const child = await createChild();
+    const signal = new AbortController().signal;
+    const files = join(await realpath(agentHome), 'work', root, 'files');
+
+    const [first, second] = await Promise.all([
+      manager.prepareSessionWorkDirectory(root, signal),
+      manager.prepareSessionWorkDirectory(root, signal),
+    ]);
+    expect(first).toBe(files);
+    expect(second).toBe(first);
+    await expect(readdir(files)).resolves.toEqual([]);
+    await expect(manager.prepareSessionWorkDirectory(child, signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+    await manager.deleteSession(root);
+    await expect(manager.prepareSessionWorkDirectory(root, signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+  });
+
+  it('rejects a linked work directory', async () => {
+    const root = await materialize();
+    const rootWork = join(agentHome, 'work', root);
+    const outside = join(agentHome, 'outside');
+    await mkdir(rootWork, { recursive: true });
+    await mkdir(outside);
+    await symlink(outside, join(rootWork, 'files'), process.platform === 'win32' ? 'junction' : 'dir');
+
+    await expect(manager.prepareSessionWorkDirectory(root, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'SESSION_PERSISTENCE_FAILED' });
+  });
+
+  it.skipIf(process.platform !== 'win32')('reads bounded Session bytes without following directory links', async () => {
+    const sessionId = await materialize();
+    const signal = new AbortController().signal;
+    const work = join(agentHome, 'work', sessionId);
+    const files = join(work, 'files');
+    const sibling = join(agentHome, 'sibling');
+    const source = join(files, 'fixture.bin');
+    await mkdir(files, { recursive: true });
+    await mkdir(sibling);
+    await writeFile(join(sibling, 'fixture.bin'), 'other');
+    await symlink(sibling, join(files, 'alias'), 'junction');
+    const bytes = Buffer.alloc(ATTACHMENT_RAW_MAX_BYTES, 17);
+    await writeFile(source, bytes);
+    expect((await manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).equals(bytes)).toBe(true);
+    await expect(manager.readSessionWorkFile(sessionId, 'alias\\fixture.bin', signal)).rejects.toThrow('open rejected');
+    await expect(manager.readSessionWorkFile(sessionId, '..\\fixture.bin', signal)).rejects.toThrow('relative path');
+    await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', AbortSignal.abort())).rejects.toThrow();
+    await writeFile(source, Buffer.alloc(ATTACHMENT_RAW_MAX_BYTES + 1));
+    await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).rejects.toThrow('byte limit');
+    await rename(files, join(work, 'old-files'));
+    await symlink(sibling, files, 'junction');
+    await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).rejects.toThrow('open rejected');
+    await manager.deleteSession(sessionId);
+    await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+  });
+
+  it('reclaims only orphaned work directories after the owning execution tree settles', async () => {
+    const signal = new AbortController().signal;
+    await expect(manager.sweepOrphanedWorkDirectories(signal, () => false)).resolves.toBeUndefined();
+    const active = await materialize();
+    const retained = await materialize();
+    const child = await createChild();
+    const workDir = join(agentHome, 'work');
+    const files = join(workDir, active, 'files');
+    const marker = join(files, 'result.txt');
+    const childWork = join(workDir, child, 'files');
+    const linkId = randomUUID();
+    const link = join(workDir, linkId);
+    const other = join(workDir, 'not-a-session-id');
+    await mkdir(files, { recursive: true });
+    await writeFile(marker, 'result');
+    await mkdir(childWork, { recursive: true });
+    await mkdir(join(workDir, retained));
+    await mkdir(other);
+    await symlink(other, link, 'junction');
+    await manager.deleteSession(active);
+    await manager.retainTransientSubagentTranscript(child, 'ok');
+    now = 250 + 24 * 60 * 60 * 1000;
+
+    await manager.sweepExpiredSubagentTranscripts(signal);
+    await manager.sweepOrphanedWorkDirectories(signal, sessionId => sessionId === active);
+    expect(await readFile(marker, 'utf8')).toBe('result');
+    await expect(access(childWork)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    await manager.sweepOrphanedWorkDirectories(signal, () => false);
+    expect((await readdir(workDir)).sort()).toEqual([retained, 'not-a-session-id', linkId].sort());
+  });
+
+  it.each(['missing', 'invalid'])('keeps orphaned work when the index is %s', async (state) => {
+    const work = join(agentHome, 'work', randomUUID());
+    await mkdir(work, { recursive: true });
+    if (state === 'invalid') {
+      await materialize();
+      await writeFile(join(agentHome, 'sessions', 'sessions.json'), '{');
+    }
+
+    await expect(manager.sweepOrphanedWorkDirectories(new AbortController().signal, () => false))
+      .rejects.toMatchObject({ code: state === 'invalid' ? 'SESSION_DATA_INVALID' : 'ENOENT' });
+    await expect(access(work)).resolves.toBeUndefined();
+  });
 
   it('preserves a Subagent file, cache and expiry when deletion cannot commit', async () => {
     const sessionId = await createChild();

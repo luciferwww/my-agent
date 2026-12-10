@@ -71,6 +71,7 @@ import {
   processRegistry,
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
+import { createPublishImageTool, PUBLISH_IMAGE } from '../session/publish-image.js';
 import type { ActiveParentTurn } from '../subagent-orchestration.js';
 import type { MessageRouteContext } from '../scheduling/queue-types.js';
 import { classifyRuntimeError } from '../errors.js';
@@ -95,6 +96,7 @@ export interface RuntimeApplicationKernel {
   querySessionsNeedingAbort(): string[];
   abortTurn(sessionId: string): { aborted: boolean; dropped: number };
   blockingTurnIds(generation: number): readonly string[];
+  hasActiveExecutionTree(sessionId: string): boolean;
   abortGeneration(generation: number): readonly string[];
   channelBindingsForTurn(turnId: string): readonly ChannelRuntimeBinding[] | undefined;
   presentationRouteForEvent(event: AgentEvent): ChannelEventRouting | undefined;
@@ -338,6 +340,12 @@ export async function buildRuntimeHandle(
           const { application } = kernel;
           return invokeSessionCapability(() => application.readSessionAttachment(query));
         },
+        withArtifactRead(query: import('../../core/channel/types.js').SessionAttachmentReadQuery, signal: AbortSignal,
+          consume: (read: import('../../core/channel/types.js').SessionArtifactRead) => Promise<void>) {
+          if (!kernel) throw new Error('Runtime Session observation capability is not ready.');
+          const { application } = kernel;
+          return invokeSessionCapability(() => application.withSessionArtifactRead(query, signal, consume));
+        },
       }),
     }),
   });
@@ -519,6 +527,12 @@ export async function buildRuntimeHandle(
       const { attachmentStore, sessionManager } = bootstrap.resources;
       const signal = maintenanceAbort.signal;
       maintenancePass = sessionManager.sweepExpiredSubagentTranscripts(signal)
+        .then(() => sessionManager.sweepOrphanedWorkDirectories(
+          signal,
+          (sessionId) => kernel!.hasActiveExecutionTree(sessionId),
+        ).catch(error => {
+          if (!signal.aborted) log.warn('Session work directory maintenance failed', { error: messageOf(error) });
+        }))
         .then(() => attachmentStore.sweep(
           signal,
           (retain, scanSignal) => sessionManager.collectRetainedAttachments(retain, scanSignal),
@@ -785,6 +799,9 @@ async function assembleLoadedRuntimeUnits(params: {
     execEnabled: true,
     processEnabled: true,
     sandbox: resolveSandboxConfig(resources.appConfig.agents.sandbox),
+    ...(process.platform === 'win32' && resources.appConfig.agents.sandbox?.enabled !== true
+      ? { publishImage: createPublishImageTool(resources.sessionManager, params.activeParentTurns) }
+      : {}),
   };
   const loadedUnits: LoadedRuntimeUnit[] = [
     ...(builtinProviderConfig
@@ -804,7 +821,7 @@ async function assembleLoadedRuntimeUnits(params: {
     agentHome: options.agentHome,
     resolveToolPolicy: (profile, canSpawn) => {
       return createApplicationToolPolicy({
-        deny: [...profile.tools?.deny ?? [], ...canSpawn ? [] : ['task']],
+        deny: [...profile.tools?.deny ?? [], PUBLISH_IMAGE, ...canSpawn ? [] : ['task']],
       });
     },
   });
@@ -906,6 +923,7 @@ function createRuntimeDependencies(
           sandbox: options.sandbox,
           filesystemPlan,
           dependencyReads,
+          publishImage: options.publishImage,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),
       ]);

@@ -7,7 +7,7 @@ export type {
   ToolExecutionTerminalInput,
   HostTaskCompletionInput,
 } from './SessionManager.js';
-export { SessionError } from './errors.js';
+export { SessionError, SessionWorkDirectoryError } from './errors.js';
 export type { SessionErrorCode } from './errors.js';
 export { deriveInitialSessionTitle } from './title.js';
 

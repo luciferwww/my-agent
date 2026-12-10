@@ -313,6 +313,13 @@ may run elsewhere and connect to the endpoint directly. Authentication, TLS,
 Origin/Host policy, and public-network hardening are deliberately outside this
 Channel and belong to the operational proxy/gateway boundary.
 
+Published image previews and downloads use the same listener via
+`GET /_my_agent/artifact?sessionId=...&entryId=...&attachmentId=...`.
+`download=1` switches the response to attachment disposition. The route uses
+Runtime to stream the exact snapshot referenced by a committed result, without
+a WebSocket handshake or an expiring grant. It does not accept local paths or
+serve upload objects. Its transfer deadline is not a link lifetime.
+
 ### 7.1 Protocol and routing
 
 After `hello`, WebSocket accepts Session creation and management, explicit

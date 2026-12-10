@@ -51,6 +51,7 @@ export interface SystemPromptBuildParams {
   contextFiles?: ContextFile[];
   /** Agent Home absolute path rendered in every mode except `'none'`. */
   agentHome?: string;
+  artifactWorkDirectory?: string;
   /** Injected by prompt-factory only in full mode when subagents are enabled. */
   availableSubagents?: AvailableSubagentEntry[];
   availableSkills?: readonly SkillSummary[];
