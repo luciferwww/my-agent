@@ -172,6 +172,7 @@ function childSessionId(segment: ConversationSegment): string | undefined {
             v-if="segment.artifact && observingSessionId"
             :key="`${observingSessionId}:${segment.artifact.entryId}:${segment.artifact.attachmentId}`"
             :query="{ sessionId: observingSessionId, entryId: segment.artifact.entryId, attachmentId: segment.artifact.attachmentId }"
+            :media-type="segment.artifact.mediaType"
           />
           <section
             v-if="childSessionId(segment)"

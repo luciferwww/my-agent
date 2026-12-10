@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { ARTIFACT_IMAGE_PATH_PREFIX, artifactImageExtension } from '../../../websocket-constants.js';
 import type { AttachmentReadQuery } from '../client/attachment-reads';
 
-const props = defineProps<{ query: AttachmentReadQuery }>();
+const props = defineProps<{ query: AttachmentReadQuery; mediaType: string }>();
 const dialog = ref<HTMLDialogElement>();
 const preview = ref(false);
 const failed = ref(false);
-const url = computed(() => `/_my_agent/artifact?${new URLSearchParams({ ...props.query })}`);
+const url = computed(() => `${ARTIFACT_IMAGE_PATH_PREFIX}${artifactImageExtension(props.mediaType)}?${new URLSearchParams({ ...props.query })}`);
 
 function openPreview(): void {
   failed.value = false;

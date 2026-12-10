@@ -5,8 +5,8 @@ import ArtifactActions from './ArtifactActions.vue';
 
 it('previews and downloads the same committed image without requesting a temporary URL', async () => {
   const query = { sessionId: 'observer', entryId: 'local-copy', attachmentId: 'snapshot' };
-  const url = `/_my_agent/artifact?${new URLSearchParams(query)}`;
-  const app = createApp(ArtifactActions, { query });
+  const url = `/_my_agent/artifact/image.jpg?${new URLSearchParams(query)}`;
+  const app = createApp(ArtifactActions, { query, mediaType: 'image/jpeg' });
   const host = document.createElement('div');
   document.body.append(host);
   app.mount(host);

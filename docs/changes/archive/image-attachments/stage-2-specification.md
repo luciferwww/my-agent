@@ -126,7 +126,7 @@ The internal Session publication entry point takes already authorized, prepared 
 
 ### Stable HTTP address
 
-- `GET /_my_agent/artifact?sessionId=...&entryId=...&attachmentId=...` previews the published snapshot; `download=1` requests an attachment response. There is no WebSocket handshake, per-socket quota, temporary credential, or link expiry. Preserve the [existing Channel trust boundary](../../../architecture/channels.md); this personal-Agent feature adds no user permission system.
+- `GET /_my_agent/artifact/image.png?sessionId=...&entryId=...&attachmentId=...` previews a published PNG; the extension must match the stored image format. `download=1` requests an attachment response. There is no WebSocket handshake, per-socket quota, temporary credential, or link expiry. Preserve the [existing Channel trust boundary](../../../architecture/channels.md); this personal-Agent feature adds no user permission system.
 - The identifiers locate a committed successful terminal or Presentation copy and its exact snapshot. They cannot address uploads, arbitrary store IDs, or local paths. A branch switch changes which cards appear in History, not whether an existing URL works. If the addressed record is removed, its URL stops working; the route does not fall back to another Session or the source file. Responses retain `no-store`, `no-referrer`, and `nosniff`; no cross-origin reads are added.
 
 ### Stream ownership and shutdown

@@ -947,7 +947,7 @@ describe('WebSocketChannel', () => {
         expect(response.headers.get('x-content-type-options')).toBe('nosniff');
         return response;
       };
-      const inline = new URL(`/_my_agent/artifact?${new URLSearchParams(query)}`, base);
+      const inline = new URL(`/_my_agent/artifact/image.png?${new URLSearchParams(query)}`, base);
       const download = new URL(inline);
       download.searchParams.set('download', '1');
       for (const [url, disposition] of [[inline, 'inline'], [download, 'attachment'], [download, 'attachment']] as const) {
@@ -960,7 +960,12 @@ describe('WebSocketChannel', () => {
       const mismatch = new URL(inline);
       mismatch.searchParams.set('sessionId', 'wrong');
       const missing = new URL(inline.pathname, base);
-      for (const url of [missing, mismatch]) expect(await (await get(url, 404)).text()).toBe('Not found');
+      const wrongExtension = new URL(inline);
+      wrongExtension.pathname = '/_my_agent/artifact/image.jpg';
+      for (const url of [missing, mismatch, wrongExtension]) expect(await (await get(url, 404)).text()).toBe('Not found');
+      const oldUrl = new URL(inline);
+      oldUrl.pathname = '/_my_agent/artifact';
+      expect((await fetch(oldUrl)).status).toBe(404);
       const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
       try {
         expect(Buffer.from(await (await get(inline, 200)).arrayBuffer())).toEqual(bytes);

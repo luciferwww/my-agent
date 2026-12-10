@@ -36,13 +36,12 @@ import {
   loadBuiltClientResources,
 } from './client-assets.js';
 import type { WebSocketExtensionConfig } from './config.js';
-import { WS_MAX_PAYLOAD_BYTES } from './websocket-constants.js';
+import { ARTIFACT_IMAGE_PATH_PREFIX, artifactImageExtension, WS_MAX_PAYLOAD_BYTES } from './websocket-constants.js';
 
 const CLOSE_CODE_SUPERSEDED = 1000;
 const CLOSE_CODE_MAX_CLIENTS = 1008;
 const CLIENT_PATH_TOKEN = '__MY_AGENT_WEBSOCKET_PATH__';
 const MAX_CONCURRENT_ATTACHMENT_READS = 4;
-const ARTIFACT_PATH = '/_my_agent/artifact';
 const ARTIFACT_TRANSFER_MS = 30_000;
 const MAX_ARTIFACT_READS = 4;
 const ARTIFACT_HEADERS = {
@@ -334,14 +333,15 @@ export class WebSocketChannel implements Channel {
     const httpServer = createServer((request, response) => {
       const url = new URL(request.url ?? '/', 'http://localhost');
       const requestPath = url.pathname;
-      if (requestPath === ARTIFACT_PATH) {
+      if (requestPath.startsWith(ARTIFACT_IMAGE_PATH_PREFIX)) {
+        const extension = requestPath.slice(ARTIFACT_IMAGE_PATH_PREFIX.length);
         const sessionId = url.searchParams.get('sessionId');
         const entryId = url.searchParams.get('entryId');
         const attachmentId = url.searchParams.get('attachmentId');
-        const query = request.method === 'GET' && sessionId && entryId && attachmentId
+        const query = request.method === 'GET' && /^(png|jpg|webp|gif)$/u.test(extension) && sessionId && entryId && attachmentId
           && [sessionId, entryId, attachmentId].every(id => /^[A-Za-z0-9_-]{1,128}$/u.test(id))
           ? { sessionId, entryId, attachmentId } : undefined;
-        this.handleArtifactGet(query, url.searchParams.get('download') === '1', response);
+        this.handleArtifactGet(query, extension, url.searchParams.get('download') === '1', response);
         return;
       }
       const resource = clientsByPath.get(requestPath);
@@ -1145,7 +1145,7 @@ export class WebSocketChannel implements Channel {
     }
   }
 
-  private handleArtifactGet(query: ArtifactQuery | undefined, download: boolean, response: ServerResponse): void {
+  private handleArtifactGet(query: ArtifactQuery | undefined, extension: string, download: boolean, response: ServerResponse): void {
     const capability = this.runtimeCapabilities?.sessionObservation;
     const withRead = capability?.withArtifactRead?.bind(capability);
     const notFound = () => {
@@ -1170,8 +1170,7 @@ export class WebSocketChannel implements Channel {
     const done = (async () => {
       try {
         await withRead(query, abort.signal, async ({ mediaType, byteLength, chunks, signal }) => {
-          if (signal.aborted || response.destroyed) return;
-          const extension = mediaType === 'image/jpeg' ? 'jpg' : mediaType.slice('image/'.length);
+          if (signal.aborted || response.destroyed || extension !== artifactImageExtension(mediaType)) return;
           const disposition = download ? 'attachment' : 'inline';
           response.writeHead(200, {
             ...ARTIFACT_HEADERS,

@@ -314,7 +314,8 @@ Origin/Host policy, and public-network hardening are deliberately outside this
 Channel and belong to the operational proxy/gateway boundary.
 
 Published image previews and downloads use the same listener via
-`GET /_my_agent/artifact?sessionId=...&entryId=...&attachmentId=...`.
+`GET /_my_agent/artifact/image.png?sessionId=...&entryId=...&attachmentId=...`
+(the extension must match the stored image format).
 `download=1` switches the response to attachment disposition. The route uses
 Runtime to stream the exact snapshot referenced by a committed result, without
 a WebSocket handshake or an expiring grant. It does not accept local paths or

@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createSSRApp, type Component } from 'vue';
 import { compileScript, parse } from 'vue/compiler-sfc';
 import { renderToString } from 'vue/server-renderer';
+import * as websocketConstants from '../../../websocket-constants.js';
 import * as conversation from '../client/conversation';
 import type { ConversationItem, PendingApproval } from '../client/conversation';
 import { buildHistoryItems, mergeRealtimeWithHistory } from '../client/history';
@@ -43,6 +44,7 @@ async function loadComponent(path: string): Promise<Component> {
       if (specifier === '../client/conversation') return conversation;
       if (specifier === '../client/markdown') return markdown;
       if (specifier === '../client/tool-presentation') return toolPresentation;
+      if (specifier === '../../../websocket-constants.js') return websocketConstants;
       if (specifier === './MessageItem.vue') return { default: MessageItem };
       if (specifier === './HistoryAttachment.vue') return { default: HistoryAttachment };
       if (specifier === './ArtifactActions.vue') return { default: ArtifactActions };
@@ -99,7 +101,7 @@ it('shows a read-only Artifact summary from History without replacing the live t
   expect(html).toContain('1.0 KB');
   expect(html).toContain('Live result text');
   expect(html).not.toContain('<img');
-  expect(html).toContain('href="/_my_agent/artifact?sessionId=root&amp;entryId=local-terminal&amp;attachmentId=snapshot-id&amp;download=1"');
+  expect(html).toContain('href="/_my_agent/artifact/image.png?sessionId=root&amp;entryId=local-terminal&amp;attachmentId=snapshot-id&amp;download=1"');
 
   const refreshed = buildHistoryItems([{ ...record, content: [tool] }]);
   expect(await renderConversation(mergeRealtimeWithHistory(refreshed, live))).not.toContain('Image artifact');
