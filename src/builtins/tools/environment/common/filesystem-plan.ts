@@ -1,11 +1,13 @@
 import { resolve } from 'node:path';
 
-import { assertDirectoryBinding, type DirectoryBinding } from '../../../../platform/filesystem/directory-binding.js';
+import type { ToolExecutionContext } from '../../../../core/tools/types.js';
+import { assertDirectoryBinding, bindDirectory, type DirectoryBinding } from '../../../../platform/filesystem/directory-binding.js';
 import type { SandboxConfig } from '../process/sandbox/config.js';
 import { canonicalPath, containsPath } from './filesystem-policy.js';
 
 export type FilesystemGrantSource =
   | 'dependency'
+  | 'host-path'
   | 'configured-read'
   | 'configured-write'
   | 'session-files';
@@ -22,6 +24,8 @@ export interface FilesystemPlan {
   readonly grants: readonly FilesystemGrant[];
   readonly denied: readonly string[];
 }
+
+export type ResolveFilesystemPlan = (context: ToolExecutionContext) => Promise<FilesystemPlan | undefined>;
 
 interface MutableGrant {
   readonly root: string;
@@ -48,8 +52,9 @@ export async function canGrantSessionFiles(plan: FilesystemPlan, directory: stri
 }
 
 export async function withSessionFilesGrant(
-  plan: FilesystemPlan, binding: DirectoryBinding,
+  plan: FilesystemPlan, directory: string,
 ): Promise<FilesystemPlan | undefined> {
+  const binding = await bindDirectory(directory);
   if (!await canGrantSessionFiles(plan, binding.path)) return undefined;
   await assertDirectoryBinding(binding);
   const grant: FilesystemGrant = Object.freeze({
@@ -61,6 +66,7 @@ export async function withSessionFilesGrant(
 export function createFilesystemPlan(
   config: SandboxConfig | undefined,
   dependencyReads: readonly string[] = [],
+  hostPathReads: readonly string[] = [],
 ): FilesystemPlan | undefined {
   if (!config?.enabled) return undefined;
 
@@ -79,6 +85,7 @@ export function createFilesystemPlan(
   }
 
   for (const root of dependencyReads) add(root, 'read', 'dependency');
+  for (const root of hostPathReads) add(root, 'read', 'host-path');
   for (const root of config.read) add(root, 'read', 'configured-read');
   for (const root of config.write) add(root, 'write', 'configured-write');
 

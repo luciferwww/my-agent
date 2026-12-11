@@ -63,6 +63,7 @@ import { createMemoryToolsContribution } from '../../builtins/tools/memory/index
 import { createTaskToolContribution } from '../../builtins/tools/task/index.js';
 import { createSkillToolContribution } from '../../builtins/tools/skill/index.js';
 import { discoverSkills } from '../../core/skills/index.js';
+import { getWindowsPathReads } from '../../builtins/tools/environment/process/sandbox/dependencies.js';
 import {
   createEnvironmentContribution,
   createFilesystemPlan,
@@ -371,10 +372,13 @@ export async function buildRuntimeHandle(
     const activeParentTurns = new Map<string, ActiveParentTurn>();
     const routeContextByTurn = new Map<string, MessageRouteContext>();
     const sandbox = resolveSandboxConfig(bootstrap.resources.appConfig.agents.sandbox);
-    const dependencyReads = sandbox.enabled ? await getSandboxDependencyReads() : undefined;
+    const [dependencyReads, hostPathReads] = await Promise.all([
+      sandbox.enabled ? getSandboxDependencyReads() : undefined,
+      getWindowsPathReads(process.env.PATH, options.agentHome, sandbox),
+    ]);
     const resources = {
       ...bootstrap.resources,
-      filesystemPlan: createFilesystemPlan(sandbox, dependencyReads),
+      filesystemPlan: createFilesystemPlan(sandbox, dependencyReads, hostPathReads),
     };
     let agentPolicies!: AgentPolicyState;
     const assembly = await assembleLoadedRuntimeUnits({
@@ -805,22 +809,26 @@ async function assembleLoadedRuntimeUnits(params: {
 }): Promise<readonly LoadedRuntimeUnit[]> {
   const { options, resources, dependencies } = params;
   const builtinProviderConfig = resources.appConfig.llm.builtin;
+  const filesystemPlan = resources.filesystemPlan;
   const toolOptions: RuntimeBuiltinToolOptions = {
     agentHome: options.agentHome,
     webFetchEnabled: true,
     execEnabled: true,
     processEnabled: true,
     sandbox: params.sandbox,
-    filesystemPlan: resources.filesystemPlan,
+    filesystemPlan,
     dependencyReads: params.dependencyReads,
     ...((process.platform === 'win32' || process.platform === 'linux')
-      && resources.appConfig.agents.sandbox?.enabled === true
+      && filesystemPlan
       ? {
-          async resolveSessionFilesDirectory(context) {
+          async resolveFilesystemPlan(context) {
+            context.signal.throwIfAborted();
             const turn = params.activeParentTurns.get(context.turnId);
             if (!turn || turn.depth !== 0 || context.subagentDepth !== 0
               || turn.sessionId !== context.sessionId || turn.signal !== getToolTurnAuthority(context)) return undefined;
-            return turn.sessionFilesDirectory;
+            const effective = await turn.resolveFilesystemPlan?.();
+            context.signal.throwIfAborted();
+            return effective === filesystemPlan ? undefined : effective;
           },
         }
       : {}),
@@ -878,6 +886,7 @@ async function assembleLoadedRuntimeUnits(params: {
         evaluator, approval: parent.approvalCapability,
         canRequestApproval: () => parent.canRequestToolApproval?.() ?? true,
         sessionManager: resources.sessionManager,
+        resolveFilesystemPlan: async () => resources.filesystemPlan,
       });
     },
     onEvent: params.onAgentEvent,
@@ -945,7 +954,7 @@ function createRuntimeDependencies(
           sandbox: options.sandbox,
           filesystemPlan,
           dependencyReads,
-          resolveSessionFilesDirectory: options.resolveSessionFilesDirectory,
+          resolveFilesystemPlan: options.resolveFilesystemPlan,
           publishImage: options.publishImage,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),

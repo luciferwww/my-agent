@@ -9,7 +9,7 @@ import type {
 } from '../core/model-invocation/index.js';
 import type { ModelReference } from '../core/model-resolution/index.js';
 import type { BuiltinLlmProviderConfig } from '../builtins/providers/builtin/index.js';
-import type { FilesystemPlan } from '../builtins/tools/environment/common/filesystem-plan.js';
+import type { FilesystemPlan, ResolveFilesystemPlan } from '../builtins/tools/environment/common/filesystem-plan.js';
 import type { MemoryManager } from '../core/memory/MemoryManager.js';
 import type { AttachmentStore } from '../core/media/attachment-store.js';
 import type { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
@@ -19,7 +19,7 @@ import type { ContextFile } from '../core/agent-context/types.js';
 import type { AgentDefinitionSnapshot } from '../core/agent-context/index.js';
 import type { AgentEvent, AgentRunner, AgentRunnerConfig } from '../core/runner/index.js';
 import type { RunnerConfig } from '../core/runner/config.js';
-import type { Tool, ToolExecutionContext } from '../core/tools/types.js';
+import type { Tool } from '../core/tools/types.js';
 import type { UserPromptBuilder } from '../core/prompt/UserPromptBuilder.js';
 import type {
   ExtensionAcquisitionOptions,
@@ -62,7 +62,7 @@ export interface RuntimeBuiltinToolOptions {
   readonly publishImage?: Tool;
   readonly filesystemPlan?: FilesystemPlan;
   readonly dependencyReads?: readonly string[];
-  readonly resolveSessionFilesDirectory?: (context: ToolExecutionContext) => Promise<string | undefined>;
+  readonly resolveFilesystemPlan?: ResolveFilesystemPlan;
   agentHome: string;
   webFetchEnabled?: boolean;
   execEnabled?: boolean;

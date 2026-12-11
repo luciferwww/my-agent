@@ -11,6 +11,7 @@ export interface BuildSystemPromptParamsInput {
   /** Agent Home absolute path injected by RuntimeApp for the prompt path section. */
   agentHome?: string;
   sessionFilesDirectory?: string | null;
+  hostTempDirectory?: string;
   /**
    * Entries for the `<available-subagents>` section (spec §11 Section 8).
    * RuntimeApp supplies them only when the `task` Tool is visible to the current Agent.
@@ -28,6 +29,7 @@ export function buildSystemPromptParams(
     toolNames: input.toolNames,
     agentHome: input.agentHome,
     sessionFilesDirectory: input.sessionFilesDirectory,
+    hostTempDirectory: input.hostTempDirectory,
     availableSubagents: input.availableSubagents,
     availableSkills: input.availableSkills,
   };

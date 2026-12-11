@@ -15,6 +15,10 @@ import {
 } from '../../core/tools/operation-authorization.js';
 import type { SessionManager } from '../../core/session/SessionManager.js';
 import { Logger } from '../../platform/logger/index.js';
+import type { FilesystemPlan } from '../../builtins/tools/environment/common/filesystem-plan.js';
+import {
+  createFilesystemPolicy, FilesystemPolicyDeniedError, pathIdentity,
+} from '../../builtins/tools/environment/common/filesystem-policy.js';
 
 const log = Logger.get('ToolAuthorization');
 
@@ -23,6 +27,7 @@ export function createToolAuthorizationPort(options: {
   readonly approval: CurrentCallApprovalCapability;
   readonly canRequestApproval: () => boolean;
   readonly sessionManager: Pick<SessionManager, 'appendToolAuthorizationRequest' | 'finalizeToolAuthorization'>;
+  readonly resolveFilesystemPlan?: () => Promise<FilesystemPlan | undefined>;
 }): ToolAuthorizationPort {
   return {
     evaluate: (call, signal) => options.evaluator.evaluate(call, signal),
@@ -93,6 +98,17 @@ export function createToolAuthorizationPort(options: {
         });
         scopeRecorded = true;
         checkCancellation();
+        const checkFilesystem = async () => {
+          if (!options.resolveFilesystemPlan || !snapshot.operations.some(operation =>
+            operation.action === 'read' || operation.action === 'write')) return;
+          try {
+            await assertFilesystemOperations(await options.resolveFilesystemPlan(), snapshot.operations);
+          } catch (error) {
+            if (!(error instanceof FilesystemPolicyDeniedError)) throw error;
+            throw new ToolAuthorizationError(requestId, 'policy_denied', error.message, { cause: error });
+          }
+          checkCancellation();
+        };
 
         for (;;) {
           const assessment = await new Promise<ToolAuthorizationAssessment>((resolve, reject) => {
@@ -102,8 +118,9 @@ export function createToolAuthorizationPort(options: {
               reject(new ToolAuthorizationError(requestId, result.code, result.message));
             };
             signal.addEventListener('abort', onAbort, { once: true });
-            Promise.resolve().then(() => {
+            Promise.resolve().then(async () => {
               checkCancellation();
+              await checkFilesystem();
               return options.evaluator.evaluate(bound, signal);
             }).then(result => {
               signal.removeEventListener('abort', onAbort);
@@ -147,6 +164,7 @@ export function createToolAuthorizationPort(options: {
           }, signal);
           checkCancellation();
           if (candidate.code === 'approved' && !assessment.isCurrent()) continue;
+          if (candidate.code === 'approved') await checkFilesystem();
           if (!await finish(candidate, candidate.code === 'approved' ? assessment.isCurrent : () => true)) continue;
           return release();
         }
@@ -183,6 +201,35 @@ export function createToolAuthorizationPort(options: {
       }
     },
   };
+}
+
+async function assertFilesystemOperations(plan: FilesystemPlan | undefined, operations: readonly ToolAuthorizationOperation[]) {
+  const policy = createFilesystemPolicy(plan);
+  if (!policy) return;
+  for (const operation of operations) {
+    if (operation.action === 'read') {
+      for (const target of operation.targets) await policy.assert(target.path, 'read');
+    } else if (operation.action === 'write') {
+      // Earlier deletions in the batch can replace a link with an ordinary entry.
+      const removed = new Set<string>();
+      const target = (path: string) => removed.has(pathIdentity(path)) ? 'entry' : 'follow';
+      for (const file of operation.files) {
+        if (file.operation === 'delete') {
+          await policy.assert(file.path, 'write', 'entry');
+          removed.add(pathIdentity(file.path));
+        } else if (file.operation === 'edit' && file.moveTo) {
+          await policy.assert(file.path, 'read', target(file.path));
+          await policy.assert(file.path, 'write', 'entry');
+          await policy.assertWrite(file.moveTo, target(file.moveTo));
+          removed.add(pathIdentity(file.path));
+        } else if (file.operation === 'create') {
+          await policy.assertWrite(file.path, target(file.path));
+        } else {
+          await policy.assert(file.path, 'write', target(file.path));
+        }
+      }
+    }
+  }
 }
 
 export function formatAuthorizationSummary(operations: readonly ToolAuthorizationOperation[]): string {

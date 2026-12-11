@@ -141,18 +141,18 @@ export class SystemPromptBuilder {
 
   private buildEnvironmentSection(lines: string[], params: SystemPromptBuildParams): void {
     const directory = params.sessionFilesDirectory;
-    if (!params.agentHome && directory === undefined) return;
+    if (!params.agentHome && directory === undefined && !params.hostTempDirectory) return;
     lines.push('# Environment');
     if (params.agentHome) lines.push(`Agent Home: ${params.agentHome}`);
     if (directory === null) {
       lines.push(
         'No managed session files directory is available for this turn.',
-        'If a file needs to be saved and the user has not specified another destination, explain that the session files directory is unavailable and ask where to save it. Do not fall back to Agent Home.',
+        'If a deliverable or a file that needs to be kept has no user-specified destination, explain that the session files directory is unavailable and ask where to save it. Do not fall back to Agent Home.',
       );
     } else if (directory !== undefined) {
       lines.push(
         `Write session files to: ${directory}`,
-        'Unless the user specifies another output location, use a built-in file tool with an absolute path inside this directory.',
+        'Unless the user specifies another output location, use a built-in file tool with an absolute path inside this directory for deliverables and files that need to be kept.',
         'The default exec working directory is Agent Home, not this directory. Using an explicit path or cwd does not change existing exec permissions.',
       );
       if (params.toolNames?.includes('publish_image')) {
@@ -160,6 +160,19 @@ export class SystemPromptBuilder {
       } else {
         lines.push('Image publishing is unavailable for this turn.');
       }
+    }
+    if (params.hostTempDirectory) {
+      lines.push(
+        `Host system temporary directory: ${params.hostTempDirectory}`,
+        'Use an absolute path there by default for temporary files that do not need to be kept, even if several tool calls need them. Only use this path with tools that can write to this host filesystem. Do not assume remote or separately sandboxed tools share this path. Clean up only the temporary files you created when they are no longer needed.',
+      );
+    }
+    if (params.toolNames?.includes('exec')) {
+      lines.push(
+        'For scratch files needed only within one exec call, use that command\'s temporary directory, not session files.',
+        'Resolve the path inside the same command: %TEMP% in Windows CMD, $env:TEMP in PowerShell, or ${TMPDIR:-/tmp} in a Linux shell. Do not substitute the host temp path.',
+        'Clean up scratch files you create, and do not rely on them being available in later calls.',
+      );
     }
     lines.push('');
   }

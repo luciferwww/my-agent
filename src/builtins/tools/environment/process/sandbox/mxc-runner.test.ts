@@ -1,9 +1,10 @@
-import { mkdtemp, stat, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, stat, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContainerRequest, PlatformSupport } from '@microsoft/mxc-sdk/v1';
+import { bindDirectory } from '../../../../../platform/filesystem/directory-binding.js';
 import { createMxcCommandRunner } from './mxc-runner.js';
 import { resolveSandboxConfig } from './config.js';
 import { getSandboxDependencyReads } from './dependencies.js';
@@ -248,6 +249,67 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     } finally {
       // This is a fake native driver, so no workload owns the retained fixture.
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32').each(['completed', 'dispose failed'] as const)(
+    'projects a leased Session directory and retains the lease until native disposal: %s',
+    async outcome => {
+      const home = await mkdtemp(join(tmpdir(), 'mxc-lease-'));
+      const files = join(home, 'work', 'session', 'files');
+      const test = fixture();
+      let temp: string | undefined;
+      try {
+        await mkdir(files, { recursive: true });
+        const binding = await bindDirectory(files);
+        const release = vi.fn(() => {
+          expect(test.native.dispose).toHaveBeenCalledOnce();
+        });
+        if (outcome === 'dispose failed') {
+          test.native.dispose.mockImplementation(() => { throw new Error('native disposal failed'); });
+        }
+        const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), home, async () => test.sdk);
+        const running = runner({
+          command: 'x', cwd: home, env: {},
+          acquireSessionFilesLease: async () => ({ binding, release }),
+        });
+        await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+        const writes = test.request()?.filesystem?.readwritePaths;
+        temp = writes?.[0];
+        expect(writes?.slice(1)).toEqual([binding.path]);
+        expect(release).not.toHaveBeenCalled();
+        test.native.standardOutput.write('{"type":"started","pid":123}\n');
+        await running.started;
+        test.finish();
+        expect((await running.completion).status).toBe(outcome === 'completed' ? 'completed' : 'failed');
+        expect(running.control.released).toBe(outcome === 'completed');
+        expect(release).toHaveBeenCalledTimes(outcome === 'completed' ? 1 : 0);
+      } finally {
+        if (temp) await rm(temp, { recursive: true, force: true });
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'win32')('does not project a lease below a configured read-only ancestor', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mxc-restricted-lease-'));
+    try {
+      const files = join(home, 'work', 'session', 'files');
+      await mkdir(files, { recursive: true });
+      const binding = await bindDirectory(files);
+      const release = vi.fn();
+      const test = fixture();
+      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true, read: [home] }), home, async () => test.sdk);
+      const running = runner({
+        command: 'x', cwd: home, env: {},
+        acquireSessionFilesLease: async () => ({ binding, release }),
+      });
+      expect(await running.completion).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('restricted') });
+      expect(test.sdk.spawn).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledOnce();
+      expect(running.control.released).toBe(true);
+    } finally {
+      await rm(home, { recursive: true, force: true });
     }
   });
 });

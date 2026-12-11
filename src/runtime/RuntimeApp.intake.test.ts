@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'fs/promises';
 import { unusedInvocationPort } from '../test-fixtures/provider.js';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { basename, join, resolve } from 'path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -160,6 +160,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       expect(requests[0].tools?.map(tool => tool.name)).not.toContain('publish_image');
       expect(requests[0].system).toContain('# Environment');
       expect(requests[0].system).not.toContain('publish_image');
+      expect(requests[0].system).toContain(`Host system temporary directory: ${resolve(tmpdir())}`);
       if (scenario === 'unavailable directory') {
         expect(requests[0].system).toContain('No managed session files directory is available');
         expect(requests[0].system).toContain('ask where to save it. Do not fall back to Agent Home.');
@@ -216,6 +217,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       await vi.waitFor(() => expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' })));
       expect(await readFile(own, 'utf8')).toBe(csv);
       expect(requests[0].system).toContain(`Write session files to: ${await realpath(ownerFiles)}`);
+      expect(requests[0].system).not.toContain('Host system temporary directory:');
       expect(requests[0].system).toContain('use a built-in file tool with an absolute path inside this directory');
       expect(requests[0].system).toContain('Using an explicit path or cwd does not change existing exec permissions.');
       expect(await readFile(other, 'utf8')).toBe('SIBLING_PRIVATE');
@@ -247,6 +249,46 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
         expect(forkResults).toContain(JSON.stringify(`Sandbox filesystem policy rejects ${action}: ${sourceOnly}`).slice(1, -1));
       }
       expect(forkResults).not.toContain('SOURCE_ONLY_PRIVATE');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('keeps scratch files out of Session files when Sandbox policy permits host temp writes', async () => {
+    const requests: ModelInvocationRequest[] = [];
+    const temp = resolve(tmpdir());
+    const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const scratch = join(temp, basename(agentHome), 'scratch.txt');
+    const csv = 'id,name\n1,Ada\n';
+    const { app, testChannel, agentEvents } = await buildApp(agentHome, {
+      useRealRunner: true,
+      sandboxFiles: {
+        config: { enabled: true, network: 'none', read: [], write: [temp], deny: [] },
+        calls,
+      },
+      beforeModelRequest: async request => {
+        if (requests.length === 0) {
+          expect(request.system).toContain(`Host system temporary directory: ${temp}`);
+          const output = request.system?.match(/^Write session files to: (.+)$/m)?.[1];
+          if (!output) throw new Error('Missing Session files directory in prompt.');
+          calls.push(
+            { name: 'write_file', input: { path: scratch, content: 'temporary data' } },
+            { name: 'write_file', input: { path: join(output, 'report.csv'), content: csv } },
+          );
+        }
+        requests.push(request);
+      },
+    });
+    try {
+      const { sessionId } = await app.application.createSession();
+      const message = 'Prepare temporary data and save the final CSV.';
+      processInboundMock.mockResolvedValue({ normalized: message, dropped: [] });
+      await testChannel.dispatch({ sessionId, message });
+      await vi.waitFor(() => expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' })));
+      const output = join(agentHome, 'work', sessionId, 'files');
+      expect(await readFile(scratch, 'utf8')).toBe('temporary data');
+      expect(await readFile(join(output, 'report.csv'), 'utf8')).toBe(csv);
+      expect(await readdir(output)).toEqual(['report.csv']);
     } finally {
       await app.close();
     }
@@ -1546,9 +1588,9 @@ async function buildApp(
         }) as unknown as AgentRunner,
     ...(options.omitPublishImage || options.sandboxFiles
       ? {
-          getBuiltinContributionUnits: ({ agentHome, sandbox, filesystemPlan, resolveSessionFilesDirectory }) => [
+          getBuiltinContributionUnits: ({ agentHome, sandbox, filesystemPlan, resolveFilesystemPlan }) => [
             createEnvironmentContribution({
-              agentHome, sandbox, filesystemPlan, resolveSessionFilesDirectory,
+              agentHome, sandbox, filesystemPlan, resolveFilesystemPlan,
               webFetchEnabled: false, processEnabled: false, execEnabled: false,
             }),
           ],

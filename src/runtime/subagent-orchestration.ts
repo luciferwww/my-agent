@@ -15,6 +15,7 @@ import type {
 import type { PreparedSubagentExecution, SubagentExecutor } from '../core/subagent/SubagentExecutor.js';
 import type { ResolvedModel } from '../core/model-resolution/index.js';
 import type { ToolAuthorizationPort } from '../core/tools/authorization.js';
+import type { FilesystemPlan } from '../builtins/tools/environment/common/filesystem-plan.js';
 import type { RootUserAuthorization } from './policy/smart-approval.js';
 import type { ContextFile } from '../core/agent-context/types.js';
 import { Logger } from '../platform/logger/index.js';
@@ -35,7 +36,7 @@ export interface ActiveParentTurn {
   readonly turnId: string;
   readonly signal: AbortSignal;
   readonly skills: readonly string[];
-  readonly sessionFilesDirectory?: string;
+  readonly resolveFilesystemPlan?: () => Promise<FilesystemPlan | undefined>;
   readonly artifactWorkDirectory?: string;
   readonly effectiveReference: ModelReference;
   readonly contextFiles: readonly ContextFile[];

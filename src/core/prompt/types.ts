@@ -53,6 +53,8 @@ export interface SystemPromptBuildParams {
   agentHome?: string;
   /** Prepared absolute path, null when unavailable, omitted for prompts outside root Chat Turns. */
   sessionFilesDirectory?: string | null;
+  /** Host system temp directory when host filesystem policy permits writing there. */
+  hostTempDirectory?: string;
   /** Injected by prompt-factory only in full mode when subagents are enabled. */
   availableSubagents?: AvailableSubagentEntry[];
   availableSkills?: readonly SkillSummary[];

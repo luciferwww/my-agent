@@ -143,6 +143,7 @@ export interface RunCommandOptions {
   timeoutMs?: number;
   detached?: boolean;
   signal?: AbortSignal;
+  acquireSessionFilesLease?: () => Promise<NativeSessionFilesLease | undefined>;
   onStdout?: (chunk: OutputChunk) => void;
   onStderr?: (chunk: OutputChunk) => void;
   onSpawn?: (pid: number) => void;
@@ -152,6 +153,11 @@ export interface RunCommandOptions {
     signal?: string | null;
     errorMessage?: string;
   }) => void;
+}
+
+export interface NativeSessionFilesLease {
+  readonly binding: DirectoryBinding;
+  release(): void;
 }
 
 export interface RunningCommand {
@@ -167,3 +173,4 @@ export interface CommandControl {
 }
 
 export type CommandRunner = (options: RunCommandOptions) => RunningCommand;
+import type { DirectoryBinding } from '../../../../platform/filesystem/directory-binding.js';

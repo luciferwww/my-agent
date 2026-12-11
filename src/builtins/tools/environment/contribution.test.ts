@@ -5,6 +5,7 @@ import {
   stageRegistryUnit,
 } from '../../../runtime/composition/registry-builder.js';
 import { createEnvironmentContribution } from './contribution.js';
+import { createFilesystemPlan, withSessionFilesGrant } from './common/filesystem-plan.js';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -128,10 +129,12 @@ describe('Environment Runtime Contribution', () => {
       await mkdir(restricted, { recursive: true });
       await writeFile(output, 'before');
       for (const read of [[], [join(files, '..')]]) {
+        const sandbox = resolveSandboxConfig({ enabled: true, read, deny: [restricted] });
+        const filesystemPlan = createFilesystemPlan(sandbox)!;
         const tools = toolProjection({
           agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
-          sandbox: resolveSandboxConfig({ enabled: true, read, deny: [restricted] }),
-          resolveSessionFilesDirectory: async () => files,
+          sandbox, filesystemPlan,
+          resolveFilesystemPlan: () => withSessionFilesGrant(filesystemPlan, files),
         });
         const write = tools.resolve('write_file')!;
         expect((await write.execute({ path: output, content: read.length === 0 ? 'after' : 'blocked' }, TEST_TOOL_CONTEXT)).outcome)

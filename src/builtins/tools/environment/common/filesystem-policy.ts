@@ -46,7 +46,14 @@ export function containsPath(root: string, target: string): boolean {
 export interface FilesystemPolicy {
   assert(path: string, access: Access, target?: 'follow' | 'entry'): Promise<void>;
   canRead(path: string): Promise<boolean>;
+  canWrite(path: string): Promise<boolean>;
   assertWrite(path: string, target?: 'follow' | 'entry'): Promise<void>;
+}
+
+export class FilesystemPolicyDeniedError extends Error {
+  constructor(path: string, access: Access) {
+    super(`Sandbox filesystem policy rejects ${access}: ${path}`);
+  }
 }
 
 export function createFilesystemPolicy(
@@ -78,13 +85,14 @@ export function createFilesystemPolicy(
   async function assert(path: string, access: Access, target: 'follow' | 'entry' = 'follow'): Promise<void> {
     const kind = await accessFor(path, target === 'entry');
     if (kind === 'deny' || (access === 'write' && kind !== 'write')) {
-      throw new Error(`Sandbox filesystem policy rejects ${access}: ${path}`);
+      throw new FilesystemPolicyDeniedError(path, access);
     }
   }
 
   return {
     assert,
     async canRead(path) { return await accessFor(path) !== 'deny'; },
+    async canWrite(path) { return await accessFor(path) === 'write'; },
     async assertWrite(path, target = 'follow') {
       await assert(path, 'write', target);
       let parent = dirname(await canonicalPath(path, target === 'follow'));

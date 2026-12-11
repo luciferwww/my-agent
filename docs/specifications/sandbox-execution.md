@@ -102,16 +102,26 @@ does not remove confinement, and Tool-name deny stays final.
 ### Host file-tool policy
 
 With Sandbox enabled, Runtime builds one immutable `FilesystemPlan` from
-explicit dependency reads plus configured read/write/deny. The host file-tool
+dependency reads plus configured read/write/deny and eligible Windows host
+`PATH` directories. The host file-tool
 `FilesystemPolicy` and `SandboxFsBridge` are derived from that plan, and the
 Exec adapter projects its MXC filesystem request from the same plan. Host
 tools perform admitted reads and writes through the bridge; an authored grant
-is not re-interpreted by a second allowlist. The plan contains only authored
-grants: explicit System32, Node, Bootstrap/manifest and selected Linux npm
+is not re-interpreted by a second allowlist. Explicit System32, Node,
+Bootstrap/manifest and selected Linux npm
 reads are dependency grants, not persisted user path lists. Native OS access
 and per-Exec TEMP remain backend runtime facts and are never added to the
 host-tool plan. Uncovered paths are denied. With Sandbox disabled, these tools
 and Exec use host permissions without a plan, policy, or bridge.
+
+On Windows, Runtime snapshots the host `PATH` when composing the Sandbox
+policy. Existing absolute directories on fixed local drives are candidates
+for read-only access. Drive roots, the user home and its ancestors, and paths
+overlapping Agent Home, host temp, or configured write or deny rules are not
+automatically granted; the checks use resolved targets. A command's own
+`env.PATH` cannot create filesystem grants. Configure any additional runtime
+dependencies under Sandbox Read and output destinations under Sandbox Write.
+Linux policy is unchanged.
 
 Directory rules cover descendants and new files; same canonical path uses
 deny > read > write, with most-specific child rules taking precedence.
@@ -127,13 +137,27 @@ mutations but are not a transaction or rollback. Realpath checks do not eliminat
 races or provide OS-level containment.
 
 On Windows and Linux, root Chat Turns use `work/<sessionId>/files` as the default
-destination for new files in both Sandbox modes. Runtime prepares it before building
+destination for deliverables and files that need to be kept in both Sandbox modes.
+For scratch files needed only within one `exec` call, the prompt recommends the
+command's own temporary directory instead. When tools are visible, the prompt
+reports the host system temp path if Sandbox is disabled or the existing
+filesystem policy allows writing there. It is the default for temporary files
+that do not need to be kept, even across multiple tool calls, but only for
+tools that can write to the same host filesystem. Remote or separately
+sandboxed tools may use different paths. The prompt asks the model to clean
+up its own temporary files. This adds neither a sandbox grant nor automatic cleanup to
+Session files. Runtime prepares the
+Session directory before building
 the system prompt. The prompt recommends an absolute path inside that directory
 only when preparation succeeds and a built-in writer is visible. With Sandbox
-enabled, the file policy must also allow the Session grant, which built-in file
-tools check per call. The grant does not override configured read-only or denied
-paths, does not apply to delegated Turns, and is never projected into the `exec`
-plan. The default `exec` working directory and existing permissions are unchanged.
+enabled, the file policy must also allow the Session grant. For each file-tool
+call, Runtime resolves the effective plan from the trusted Turn; the file-tool
+contribution and bridge consume that plan. Dynamic Approval checks declared read
+and write operations against the same effective policy regardless of tool origin,
+before asking for consent. Approval does not replace enforcement by the I/O
+backend. The grant does not override configured read-only or denied paths,
+does not apply to delegated Turns, and is never projected into the `exec` plan.
+The default `exec` working directory and existing permissions are unchanged.
 
 Tool approval no longer treats Home-external paths specially, including when
 Sandbox is off. Normal allow/deny, mandatory manual Exec approval and absence

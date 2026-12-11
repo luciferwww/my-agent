@@ -221,17 +221,40 @@ describe('SystemPromptBuilder', () => {
     const params = {
       agentHome: '/agent/home',
       sessionFilesDirectory: '/agent/home/work/session/files',
-      toolNames: ['publish_image'],
+      toolNames: ['publish_image', 'exec'],
     };
     for (const mode of ['full', 'minimal'] as const) {
       const prompt = builder.build({ ...params, mode });
       expect(prompt).toContain('# Environment\nAgent Home: /agent/home\nWrite session files to: /agent/home/work/session/files');
       expect(prompt).not.toMatch(/^# (Agent Home|Session files)$/m);
       expect(prompt).toContain('The default exec working directory is Agent Home, not this directory.');
-      expect(prompt).toContain('use a built-in file tool with an absolute path inside this directory');
+      expect(prompt).toContain('inside this directory for deliverables and files that need to be kept');
       expect(prompt).toContain('Using an explicit path or cwd does not change existing exec permissions.');
+      expect(prompt).toContain("For scratch files needed only within one exec call, use that command's temporary directory, not session files.");
+      expect(prompt).toContain('do not rely on them being available in later calls');
     }
     expect(builder.build({ ...params, mode: 'none' })).toBe('');
+  });
+
+  it('only gives scratch-file guidance when exec is visible, even without a session output directory', () => {
+    const builder = new SystemPromptBuilder();
+    const params = { agentHome: '/agent/home', sessionFilesDirectory: null };
+    expect(builder.build({ ...params, toolNames: ['write_file'] })).not.toContain('temporary directory');
+    const prompt = builder.build({ ...params, toolNames: ['exec'] });
+    expect(prompt).toContain('No managed session files directory is available');
+    expect(prompt).toContain("use that command's temporary directory");
+    expect(prompt).toContain('Resolve the path inside the same command: %TEMP% in Windows CMD, $env:TEMP in PowerShell, or ${TMPDIR:-/tmp} in a Linux shell.');
+  });
+
+  it('reports host temp for tools without assuming that they share the host filesystem', () => {
+    const prompt = new SystemPromptBuilder().build({
+      toolNames: ['export_data_to'],
+      hostTempDirectory: '/system/temp',
+    });
+    expect(prompt).toContain('Host system temporary directory: /system/temp');
+    expect(prompt).toContain('for temporary files that do not need to be kept, even if several tool calls need them');
+    expect(prompt).toContain('Do not assume remote or separately sandboxed tools share this path.');
+    expect(prompt).not.toContain('write_file');
   });
 
   // ── available-subagents (Section 8) ──────────────────────

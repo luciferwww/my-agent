@@ -1,10 +1,54 @@
-import { stat } from 'node:fs/promises';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Logger } from '../../../../../platform/logger/index.js';
+import { canonicalPath, containsPath, pathIdentity } from '../../common/filesystem-policy.js';
+import type { SandboxConfig } from './config.js';
+
+const log = Logger.get('SandboxDependencies');
 
 export const bootstrapPath = fileURLToPath(new URL(
   import.meta.url.endsWith('.ts') ? './bootstrap.ts' : './bootstrap.js', import.meta.url,
 ));
+
+export async function getWindowsPathReads(
+  hostPath: string | undefined, agentHome: string, config: SandboxConfig,
+): Promise<readonly string[]> {
+  if (process.platform !== 'win32' || !config.enabled || !hostPath) return [];
+  const { default: ffi } = await import('koffi');
+  const driveType = ffi.load('kernel32.dll').func('uint32_t __stdcall GetDriveTypeW(str16 path)');
+  const [userHome, ...excluded] = await Promise.all(
+    [homedir(), agentHome, tmpdir(), ...config.write, ...config.deny].map(path => canonicalPath(path)),
+  );
+  const reserved = excluded.map(pathIdentity);
+  const reads = new Map<string, string>();
+  const fixedDirectoryPath = (path: string) => /^[a-z]:\\/iu.test(path)
+    && win32.parse(path).root !== path && driveType(win32.parse(path).root) === 3;
+  for (const entry of hostPath.split(win32.delimiter)) {
+    const raw = entry.trim().replace(/^"([^"]+)"$/u, '$1');
+    if (!/^[a-z]:\\/iu.test(raw) || !fixedDirectoryPath(win32.normalize(raw))) continue;
+    let path: string;
+    try {
+      path = await realpath(raw);
+      if (!(await stat(path)).isDirectory()) continue;
+    } catch (error) {
+      if (error instanceof Error && 'code' in error) {
+        if (error.code === 'ENOENT' || error.code === 'ENOTDIR') continue;
+        if (error.code === 'EACCES' || error.code === 'EPERM') {
+          log.warn('Skipping inaccessible host PATH directory', { path: raw, code: error.code });
+          continue;
+        }
+      }
+      throw error;
+    }
+    if (!fixedDirectoryPath(path)) continue;
+    const key = pathIdentity(path);
+    if (containsPath(key, pathIdentity(userHome)) || reserved.some(root => containsPath(key, root) || containsPath(root, key))) continue;
+    reads.set(key, path);
+  }
+  return [...reads.values()];
+}
 
 export async function getSandboxDependencyReads(): Promise<readonly string[]> {
   const reads = [bootstrapPath, dirname(process.execPath)];

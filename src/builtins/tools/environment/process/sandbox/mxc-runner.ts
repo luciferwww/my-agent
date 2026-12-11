@@ -5,10 +5,11 @@ import type { Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1';
 import { Logger } from '../../../../../platform/logger/index.js';
-import type { CommandRunner, OutputChunk, RunCommandOptions } from '../exec-types.js';
+import type { CommandRunner, NativeSessionFilesLease, OutputChunk, RunCommandOptions } from '../exec-types.js';
+import { assertDirectoryBinding } from '../../../../../platform/filesystem/directory-binding.js';
 import { BOOTSTRAP_FRAME_BYTES, BOOTSTRAP_REQUEST_BYTES, ROOT_VARIABLE, validateCommandEnvironment } from './bootstrap.js';
 import type { SandboxConfig } from './config.js';
-import { createFilesystemPlan, filesystemPathKey, type FilesystemPlan } from '../../common/filesystem-plan.js';
+import { canGrantSessionFiles, createFilesystemPlan, filesystemPathKey, type FilesystemPlan } from '../../common/filesystem-plan.js';
 import { canonicalPath } from '../../common/filesystem-policy.js';
 import { bootstrapPath, getSandboxDependencyReads } from './dependencies.js';
 
@@ -169,12 +170,13 @@ export async function createMxcCommandRunner(
   }
 
   const temporaryBase = await realpath(tmpdir());
-  if (contains(await realpath(agentHome), temporaryBase)) throw new Error('Sandbox temporary base must be outside Agent Home');
+  const canonicalHome = await realpath(agentHome);
+  if (contains(canonicalHome, temporaryBase)) throw new Error('Sandbox temporary base must be outside Agent Home');
   if (config.network === 'outbound-and-loopback') {
     log.warn('Sandbox host loopback access is enabled; commands and dependencies can reach local services that may trust localhost. Host-loopback access is bidirectional.');
   }
   return options => runSandboxCommand(
-    sdk, config, plan, readonlyRoots, readwriteRoots, temporaryBase, options,
+    sdk, config, plan, readonlyRoots, readwriteRoots, readwriteKeys, temporaryBase, canonicalHome, options,
   );
 }
 
@@ -184,7 +186,9 @@ function runSandboxCommand(
   plan: FilesystemPlan,
   readonlyRoots: readonly string[],
   readwriteRoots: readonly string[],
+  readwriteKeys: ReadonlySet<string>,
   temporaryBase: string,
+  canonicalHome: string,
   options: RunCommandOptions,
 ) {
   let native: SandboxProcess | undefined;
@@ -192,6 +196,7 @@ function runSandboxCommand(
   let outputWaits: Promise<void>[] = [];
   const streams: Readable[] = [];
   let root: string | undefined;
+  let sessionFilesLease: NativeSessionFilesLease | undefined;
   let released = false;
   let stopReason: 'manual' | 'timeout' | 'abort' | undefined;
   let failure: Error | undefined;
@@ -354,6 +359,24 @@ function runSandboxCommand(
           throw new Error('Sandbox cwd must be an absolute path in the execution OS');
         }
         const userEnvironment = validateCommandEnvironment(options.env);
+        let sessionFilesRoot: string | undefined;
+        if (options.acquireSessionFilesLease) {
+          if (process.platform !== 'win32') throw new Error('Native Session files leases require Windows');
+          sessionFilesLease = await options.acquireSessionFilesLease();
+          if (stopReason) throw canceled;
+          if (sessionFilesLease) {
+            const { binding } = sessionFilesLease;
+            const parts = relative(canonicalHome, binding.path).split(sep);
+            if (parts.length !== 3 || parts[0] !== 'work' || !parts[1] || parts[1] === '..' || parts[2] !== 'files') {
+              throw new Error('Native Session files lease does not identify a Session files directory');
+            }
+            await assertDirectoryBinding(binding);
+            if (!await canGrantSessionFiles(plan, binding.path)) {
+              throw new Error('Native Session files lease is restricted by Sandbox policy');
+            }
+            if (!readwriteKeys.has(filesystemPathKey(binding.path, plan.platform))) sessionFilesRoot = binding.path;
+          }
+        }
         root = await mkdtemp(join(temporaryBase, 'my-agent-exec-'));
         requirePaths(plan, [root]);
         if (process.platform === 'linux') {
@@ -371,7 +394,7 @@ function runSandboxCommand(
           inheritDefaultEnvironment: false,
           filesystem: {
             readonlyPaths: [...readonlyRoots],
-            readwritePaths: [root, ...readwriteRoots],
+            readwritePaths: [root, ...readwriteRoots, ...(sessionFilesRoot ? [sessionFilesRoot] : [])],
             deniedPaths: [...plan.denied],
           },
           network: networkPolicy(config.network),
@@ -434,15 +457,17 @@ function runSandboxCommand(
           for (const stream of streams) stream.destroy();
           await Promise.allSettled(outputWaits);
         }
-        // A failed wait/free is not evidence of release; keep TEMP and the owner for shutdown.
+        // A failed wait/free leaves the lease and owner in place for shutdown.
         if (!native || nativeReleased) {
           try {
             native?.dispose();
+            sessionFilesLease?.release();
+            sessionFilesLease = undefined;
             if (root) await rm(root, { recursive: true, force: true });
             released = true;
           } catch {
-            failure = new Error('Sandbox temporary cleanup failed');
-            log.error('Sandbox temporary cleanup remains unconfirmed');
+            failure = new Error('Sandbox resource cleanup failed');
+            log.error('Sandbox resource cleanup remains unconfirmed');
           }
         }
         let status: 'failed' | 'timed_out' | 'aborted' | 'completed' = failure ? 'failed'
@@ -468,7 +493,7 @@ function runSandboxCommand(
     started, completion,
     control: {
       sandboxed: true,
-      get released() { return released; },
+      get released() { return released && !sessionFilesLease; },
       async terminate(reason: 'manual' | 'timeout' | 'abort') {
         stop(reason);
         await completion;

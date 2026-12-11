@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
 import type { AgentEvent, SteeringMessage } from '../core/runner/index.js';
 import {
   normalizeReasoningPreference,
@@ -78,7 +80,8 @@ import { SessionPermissionRegistry } from './session/SessionPermissionRegistry.j
 import { PendingSessionRegistry } from './session/PendingSessionRegistry.js';
 import { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
 import { PUBLISH_IMAGE } from './session/publish-image.js';
-import { canGrantSessionFiles } from '../builtins/tools/environment/common/filesystem-plan.js';
+import { canGrantSessionFiles, withSessionFilesGrant } from '../builtins/tools/environment/common/filesystem-plan.js';
+import { createFilesystemPolicy } from '../builtins/tools/environment/common/filesystem-policy.js';
 import type { ActiveParentTurn } from './subagent-orchestration.js';
 import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './policy/smart-approval.js';
 import { createToolAuthorizationPort, formatAuthorizationSummary } from './policy/tool-authorization.js';
@@ -1554,6 +1557,12 @@ export class RuntimeApp {
         ? (await discoverSkills(this.resources.agentHome)).entries
           .filter(entry => agentState.rootSkills.includes(entry.name))
         : [];
+      let hostTempDirectory: string | undefined;
+      if (params.promptMode !== 'none' && visibleToolDefinitions.length > 0) {
+        const directory = resolve(tmpdir());
+        const policy = createFilesystemPolicy(this.resources.filesystemPlan);
+        if (!sandboxEnabled || await policy?.canWrite(directory)) hostTempDirectory = directory;
+      }
       const systemPrompt = this.resources.systemPromptBuilder.build(
         buildSystemPromptParams({
           contextFiles: this.resources.contextFiles,
@@ -1561,6 +1570,7 @@ export class RuntimeApp {
           overrides: params,
           agentHome: this.resources.agentHome,
           sessionFilesDirectory: outputDirectory ?? null,
+          hostTempDirectory,
           availableSkills,
           // Tool policy is the public delegation enablement control.
           availableSubagents: visibleToolDefinitions.some(({ name }) => name === 'task')
@@ -1581,6 +1591,14 @@ export class RuntimeApp {
       const userAuthorization = createRootUserAuthorization(params.message);
       const getPermissionState = () => this.sessionPermissions.get(params.sessionId);
       const canRequestToolApproval = () => this.canRequestToolApproval(params.turnId);
+      const baseFilesystemPlan = this.resources.filesystemPlan;
+      const filesDirectory = sessionFilesPlan ? sessionFilesDirectory : undefined;
+      const resolveFilesystemPlan = baseFilesystemPlan && (async () => {
+        controller.signal.throwIfAborted();
+        const effective = filesDirectory ? await withSessionFilesGrant(baseFilesystemPlan, filesDirectory) : undefined;
+        controller.signal.throwIfAborted();
+        return effective ?? baseFilesystemPlan;
+      });
       parentRecord = Object.freeze({
         requestId: params.requestId,
         sessionId: params.sessionId,
@@ -1588,7 +1606,7 @@ export class RuntimeApp {
         turnId: params.turnId,
         signal: controller.signal,
         skills: agentState.rootSkills,
-        ...(sessionFilesPlan && sessionFilesDirectory ? { sessionFilesDirectory } : {}),
+        resolveFilesystemPlan,
         ...(builtinPublisher && sessionFilesDirectory ? { artifactWorkDirectory: sessionFilesDirectory } : {}),
         effectiveReference,
         contextFiles: Object.freeze([...this.resources.contextFiles]),
@@ -1612,7 +1630,7 @@ export class RuntimeApp {
       });
       const toolAuthorization = createToolAuthorizationPort({
         evaluator, approval: approvalCapability, canRequestApproval: canRequestToolApproval,
-        sessionManager: this.resources.sessionManager,
+        sessionManager: this.resources.sessionManager, resolveFilesystemPlan,
       });
 
       const result = await this.resources.agentRunner.run({

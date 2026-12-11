@@ -1,12 +1,16 @@
 import { join } from 'node:path';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
+import { createFilesystemPlan, withSessionFilesGrant } from '../../builtins/tools/environment/common/filesystem-plan.js';
+import { resolveSandboxConfig } from '../../builtins/tools/environment/process/sandbox/config.js';
 import type { SessionManager } from '../../core/session/SessionManager.js';
 import type { ToolAuthorizationEvaluationPort } from '../../core/tools/authorization.js';
 import type { AuthorizationResult } from '../../core/tools/operation-authorization.js';
 import { TurnInteractionManager } from '../turn-interaction/TurnInteractionManager.js';
 import { createToolAuthorizationPort } from './tool-authorization.js';
 
-function fixture() {
+function fixture(resolveFilesystemPlan?: Parameters<typeof createToolAuthorizationPort>[0]['resolveFilesystemPlan']) {
   const manager = new TurnInteractionManager({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
   const delivered = vi.fn(() => ({ status: 'accepted' as const }));
   const closed = vi.fn();
@@ -30,7 +34,7 @@ function fixture() {
       request: (request, signal) => manager.request({ request: { ...request, summary: 'Review operation' }, signal }),
       complete: (id, result, before) => manager.settle(id, result, before),
     },
-    canRequestApproval: () => true, sessionManager,
+    canRequestApproval: () => true, sessionManager, resolveFilesystemPlan,
   });
   const call = {
     sessionId: 'session', turnId: 'turn', callId: 'call', executionId: 'execution',
@@ -41,6 +45,42 @@ function fixture() {
 }
 
 describe('execution-bound tool authorization', () => {
+  it('applies the same Session policy to extension operations before approval and rechecks after manual consent', async () => {
+    const root = await mkdtemp(join(await realpath(tmpdir()), 'authorization-session-files-'));
+    try {
+      const owner = join(root, 'owner', 'files');
+      const sibling = join(root, 'sibling', 'files');
+      const denied = join(owner, 'denied');
+      await Promise.all([mkdir(denied, { recursive: true }), mkdir(sibling, { recursive: true })]);
+      const base = createFilesystemPlan(resolveSandboxConfig({ enabled: true, deny: [denied] }))!;
+      let activePlan = await withSessionFilesGrant(base, owner);
+      const f = fixture(async () => activePlan);
+      const extension = { ...f.call, toolName: 'extension_writer', unitId: 'external-extension' };
+      const write = (path: string) => ({
+        operations: [{ action: 'write' as const, files: [{ operation: 'create' as const, path }] }],
+      });
+
+      await expect(f.port.authorize(extension, write(join(owner, 'out.txt')), f.controller.signal)).resolves.toBeUndefined();
+      for (const path of [join(sibling, 'out.txt'), join(denied, 'out.txt')]) {
+        await expect(f.port.authorize(extension, write(path), f.controller.signal)).rejects.toMatchObject({ code: 'policy_denied' });
+      }
+      expect(f.evaluate).toHaveBeenCalledOnce();
+      expect(f.delivered).not.toHaveBeenCalled();
+
+      f.evaluate.mockResolvedValue({ kind: 'requires_approval', isCurrent: () => true });
+      const pending = f.port.authorize(extension, write(join(owner, 'next.txt')), f.controller.signal);
+      const rejected = expect(pending).rejects.toMatchObject({ code: 'policy_denied' });
+      await vi.waitFor(() => expect(f.delivered).toHaveBeenCalledOnce());
+      const [request] = f.manager.getPending();
+      activePlan = base;
+      f.manager.resolve(request.id, 'allow');
+      await rejected;
+      expect(f.results.at(-1)).toMatchObject({ code: 'policy_denied' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('rejects unknown raw request fields before evaluation or recording', async () => {
     const f = fixture();
     const request = { ...f.request, note: 'must not be discarded' };
