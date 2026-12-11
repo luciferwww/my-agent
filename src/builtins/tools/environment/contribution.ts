@@ -1,5 +1,5 @@
 import type { ExtensionRegistrationApi, RuntimeContributionUnit } from '../../../core/registry/index.js';
-import type { Tool } from '../../../core/tools/types.js';
+import type { Tool, ToolExecutionContext } from '../../../core/tools/types.js';
 import { createApplyPatchTool } from './filesystem/apply-patch-tool.js';
 import { createEditFileTool } from './filesystem/edit-file-tool.js';
 import { createListDirTool } from './filesystem/list-dir-tool.js';
@@ -13,10 +13,11 @@ import { createExecTool } from './process/exec-tool.js';
 import { processTool } from './process/process-tool.js';
 import type { CommandRunner } from './process/exec-types.js';
 import type { SandboxConfig } from './process/sandbox/config.js';
-import { createFilesystemPlan } from './common/filesystem-plan.js';
+import { bindDirectory } from '../../../platform/filesystem/directory-binding.js';
+import { createFilesystemPlan, withSessionFilesGrant } from './common/filesystem-plan.js';
 import type { FilesystemPlan } from './common/filesystem-plan.js';
 import { createFilesystemPolicy } from './common/filesystem-policy.js';
-import { createSandboxFsBridge } from './common/sandbox-fs-bridge.js';
+import { createSandboxFsBridge, type ResolveFileAccess } from './common/sandbox-fs-bridge.js';
 
 export interface EnvironmentContributionOptions {
   readonly publishImage?: Tool;
@@ -28,6 +29,7 @@ export interface EnvironmentContributionOptions {
   readonly sandbox?: SandboxConfig;
   readonly filesystemPlan?: FilesystemPlan;
   readonly dependencyReads?: readonly string[];
+  readonly resolveSessionFilesDirectory?: (context: ToolExecutionContext) => Promise<string | undefined>;
 }
 
 export function createEnvironmentContribution(
@@ -36,19 +38,33 @@ export function createEnvironmentContribution(
   const plan = options.filesystemPlan ?? createFilesystemPlan(options.sandbox, options.dependencyReads);
   const policy = createFilesystemPolicy(plan);
   const bridge = plan && policy ? createSandboxFsBridge(plan, policy) : undefined;
+  const resolveSessionFilesDirectory = options.resolveSessionFilesDirectory;
+  const resolveAccess: ResolveFileAccess | undefined = plan && resolveSessionFilesDirectory
+    ? async context => {
+      context.signal.throwIfAborted();
+      const directory = await resolveSessionFilesDirectory(context);
+      const effective = directory
+        ? await withSessionFilesGrant(plan, await bindDirectory(directory))
+        : undefined;
+      context.signal.throwIfAborted();
+      if (!effective) return undefined;
+      const scopedPolicy = createFilesystemPolicy(effective)!;
+      return { policy: scopedPolicy, bridge: createSandboxFsBridge(effective, scopedPolicy) };
+    } : undefined;
+
   return Object.freeze({
     id: 'builtin-environment',
     source: 'builtin' as const,
     register(api: ExtensionRegistrationApi) {
-      api.registerTool(createListDirTool(options.agentHome, policy, bridge));
-      api.registerTool(createReadFileTool(options.agentHome, policy, bridge));
-      api.registerTool(createModelReadImageTool(options.agentHome, bridge));
+      api.registerTool(createListDirTool(options.agentHome, policy, bridge, resolveAccess));
+      api.registerTool(createReadFileTool(options.agentHome, policy, bridge, resolveAccess));
+      api.registerTool(createModelReadImageTool(options.agentHome, bridge, resolveAccess));
       if (options.publishImage) api.registerTool(options.publishImage);
-      api.registerTool(createFileSearchTool(options.agentHome, policy, bridge));
-      api.registerTool(createGrepSearchTool(options.agentHome, policy, bridge));
-      api.registerTool(createApplyPatchTool(options.agentHome, policy, bridge));
-      api.registerTool(createWriteFileTool(options.agentHome, policy, bridge));
-      api.registerTool(createEditFileTool(options.agentHome, policy, bridge));
+      api.registerTool(createFileSearchTool(options.agentHome, policy, bridge, resolveAccess));
+      api.registerTool(createGrepSearchTool(options.agentHome, policy, bridge, resolveAccess));
+      api.registerTool(createApplyPatchTool(options.agentHome, policy, bridge, resolveAccess));
+      api.registerTool(createWriteFileTool(options.agentHome, policy, bridge, resolveAccess));
+      api.registerTool(createEditFileTool(options.agentHome, policy, bridge, resolveAccess));
       if (options.webFetchEnabled) api.registerTool(webFetchTool);
       if (options.execEnabled) api.registerTool(createExecTool(options.agentHome, options.commandRunner));
       if (options.processEnabled) api.registerTool(processTool);

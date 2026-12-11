@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'fs/promises';
 import { unusedInvocationPort } from '../test-fixtures/provider.js';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -34,10 +34,11 @@ import type {
 import { RuntimeApp } from './RuntimeApp.js';
 import type { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
 import type { RuntimeHandle } from './composition/runtime-composition.js';
-import type { RuntimeDependencies, RuntimeEvent } from './types.js';
+import type { RuntimeBuiltinToolOptions, RuntimeDependencies, RuntimeEvent } from './types.js';
 import { createDefaultAgentConfig } from '../platform/config/default-composition.js';
 import { DEFAULT_LOGGER_CONFIG } from '../platform/logger/index.js';
 import { DEFAULT_MEMORY_CONFIG } from '../core/memory/index.js';
+import { createEnvironmentContribution } from '../builtins/tools/environment/contribution.js';
 
 const TWO_FRAME_GIF = 'R0lGODlhAQABAIAAAP8AAAAAACwAAAAAAQABAAACAkQBACwAAAAAAQABAIAAAP8AAAACAkQBADs=';
 
@@ -147,6 +148,69 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       expect(requests[0].tools?.map(tool => tool.name)).toContain('read_file');
       expect(requests[0].tools?.map(tool => tool.name)).not.toContain('publish_image');
       expect(requests[0].system).not.toContain('publish_image');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('scopes sandboxed file tools to the current Session, including after a fork', async () => {
+    const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
+    const requests: ModelInvocationRequest[] = [];
+    const { app, testChannel, agentEvents } = await buildApp(agentHome, {
+      useRealRunner: true,
+      sandboxFiles: {
+        config: { enabled: true, network: 'none', read: [], write: [], deny: [join(agentHome, 'work', 'restricted')] },
+        calls,
+      },
+      beforeModelRequest: async request => { requests.push(request); },
+    });
+    try {
+      const owner = await app.application.createSession();
+      const sibling = await app.application.createSession();
+      const own = join(agentHome, 'work', owner.sessionId, 'files', 'report.txt');
+      const other = join(agentHome, 'work', sibling.sessionId, 'files', 'report.txt');
+      const restricted = join(agentHome, 'work', 'restricted', 'report.txt');
+      await mkdir(join(other, '..'), { recursive: true });
+      await mkdir(join(restricted, '..'), { recursive: true });
+      await writeFile(other, 'SIBLING_PRIVATE');
+      await writeFile(restricted, 'RESTRICTED_PRIVATE');
+      calls.push(
+        { name: 'write_file', input: { path: own, content: 'OWNER_OUTPUT' } },
+        { name: 'read_file', input: { path: other } },
+        { name: 'write_file', input: { path: other, content: 'OVERWRITE' } },
+        { name: 'read_file', input: { path: restricted } },
+      );
+      processInboundMock.mockResolvedValue({ normalized: 'Run file tools.', dropped: [] });
+      await testChannel.dispatch({ sessionId: owner.sessionId, message: 'Run file tools.' });
+      await vi.waitFor(() => expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' })));
+      expect(await readFile(own, 'utf8')).toBe('OWNER_OUTPUT');
+      expect(await readFile(other, 'utf8')).toBe('SIBLING_PRIVATE');
+      const results = JSON.stringify(requests.at(-1)?.messages);
+      expect(results).toContain('Sandbox filesystem policy rejects write');
+      expect(results.match(/Sandbox filesystem policy rejects read/gu)).toHaveLength(2);
+      expect(results).not.toContain('SIBLING_PRIVATE');
+      expect(results).not.toContain('RESTRICTED_PRIVATE');
+
+      const sourceOnly = join(own, '..', 'source-only.txt');
+      await writeFile(sourceOnly, 'SOURCE_ONLY_PRIVATE');
+      const fork = await app.application.forkSession(owner.sessionId);
+      const forkOutput = join(agentHome, 'work', fork.sessionId, 'files', 'report.txt');
+      calls.push(
+        { name: 'write_file', input: { path: forkOutput, content: 'FORK_OUTPUT' } },
+        { name: 'read_file', input: { path: sourceOnly } },
+        { name: 'write_file', input: { path: sourceOnly, content: 'OVERWRITE' } },
+      );
+      await testChannel.dispatch({ sessionId: fork.sessionId, message: 'Run file tools from the fork.' });
+      await vi.waitFor(() => expect(agentEvents.filter(event => event.type === 'run_end')).toHaveLength(2));
+      expect(await readFile(forkOutput, 'utf8')).toBe('FORK_OUTPUT');
+      expect(await readFile(sourceOnly, 'utf8')).toBe('SOURCE_ONLY_PRIVATE');
+      const forkResults = requests.at(-1)?.messages
+        .flatMap(message => typeof message.content === 'string' ? [message.content] : [])
+        .join('\n');
+      for (const action of ['read', 'write']) {
+        expect(forkResults).toContain(JSON.stringify(`Sandbox filesystem policy rejects ${action}: ${sourceOnly}`).slice(1, -1));
+      }
+      expect(forkResults).not.toContain('SOURCE_ONLY_PRIVATE');
     } finally {
       await app.close();
     }
@@ -1281,6 +1345,10 @@ async function buildApp(
     mediaKinds?: readonly ['image'] | readonly [] | null;
     reasoning?: ReasoningCapabilities | null;
     publishImage?: string;
+    sandboxFiles?: {
+      config: NonNullable<RuntimeBuiltinToolOptions['sandbox']>;
+      calls: { name: string; input: Record<string, unknown> }[];
+    };
   } = {},
 ): Promise<{
   app: RuntimeHandle;
@@ -1305,11 +1373,21 @@ async function buildApp(
   const deps: Partial<RuntimeDependencies> = {
     createBuiltinProviderUnit: () => {
       let initial = true;
+      let fileCallId = 0;
       const invocationPort = options.useRealRunner
         ? ({
           async *chatStream(request: ModelInvocationRequest): AsyncGenerator<ModelStreamEvent> {
             await options.beforeModelRequest?.(request);
             yield { type: 'message_start' };
+            if (options.sandboxFiles?.calls.length) {
+              for (const { name, input } of options.sandboxFiles.calls.splice(0)) {
+                yield { type: 'tool_call', call: {
+                  callId: `file-${++fileCallId}`, name, input: { state: 'ready', value: input },
+                } };
+              }
+              yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+              return;
+            }
             if (options.publishImage && initial && request.tools?.some(tool => tool.name === 'publish_image')) {
               initial = false;
               for (const [index, path] of ['../outside.png', options.publishImage].entries()) {
@@ -1391,12 +1469,21 @@ async function buildApp(
           run: runnerRun,
           on: vi.fn(),
         }) as unknown as AgentRunner,
-    ...(options.publishImage ? {} : { getBuiltinContributionUnits: () => [builtinUnit(builtinTool)] }),
+    ...(options.sandboxFiles
+      ? {
+          getBuiltinContributionUnits: ({ agentHome, sandbox, resolveSessionFilesDirectory }) => [
+            createEnvironmentContribution({
+              agentHome, sandbox, resolveSessionFilesDirectory,
+              webFetchEnabled: false, processEnabled: false, execEnabled: false,
+            }),
+          ],
+        }
+      : options.publishImage ? {} : { getBuiltinContributionUnits: () => [builtinUnit(builtinTool)] }),
   };
 
   const runtimeEvents: RuntimeEvent[] = [];
   const agentEvents: AgentEvent[] = [];
-  const testChannel = createTestChannel('intake-test', options.publishImage !== undefined);
+  const testChannel = createTestChannel('intake-test', options.publishImage !== undefined || options.sandboxFiles !== undefined);
 
   const app = await RuntimeApp.create({
     agentHome: agentHome,
@@ -1413,6 +1500,7 @@ async function buildApp(
         },
       },
       agents: {
+        ...(options.sandboxFiles ? { sandbox: options.sandboxFiles.config } : {}),
         memory: { ...DEFAULT_MEMORY_CONFIG, enabled: false },
         steeringEnabled: options.steerMode ?? false,
         maxSubagentDepth: 1,

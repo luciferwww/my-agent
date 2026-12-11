@@ -1,5 +1,6 @@
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { assertDirectoryBinding, type DirectoryBinding } from '../../../../platform/filesystem/directory-binding.js';
 import type { FilesystemPlan } from './filesystem-plan.js';
 
 type Access = 'read' | 'write';
@@ -52,23 +53,25 @@ export function createFilesystemPolicy(
   plan: FilesystemPlan | undefined,
 ): FilesystemPolicy | undefined {
   if (!plan) return undefined;
-  const rules = [
-    ...plan.grants.map(grant => ({ path: grant.root, kind: grant.access })),
+  const rules: readonly { path: string; kind: RuleKind; binding?: DirectoryBinding }[] = [
+    ...plan.grants.map(grant => ({ path: grant.root, kind: grant.access, binding: grant.binding })),
     ...plan.denied.map(path => ({ path, kind: 'deny' as const })),
   ];
 
   async function accessFor(path: string, entry = false): Promise<RuleKind> {
     const target = pathIdentity(await canonicalPath(path, !entry));
-    let best: { length: number; kind: RuleKind } = { length: -1, kind: 'deny' };
+    let best: { length: number; kind: RuleKind; binding?: DirectoryBinding } = { length: -1, kind: 'deny' };
     // Policy configuration is fixed, but aliases can change between operations.
     for (const rule of rules) {
-      const entryPath = entry ? pathIdentity(await canonicalPath(rule.path, false)) : undefined;
-      const root = entryPath === target ? target : pathIdentity(await canonicalPath(rule.path));
+      // A scoped rule must never follow the pathname to a different directory.
+      const entryPath = entry && !rule.binding ? pathIdentity(await canonicalPath(rule.path, false)) : undefined;
+      const root = entryPath === target ? target : pathIdentity(rule.binding?.path ?? await canonicalPath(rule.path));
       if (containsPath(root, target)
         && (root.length > best.length || (root.length === best.length && priority[rule.kind] > priority[best.kind]))) {
-        best = { length: root.length, kind: rule.kind };
+        best = { length: root.length, kind: rule.kind, binding: rule.binding };
       }
     }
+    if (best.binding) await assertDirectoryBinding(best.binding);
     return best.kind;
   }
 

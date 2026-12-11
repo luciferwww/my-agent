@@ -13,6 +13,8 @@ retaining a Change record.
 
 ## Active
 
+- [Session Work Files](active/session-work-files/plan.md) — Verified Windows and Linux Session-scoped host Bridge grant for built-in file tools. Sandbox-on prompt changes and `exec` grants are out of scope.
+
 ## Archived
 
 - [Image Attachments](archive/image-attachments/plan.md) — Stage 1 and the [Stage 2 Windows work-directory slice](archive/image-attachments/stage-2-specification.md) are closed. Stage 2 verified publication, stable HTTP preview, and byte-identical Chrome download without sandboxing. External paths, sandboxed sources, delegated file exchange, and other Hosts were not enabled. [ADR-032](../decisions/adr-032-immutable-image-attachments.md) and [Attachments Support](../specifications/attachments-support.md) own the durable decision and contract.

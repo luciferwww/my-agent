@@ -2,6 +2,8 @@ import { constants } from 'node:fs';
 import { mkdir, open, readFile as readFileFromDisk, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 
+import type { ToolExecutionContext } from '../../../../core/tools/types.js';
+import { assertDirectoryBinding } from '../../../../platform/filesystem/directory-binding.js';
 import type { FilesystemGrant, FilesystemPlan } from './filesystem-plan.js';
 import {
   canonicalPath,
@@ -25,6 +27,9 @@ export interface SandboxFsStat {
   readonly type: 'file' | 'directory' | 'other';
   readonly size: number;
 }
+
+export type ResolveFileAccess = (context: ToolExecutionContext) =>
+  Promise<{ policy: FilesystemPolicy; bridge: SandboxFsBridge } | undefined>;
 
 export interface SandboxFsBridge {
   resolve(
@@ -82,7 +87,7 @@ export function createSandboxFsBridge(
 
     for (const grant of plan.grants) {
       if (intent === 'write' && grant.access !== 'write') continue;
-      const root = await canonicalPath(grant.root);
+      const root = grant.binding?.path ?? await canonicalPath(grant.root);
       const rootKey = pathIdentity(root);
       if (!containsPath(rootKey, key)) continue;
       if (!best || rootKey.length > best.length) {
@@ -106,6 +111,7 @@ export function createSandboxFsBridge(
       }
     }
 
+    if (best.grant.binding) await assertDirectoryBinding(best.grant.binding);
     return { hostPath: canonical, relativePath: relative(best.root, canonical), grant: best.grant };
   }
 

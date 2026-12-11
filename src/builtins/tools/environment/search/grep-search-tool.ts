@@ -4,7 +4,7 @@ import type { Tool } from '../../../../core/tools/types.js';
 import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
-import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import type { ResolveFileAccess, SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 import { buildPathMatcher, listDirectoryFiles } from '../common/directory-walk.js';
 
 function parsePositiveInteger(value: unknown, fieldName: string): number | undefined {
@@ -46,7 +46,9 @@ function formatResults(
   ].join('\n');
 }
 
-export function createGrepSearchTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
+export function createGrepSearchTool(
+  agentHome: string, basePolicy?: FilesystemPolicy, baseBridge?: SandboxFsBridge, resolveAccess?: ResolveFileAccess,
+): Tool {
   return {
     name: 'grep_search',
     description: 'Search files below a selected directory for matching text or regex patterns.',
@@ -78,6 +80,7 @@ export function createGrepSearchTool(agentHome: string, policy?: FilesystemPolic
     },
     execute: async (params, context) => {
       try {
+        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
         if (typeof params.query !== 'string' || !params.query.trim()) {
           return {
             content: 'Invalid input for tool "grep_search": "query" must be a non-empty string',

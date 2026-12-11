@@ -20,6 +20,7 @@ import { MemoryManager } from '../../core/memory/index.js';
 import { SystemPromptBuilder } from '../../core/prompt/index.js';
 import {
   SessionError,
+  SessionWorkDirectoryError,
   SessionManager,
   type SessionHistoryQuery,
 } from '../../core/session/index.js';
@@ -35,6 +36,7 @@ import type {
 } from './runtime-composition.js';
 import type {
   RuntimeAppOptions,
+  RuntimeBuiltinToolOptions,
   RuntimeDependencies,
   RuntimeLifecycleState,
   RuntimeResourceSet,
@@ -72,6 +74,7 @@ import {
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
 import { createPublishImageTool, PUBLISH_IMAGE } from '../session/publish-image.js';
+import { getToolTurnAuthority } from '../../core/tools/execution.js';
 import type { ActiveParentTurn } from '../subagent-orchestration.js';
 import type { MessageRouteContext } from '../scheduling/queue-types.js';
 import { classifyRuntimeError } from '../errors.js';
@@ -793,12 +796,29 @@ async function assembleLoadedRuntimeUnits(params: {
 }): Promise<readonly LoadedRuntimeUnit[]> {
   const { options, resources, dependencies } = params;
   const builtinProviderConfig = resources.appConfig.llm.builtin;
-  const toolOptions = {
+  const toolOptions: RuntimeBuiltinToolOptions = {
     agentHome: options.agentHome,
     webFetchEnabled: true,
     execEnabled: true,
     processEnabled: true,
     sandbox: resolveSandboxConfig(resources.appConfig.agents.sandbox),
+    ...((process.platform === 'win32' || process.platform === 'linux')
+      && resources.appConfig.agents.sandbox?.enabled === true
+      ? {
+          async resolveSessionFilesDirectory(context) {
+            const turn = params.activeParentTurns.get(context.turnId);
+            if (!turn || turn.depth !== 0 || context.subagentDepth !== 0
+              || turn.sessionId !== context.sessionId || turn.signal !== getToolTurnAuthority(context)) return undefined;
+            try {
+              return await resources.sessionManager.prepareSessionWorkDirectory(turn.sessionId, context.signal);
+            } catch (error) {
+              if (!(error instanceof SessionWorkDirectoryError)) throw error;
+              log.warn('Session files grant unavailable for this call', { sessionId: turn.sessionId, error });
+              return undefined;
+            }
+          },
+        }
+      : {}),
     ...(process.platform === 'win32' && resources.appConfig.agents.sandbox?.enabled !== true
       ? { publishImage: createPublishImageTool(resources.sessionManager, params.activeParentTurns) }
       : {}),
@@ -923,6 +943,7 @@ function createRuntimeDependencies(
           sandbox: options.sandbox,
           filesystemPlan,
           dependencyReads,
+          resolveSessionFilesDirectory: options.resolveSessionFilesDirectory,
           publishImage: options.publishImage,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),

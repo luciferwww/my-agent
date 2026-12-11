@@ -126,6 +126,12 @@ write grant. Multi-file patch permission and bridge admission are checked before
 mutations but are not a transaction or rollback. Realpath checks do not eliminate
 races or provide OS-level containment.
 
+On Windows and Linux, a built-in file tool running in the owning root Chat Turn can add
+that Session's `work/<sessionId>/files` directory to its per-call host Bridge
+plan. The grant does not override configured read-only or denied paths, does not
+apply to delegated Turns, and is never projected into the `exec` plan. This
+changes path authorization only, not where the file operation executes.
+
 Tool approval no longer treats Home-external paths specially, including when
 Sandbox is off. Normal allow/deny, mandatory manual Exec approval and absence
 of bypass remain. This intentionally widens off-mode allowed host file access;

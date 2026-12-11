@@ -4,7 +4,7 @@ import { sniffImage } from '../../../../core/media/image-metadata.js';
 import { prepareModelImage } from '../../../../core/media/model-image.js';
 import type { Tool, ToolExecutionContext } from '../../../../core/tools/types.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
-import { readBoundedRegularFile, type SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import { readBoundedRegularFile, type ResolveFileAccess, type SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 const name = 'read_image';
 const inputSchema = {
@@ -39,14 +39,15 @@ export function createReadImageTool(agentHome: string, bridge: SandboxFsBridge) 
 }
 
 export function createModelReadImageTool(
-  agentHome: string, bridge?: SandboxFsBridge,
+  agentHome: string, bridge?: SandboxFsBridge, resolveAccess?: ResolveFileAccess,
 ): Tool {
   return {
     name,
     inputSchema,
     description: 'View one authorized local image by path. Call separately for each image the user wants you to inspect or use as a visual reference.',
     async execute(input, context) {
-      const { bytes, metadata, displayPath } = await readAuthorizedImage(agentHome, bridge, input.path, context);
+      const effective = (await resolveAccess?.(context))?.bridge ?? bridge;
+      const { bytes, metadata, displayPath } = await readAuthorizedImage(agentHome, effective, input.path, context);
       const modelImage = await prepareModelImage(bytes, { mediaType: metadata.mediaType, dimensions: metadata });
       context.signal.throwIfAborted();
       return { outcome: 'success', content: `Read local image: ${JSON.stringify(displayPath)}`, modelImage };
