@@ -5,7 +5,7 @@ import type { Tool } from '../../../../core/tools/types.js';
 import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
-import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import type { ResolveFileAccess, SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 function formatDirectoryListing(displayPath: string, entries: Array<{ name: string; type: 'file' | 'dir' }>) {
   if (entries.length === 0) {
@@ -19,7 +19,9 @@ function formatDirectoryListing(displayPath: string, entries: Array<{ name: stri
   ].join('\n');
 }
 
-export function createListDirTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
+export function createListDirTool(
+  agentHome: string, basePolicy?: FilesystemPolicy, baseBridge?: SandboxFsBridge, resolveAccess?: ResolveFileAccess,
+): Tool {
   return {
     name: 'list_dir',
     description: 'List the direct children of a selected directory.',
@@ -35,6 +37,7 @@ export function createListDirTool(agentHome: string, policy?: FilesystemPolicy, 
     },
     execute: async (params, context) => {
       try {
+        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
         const target = resolveEnvironmentPath(params.path, agentHome);
         await policy?.assert(target.resolvedPath, 'read');
         const isDirectory = bridge

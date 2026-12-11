@@ -6,7 +6,7 @@ import { ToolAuthorizationError } from '../../../../core/tools/operation-authori
 import { formatFileWriteDiff } from './apply-patch-update.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
-import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import type { ResolveFileAccess, SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 function formatWriteResult(params: { path: string; created: boolean; bytesWritten: number }): string {
   return [
@@ -16,7 +16,9 @@ function formatWriteResult(params: { path: string; created: boolean; bytesWritte
   ].join('\n');
 }
 
-export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
+export function createWriteFileTool(
+  agentHome: string, basePolicy?: FilesystemPolicy, baseBridge?: SandboxFsBridge, resolveAccess?: ResolveFileAccess,
+): Tool {
   return {
     name: 'write_file',
     description:
@@ -39,6 +41,7 @@ export function createWriteFileTool(agentHome: string, policy?: FilesystemPolicy
     },
     execute: async (params, context) => {
       try {
+        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
         if (typeof params.content !== 'string') {
           return {
             content: 'Invalid input for tool "write_file": "content" must be a string',

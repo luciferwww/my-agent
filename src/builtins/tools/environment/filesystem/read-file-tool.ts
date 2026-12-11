@@ -4,7 +4,7 @@ import type { Tool } from '../../../../core/tools/types.js';
 import { ToolAuthorizationError } from '../../../../core/tools/operation-authorization.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
-import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import type { ResolveFileAccess, SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 const DEFAULT_MAX_LINES = 200;
 
@@ -46,7 +46,9 @@ function formatReadResult(params: {
   return `${header.join('\n')}\n\n${params.selectedLines.join('\n')}`.trimEnd();
 }
 
-export function createReadFileTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
+export function createReadFileTool(
+  agentHome: string, basePolicy?: FilesystemPolicy, baseBridge?: SandboxFsBridge, resolveAccess?: ResolveFileAccess,
+): Tool {
   return {
     name: 'read_file',
     description: 'Read file contents, optionally limited to a 1-based line range.',
@@ -70,6 +72,7 @@ export function createReadFileTool(agentHome: string, policy?: FilesystemPolicy,
     },
     execute: async (params, context) => {
       try {
+        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
         const target = resolveEnvironmentPath(params.path, agentHome);
         await policy?.assert(target.resolvedPath, 'read');
         const startLine = normalizePositiveInteger(params.startLine, 'startLine');

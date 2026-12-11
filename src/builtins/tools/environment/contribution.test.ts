@@ -5,7 +5,7 @@ import {
   stageRegistryUnit,
 } from '../../../runtime/composition/registry-builder.js';
 import { createEnvironmentContribution } from './contribution.js';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveSandboxConfig } from './process/sandbox/config.js';
@@ -116,6 +116,30 @@ describe('Environment Runtime Contribution', () => {
       expect((await patch.execute({ input: `*** Begin Patch\n*** Delete File: ${alias}\n*** End Patch` },
         TEST_TOOL_CONTEXT)).outcome).toBe('success');
       expect((await tools.resolve('list_dir')!.execute({ path: work }, TEST_TOOL_CONTEXT)).outcome).toBe('success');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it('preserves descendant denies and does not add Session write access under a configured read-only ancestor', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'environment-session-files-'));
+    try {
+      const files = join(await realpath(root), 'work', 'owner', 'files');
+      const restricted = join(files, 'restricted');
+      const output = join(files, 'output.txt');
+      await mkdir(restricted, { recursive: true });
+      await writeFile(output, 'before');
+      for (const read of [[], [join(files, '..')]]) {
+        const tools = toolProjection({
+          agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+          sandbox: resolveSandboxConfig({ enabled: true, read, deny: [restricted] }),
+          resolveSessionFilesDirectory: async () => files,
+        });
+        const write = tools.resolve('write_file')!;
+        expect((await write.execute({ path: output, content: read.length === 0 ? 'after' : 'blocked' }, TEST_TOOL_CONTEXT)).outcome)
+          .toBe(read.length === 0 ? 'success' : 'failed');
+        expect((await tools.resolve('read_file')!.execute({ path: output }, TEST_TOOL_CONTEXT)).content).toContain('after');
+        expect((await write.execute({ path: join(restricted, 'blocked.txt'), content: 'blocked' }, TEST_TOOL_CONTEXT)).outcome)
+          .toBe('failed');
+      }
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 

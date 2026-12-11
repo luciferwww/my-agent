@@ -35,6 +35,7 @@ import type {
 } from './runtime-composition.js';
 import type {
   RuntimeAppOptions,
+  RuntimeBuiltinToolOptions,
   RuntimeDependencies,
   RuntimeLifecycleState,
   RuntimeResourceSet,
@@ -72,6 +73,7 @@ import {
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
 import { createPublishImageTool, PUBLISH_IMAGE } from '../session/publish-image.js';
+import { getToolTurnAuthority } from '../../core/tools/execution.js';
 import type { ActiveParentTurn } from '../subagent-orchestration.js';
 import type { MessageRouteContext } from '../scheduling/queue-types.js';
 import { classifyRuntimeError } from '../errors.js';
@@ -368,11 +370,19 @@ export async function buildRuntimeHandle(
   try {
     const activeParentTurns = new Map<string, ActiveParentTurn>();
     const routeContextByTurn = new Map<string, MessageRouteContext>();
+    const sandbox = resolveSandboxConfig(bootstrap.resources.appConfig.agents.sandbox);
+    const dependencyReads = sandbox.enabled ? await getSandboxDependencyReads() : undefined;
+    const resources = {
+      ...bootstrap.resources,
+      filesystemPlan: createFilesystemPlan(sandbox, dependencyReads),
+    };
     let agentPolicies!: AgentPolicyState;
     const assembly = await assembleLoadedRuntimeUnits({
       options,
       acquiredUnits: bootstrap.acquiredUnits,
-      resources: bootstrap.resources,
+      resources,
+      sandbox,
+      dependencyReads,
       dependencies: bootstrap.dependencies,
       activeParentTurns,
       routeContextByTurn,
@@ -430,7 +440,7 @@ export async function buildRuntimeHandle(
     }
     kernel = createApplication({
       settings,
-      resources: bootstrap.resources,
+      resources,
       state: bootstrap.state,
       captureAgentState: () => agentPolicies.capture(),
       activeParentTurns,
@@ -785,6 +795,8 @@ async function assembleLoadedRuntimeUnits(params: {
   readonly options: RuntimeAppOptions;
   readonly acquiredUnits: readonly LoadedRuntimeUnit[];
   readonly resources: RuntimeResourceSet;
+  readonly sandbox: ReturnType<typeof resolveSandboxConfig>;
+  readonly dependencyReads?: readonly string[];
   readonly dependencies: RuntimeDependencies;
   readonly activeParentTurns: Map<string, ActiveParentTurn>;
   readonly routeContextByTurn: Map<string, MessageRouteContext>;
@@ -793,12 +805,25 @@ async function assembleLoadedRuntimeUnits(params: {
 }): Promise<readonly LoadedRuntimeUnit[]> {
   const { options, resources, dependencies } = params;
   const builtinProviderConfig = resources.appConfig.llm.builtin;
-  const toolOptions = {
+  const toolOptions: RuntimeBuiltinToolOptions = {
     agentHome: options.agentHome,
     webFetchEnabled: true,
     execEnabled: true,
     processEnabled: true,
-    sandbox: resolveSandboxConfig(resources.appConfig.agents.sandbox),
+    sandbox: params.sandbox,
+    filesystemPlan: resources.filesystemPlan,
+    dependencyReads: params.dependencyReads,
+    ...((process.platform === 'win32' || process.platform === 'linux')
+      && resources.appConfig.agents.sandbox?.enabled === true
+      ? {
+          async resolveSessionFilesDirectory(context) {
+            const turn = params.activeParentTurns.get(context.turnId);
+            if (!turn || turn.depth !== 0 || context.subagentDepth !== 0
+              || turn.sessionId !== context.sessionId || turn.signal !== getToolTurnAuthority(context)) return undefined;
+            return turn.sessionFilesDirectory;
+          },
+        }
+      : {}),
     ...(process.platform === 'win32' && resources.appConfig.agents.sandbox?.enabled !== true
       ? { publishImage: createPublishImageTool(resources.sessionManager, params.activeParentTurns) }
       : {}),
@@ -906,10 +931,7 @@ function createRuntimeDependencies(
     },
     managedProcessLifecycle: processRegistry,
     async getBuiltinContributionUnits(options, memoryManager) {
-      const dependencyReads = options.sandbox?.enabled ? await getSandboxDependencyReads() : undefined;
-      const filesystemPlan = options.sandbox?.enabled
-        ? createFilesystemPlan(options.sandbox, dependencyReads)
-        : undefined;
+      const { dependencyReads, filesystemPlan } = options;
       const commandRunner = options.sandbox?.enabled
         ? await createMxcCommandRunner(options.sandbox, options.agentHome, undefined, dependencyReads, filesystemPlan)
         : undefined;
@@ -923,6 +945,7 @@ function createRuntimeDependencies(
           sandbox: options.sandbox,
           filesystemPlan,
           dependencyReads,
+          resolveSessionFilesDirectory: options.resolveSessionFilesDirectory,
           publishImage: options.publishImage,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),

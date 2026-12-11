@@ -6,7 +6,7 @@ import { ToolAuthorizationError, type FileWriteChange } from '../../../../core/t
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
 import { pathIdentity } from '../common/filesystem-policy.js';
-import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import type { ResolveFileAccess, SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 import { applyUpdateHunk, formatFileWriteDiff, type UpdateFileChunk } from './apply-patch-update.js';
 
 const BEGIN_PATCH_MARKER = '*** Begin Patch';
@@ -232,7 +232,9 @@ async function ensureParentDir(filePath: string, bridge?: SandboxFsBridge): Prom
   await mkdir(parentDir, { recursive: true });
 }
 
-export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
+export function createApplyPatchTool(
+  agentHome: string, basePolicy?: FilesystemPolicy, baseBridge?: SandboxFsBridge, resolveAccess?: ResolveFileAccess,
+): Tool {
   return {
     name: 'apply_patch',
     description:
@@ -269,6 +271,7 @@ export function createApplyPatchTool(agentHome: string, policy?: FilesystemPolic
           };
         }
 
+        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
         if (policy) {
           const removedPaths = new Set<string>();
           const pathKey = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;

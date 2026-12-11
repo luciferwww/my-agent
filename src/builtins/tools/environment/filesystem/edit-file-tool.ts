@@ -5,7 +5,7 @@ import { ToolAuthorizationError } from '../../../../core/tools/operation-authori
 import { formatFileWriteDiff } from './apply-patch-update.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
 import type { FilesystemPolicy } from '../common/filesystem-policy.js';
-import type { SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
+import type { ResolveFileAccess, SandboxFsBridge } from '../common/sandbox-fs-bridge.js';
 
 function countOccurrences(haystack: string, needle: string): number {
   if (!needle) {
@@ -28,7 +28,9 @@ function formatEditResult(path: string, replacements: number): string {
   return [`path: ${path}`, `replacements: ${replacements}`].join('\n');
 }
 
-export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy, bridge?: SandboxFsBridge): Tool {
+export function createEditFileTool(
+  agentHome: string, basePolicy?: FilesystemPolicy, baseBridge?: SandboxFsBridge, resolveAccess?: ResolveFileAccess,
+): Tool {
   return {
     name: 'edit_file',
     description:
@@ -54,6 +56,7 @@ export function createEditFileTool(agentHome: string, policy?: FilesystemPolicy,
     },
     execute: async (params, context) => {
       try {
+        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
         if (typeof params.oldText !== 'string' || params.oldText.length === 0) {
           return {
             content: 'Invalid input for tool "edit_file": "oldText" must be a non-empty string',

@@ -1,16 +1,20 @@
 import { resolve } from 'node:path';
 
+import { assertDirectoryBinding, type DirectoryBinding } from '../../../../platform/filesystem/directory-binding.js';
 import type { SandboxConfig } from '../process/sandbox/config.js';
+import { canonicalPath, containsPath } from './filesystem-policy.js';
 
 export type FilesystemGrantSource =
   | 'dependency'
   | 'configured-read'
-  | 'configured-write';
+  | 'configured-write'
+  | 'session-files';
 
 export interface FilesystemGrant {
   readonly root: string;
   readonly access: 'read' | 'write';
   readonly sources: readonly FilesystemGrantSource[];
+  readonly binding?: DirectoryBinding;
 }
 
 export interface FilesystemPlan {
@@ -27,6 +31,31 @@ interface MutableGrant {
 
 export function filesystemPathKey(path: string, platform: FilesystemPlan['platform']): string {
   return platform === 'win32' ? path.toLowerCase() : path;
+}
+
+export async function canGrantSessionFiles(plan: FilesystemPlan, directory: string): Promise<boolean> {
+  const key = filesystemPathKey(directory, plan.platform);
+  const restrictions = [
+    ...plan.denied,
+    ...plan.grants.filter(grant => grant.access === 'read').map(grant => grant.root),
+  ];
+  // A new child grant must not override a restricted ancestor. Existing child rules
+  // remain more specific than the new grant and are applied by the host policy.
+  for (const path of restrictions) {
+    if (containsPath(filesystemPathKey(await canonicalPath(path), plan.platform), key)) return false;
+  }
+  return true;
+}
+
+export async function withSessionFilesGrant(
+  plan: FilesystemPlan, binding: DirectoryBinding,
+): Promise<FilesystemPlan | undefined> {
+  if (!await canGrantSessionFiles(plan, binding.path)) return undefined;
+  await assertDirectoryBinding(binding);
+  const grant: FilesystemGrant = Object.freeze({
+    root: binding.path, access: 'write', sources: Object.freeze(['session-files'] as const), binding,
+  });
+  return Object.freeze({ ...plan, grants: Object.freeze([...plan.grants, grant]) });
 }
 
 export function createFilesystemPlan(

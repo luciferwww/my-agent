@@ -51,7 +51,8 @@ export interface SystemPromptBuildParams {
   contextFiles?: ContextFile[];
   /** Agent Home absolute path rendered in every mode except `'none'`. */
   agentHome?: string;
-  artifactWorkDirectory?: string;
+  /** Prepared absolute path, null when unavailable, omitted for prompts outside root Chat Turns. */
+  sessionFilesDirectory?: string | null;
   /** Injected by prompt-factory only in full mode when subagents are enabled. */
   availableSubagents?: AvailableSubagentEntry[];
   availableSkills?: readonly SkillSummary[];

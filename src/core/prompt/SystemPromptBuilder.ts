@@ -14,7 +14,7 @@ import { renderAvailableSubagentsSection } from '../subagent/available-subagents
  *  5. project-context      - injected Context files          [full + minimal, with files]
  *
  * Delegation extensions (task specification section 11):
- *  6. agent-home           - Agent Home path context         [full + minimal]
+ *  6. environment          - Runtime environment facts      [full + minimal]
  *  7. available-subagents  - Agents available to task        [full only]
  *  8. available-skills     - Skills available to load        [full + minimal]
  */
@@ -41,8 +41,8 @@ export class SystemPromptBuilder {
     // 5. project-context — full + minimal
     this.buildProjectContextSection(lines, params);
 
-    // 6. Agent Home — full + minimal (any mode except 'none', already filtered above)
-    this.buildAgentHomeSection(lines, params);
+    // 6. Environment — full + minimal
+    this.buildEnvironmentSection(lines, params);
 
     // 7. available-subagents — full only
     if (!isMinimal) this.buildAvailableSubagentsSection(lines, params);
@@ -139,17 +139,27 @@ export class SystemPromptBuilder {
     }
   }
 
-  // ── Section 7: Agent Home ──────────────────────────────────
-
-  private buildAgentHomeSection(
-    lines: string[],
-    params: SystemPromptBuildParams,
-  ): void {
-    if (!params.agentHome) return;
-    lines.push('# Agent Home');
-    lines.push(`Your agent home directory is: ${params.agentHome}`);
-    if (params.artifactWorkDirectory) {
-      lines.push(`To deliver an image, write it to ${params.artifactWorkDirectory}, then call publish_image with its relative path.`);
+  private buildEnvironmentSection(lines: string[], params: SystemPromptBuildParams): void {
+    const directory = params.sessionFilesDirectory;
+    if (!params.agentHome && directory === undefined) return;
+    lines.push('# Environment');
+    if (params.agentHome) lines.push(`Agent Home: ${params.agentHome}`);
+    if (directory === null) {
+      lines.push(
+        'No managed session files directory is available for this turn.',
+        'If a file needs to be saved and the user has not specified another destination, explain that the session files directory is unavailable and ask where to save it. Do not fall back to Agent Home.',
+      );
+    } else if (directory !== undefined) {
+      lines.push(
+        `Write session files to: ${directory}`,
+        'Unless the user specifies another output location, use a built-in file tool with an absolute path inside this directory.',
+        'The default exec working directory is Agent Home, not this directory. Using an explicit path or cwd does not change existing exec permissions.',
+      );
+      if (params.toolNames?.includes('publish_image')) {
+        lines.push('To deliver an image, call publish_image with the file path relative to this directory.');
+      } else {
+        lines.push('Image publishing is unavailable for this turn.');
+      }
     }
     lines.push('');
   }

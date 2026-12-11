@@ -126,6 +126,15 @@ write grant. Multi-file patch permission and bridge admission are checked before
 mutations but are not a transaction or rollback. Realpath checks do not eliminate
 races or provide OS-level containment.
 
+On Windows and Linux, root Chat Turns use `work/<sessionId>/files` as the default
+destination for new files in both Sandbox modes. Runtime prepares it before building
+the system prompt. The prompt recommends an absolute path inside that directory
+only when preparation succeeds and a built-in writer is visible. With Sandbox
+enabled, the file policy must also allow the Session grant, which built-in file
+tools check per call. The grant does not override configured read-only or denied
+paths, does not apply to delegated Turns, and is never projected into the `exec`
+plan. The default `exec` working directory and existing permissions are unchanged.
+
 Tool approval no longer treats Home-external paths specially, including when
 Sandbox is off. Normal allow/deny, mandatory manual Exec approval and absence
 of bypass remain. This intentionally widens off-mode allowed host file access;
