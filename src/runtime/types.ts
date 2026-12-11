@@ -9,6 +9,7 @@ import type {
 } from '../core/model-invocation/index.js';
 import type { ModelReference } from '../core/model-resolution/index.js';
 import type { BuiltinLlmProviderConfig } from '../builtins/providers/builtin/index.js';
+import type { FilesystemPlan } from '../builtins/tools/environment/common/filesystem-plan.js';
 import type { MemoryManager } from '../core/memory/MemoryManager.js';
 import type { AttachmentStore } from '../core/media/attachment-store.js';
 import type { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
@@ -29,6 +30,7 @@ import type { RuntimeDeadlineDriver, RuntimeDeadlinePolicy } from './runtime-dea
 
 export interface RuntimeResourceSet {
   readonly appConfig: AppConfig;
+  readonly filesystemPlan?: FilesystemPlan;
   readonly runnerConfig: RunnerConfig;
   readonly resolvedConfig: AgentDefaults;
   readonly agentHome: string;
@@ -58,6 +60,8 @@ export interface RuntimeMemoryOptions {
 
 export interface RuntimeBuiltinToolOptions {
   readonly publishImage?: Tool;
+  readonly filesystemPlan?: FilesystemPlan;
+  readonly dependencyReads?: readonly string[];
   readonly resolveSessionFilesDirectory?: (context: ToolExecutionContext) => Promise<string | undefined>;
   agentHome: string;
   webFetchEnabled?: boolean;

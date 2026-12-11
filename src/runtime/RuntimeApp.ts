@@ -78,6 +78,7 @@ import { SessionPermissionRegistry } from './session/SessionPermissionRegistry.j
 import { PendingSessionRegistry } from './session/PendingSessionRegistry.js';
 import { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
 import { PUBLISH_IMAGE } from './session/publish-image.js';
+import { canGrantSessionFiles } from '../builtins/tools/environment/common/filesystem-plan.js';
 import type { ActiveParentTurn } from './subagent-orchestration.js';
 import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './policy/smart-approval.js';
 import { createToolAuthorizationPort, formatAuthorizationSummary } from './policy/tool-authorization.js';
@@ -1475,6 +1476,11 @@ export class RuntimeApp {
     const agentState = this.captureAgentState();
     const snapshot = generationPin.snapshot;
     const builtinPublisher = snapshot.tools.resolve(PUBLISH_IMAGE)?.unitId === 'builtin-environment';
+    const sandboxEnabled = this.resources.appConfig.agents.sandbox?.enabled === true;
+    const supportsSessionFiles = process.platform === 'win32' || process.platform === 'linux';
+    const sessionFilesPlan = sandboxEnabled && supportsSessionFiles
+      ? this.resources.filesystemPlan
+      : undefined;
     // Defensive stale cleanup for unexpected paths that bypassed normal finally cleanup.
     const stale = this.activeAborts.get(params.sessionId);
     if (stale) {
@@ -1497,21 +1503,29 @@ export class RuntimeApp {
         await this.reloadContextFiles();
       }
 
-      let artifactWorkDirectory: string | undefined;
-      if (builtinPublisher && params.promptMode !== 'none' && !agentState.rootToolPolicy.isDenied(PUBLISH_IMAGE)) {
+      let sessionFilesDirectory: string | undefined;
+      if (supportsSessionFiles && (params.promptMode !== 'none' || sessionFilesPlan)) {
         try {
-          artifactWorkDirectory = await this.resources.sessionManager.prepareSessionWorkDirectory(params.sessionId, controller.signal);
+          sessionFilesDirectory = await this.resources.sessionManager.prepareSessionWorkDirectory(params.sessionId, controller.signal);
         } catch (error) {
           if (!(error instanceof SessionWorkDirectoryError)) throw error;
-          log.warn('Image publication unavailable for this Turn', { sessionId: params.sessionId, error });
+          log.warn('Session files directory unavailable for this Turn', { sessionId: params.sessionId, error });
         }
       }
-      const toolPolicy = builtinPublisher && !artifactWorkDirectory
+      const toolPolicy = builtinPublisher && !sessionFilesDirectory
         ? { isDenied: (name: string) => name === PUBLISH_IMAGE || agentState.rootToolPolicy.isDenied(name) }
         : agentState.rootToolPolicy;
       const visibleToolDefinitions = snapshot.tools.visibleDefinitions(
         toolPolicy,
       );
+      let outputDirectory = sessionFilesDirectory;
+      if (outputDirectory) {
+        const hasBuiltinWriter = visibleToolDefinitions.some(({ name }) =>
+          (name === 'write_file' || name === 'apply_patch') && snapshot.tools.resolve(name)?.unitId === 'builtin-environment');
+        if (!hasBuiltinWriter || (sessionFilesPlan && !await canGrantSessionFiles(sessionFilesPlan, outputDirectory))) {
+          outputDirectory = undefined;
+        }
+      }
 
       const resolvedModel = await new ModelResolver(snapshot.providers).resolve({
         reference: params.modelReference ?? snapshot.defaultModel,
@@ -1546,7 +1560,7 @@ export class RuntimeApp {
           toolNames: visibleToolDefinitions.map(({ name }) => name),
           overrides: params,
           agentHome: this.resources.agentHome,
-          artifactWorkDirectory,
+          sessionFilesDirectory: outputDirectory ?? null,
           availableSkills,
           // Tool policy is the public delegation enablement control.
           availableSubagents: visibleToolDefinitions.some(({ name }) => name === 'task')
@@ -1574,7 +1588,8 @@ export class RuntimeApp {
         turnId: params.turnId,
         signal: controller.signal,
         skills: agentState.rootSkills,
-        ...(artifactWorkDirectory ? { artifactWorkDirectory } : {}),
+        ...(sessionFilesPlan && sessionFilesDirectory ? { sessionFilesDirectory } : {}),
+        ...(builtinPublisher && sessionFilesDirectory ? { artifactWorkDirectory: sessionFilesDirectory } : {}),
         effectiveReference,
         contextFiles: Object.freeze([...this.resources.contextFiles]),
         registrySnapshot: snapshot,
@@ -1590,7 +1605,7 @@ export class RuntimeApp {
       this.activeParentTurns.set(params.turnId, parentRecord);
       const evaluator = createToolAuthorizationEvaluator({
         model: resolvedModel, policy: toolPolicy, agentHome: this.resources.agentHome,
-        sandboxEnabled: this.resources.appConfig.agents.sandbox?.enabled === true,
+        sandboxEnabled,
         resourceConstraints: this.resources.appConfig.agents.sandbox,
         sessionManager: this.resources.sessionManager, currentTask: params.message, child: false,
         getMode: getPermissionState, getUserAuthorization: userAuthorization.get,

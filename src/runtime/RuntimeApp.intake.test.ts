@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'fs/promises';
 import { unusedInvocationPort } from '../test-fixtures/provider.js';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -93,6 +93,9 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
         expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' }));
       });
       expect(requests).toHaveLength(2);
+      expect(requests[0].system).toContain('# Environment');
+      expect(requests[0].system).toContain(`Write session files to: ${await realpath(join(agentHome, 'work', sessionId, 'files'))}`);
+      expect(requests[0].system).toContain('call publish_image with the file path relative to this directory');
       const page = await app.application.getSessionHistory({ sessionId });
       const blocks = page.items.flatMap(item => typeof item.content === 'string' ? [] : [...item.content]);
       const tools = blocks.filter(block => block.type === 'tool_use' && block.name === 'publish_image');
@@ -125,18 +128,26 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
     }
   });
 
-  it.skipIf(process.platform !== 'win32')('continues a text Turn when the image work directory cannot be prepared', async () => {
+  it.skipIf(process.platform !== 'win32' && process.platform !== 'linux').each([
+    'unavailable directory', 'unregistered publisher',
+    ...(process.platform === 'win32' ? ['disabled publisher'] as const : []),
+  ] as const)('continues a text Turn with %s', async (scenario) => {
     const requests: ModelInvocationRequest[] = [];
     const { app, testChannel, agentEvents } = await buildApp(agentHome, {
       useRealRunner: true,
       publishImage: 'output.png',
+      denyPublishImage: scenario === 'disabled publisher',
+      omitPublishImage: scenario === 'unregistered publisher',
       beforeModelRequest: async request => { requests.push(request); },
     });
     try {
       const { sessionId } = await app.application.createSession();
       const work = join(agentHome, 'work', sessionId);
-      await mkdir(work, { recursive: true });
-      await writeFile(join(work, 'files'), 'not a directory');
+      const files = join(work, 'files');
+      if (scenario === 'unavailable directory') {
+        await mkdir(work, { recursive: true });
+        await writeFile(files, 'not a directory');
+      }
       processInboundMock.mockResolvedValue({ normalized: 'Answer with text.', dropped: [] });
       await testChannel.dispatch({ sessionId, message: 'Answer with text.' });
       await vi.waitFor(() => {
@@ -147,7 +158,17 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       expect(requests).toHaveLength(1);
       expect(requests[0].tools?.map(tool => tool.name)).toContain('read_file');
       expect(requests[0].tools?.map(tool => tool.name)).not.toContain('publish_image');
+      expect(requests[0].system).toContain('# Environment');
       expect(requests[0].system).not.toContain('publish_image');
+      if (scenario === 'unavailable directory') {
+        expect(requests[0].system).toContain('No managed session files directory is available');
+        expect(requests[0].system).toContain('ask where to save it. Do not fall back to Agent Home.');
+        expect(requests[0].system).not.toContain('Write session files to:');
+      } else {
+        expect(requests[0].system).toContain(`Write session files to: ${await realpath(files)}`);
+        expect(requests[0].system).toContain('use a built-in file tool with an absolute path inside this directory');
+        expect(requests[0].system).toContain('Image publishing is unavailable');
+      }
     } finally {
       await app.close();
     }
@@ -156,18 +177,28 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
   it.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('scopes sandboxed file tools to the current Session, including after a fork', async () => {
     const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
     const requests: ModelInvocationRequest[] = [];
+    const csv = 'id,name\n1,Ada\n';
     const { app, testChannel, agentEvents } = await buildApp(agentHome, {
       useRealRunner: true,
       sandboxFiles: {
         config: { enabled: true, network: 'none', read: [], write: [], deny: [join(agentHome, 'work', 'restricted')] },
         calls,
       },
-      beforeModelRequest: async request => { requests.push(request); },
+      beforeModelRequest: async request => {
+        if (requests.length === 0) {
+          const output = request.system?.match(/^Write session files to: (.+)$/m)?.[1];
+          if (!output) throw new Error('The model was not given a Session output directory.');
+          expect(await readdir(output)).toEqual([]);
+          calls.unshift({ name: 'write_file', input: { path: join(output, 'report.csv'), content: csv } });
+        }
+        requests.push(request);
+      },
     });
     try {
       const owner = await app.application.createSession();
       const sibling = await app.application.createSession();
-      const own = join(agentHome, 'work', owner.sessionId, 'files', 'report.txt');
+      const ownerFiles = join(agentHome, 'work', owner.sessionId, 'files');
+      const own = join(ownerFiles, 'report.csv');
       const other = join(agentHome, 'work', sibling.sessionId, 'files', 'report.txt');
       const restricted = join(agentHome, 'work', 'restricted', 'report.txt');
       await mkdir(join(other, '..'), { recursive: true });
@@ -175,15 +206,18 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       await writeFile(other, 'SIBLING_PRIVATE');
       await writeFile(restricted, 'RESTRICTED_PRIVATE');
       calls.push(
-        { name: 'write_file', input: { path: own, content: 'OWNER_OUTPUT' } },
         { name: 'read_file', input: { path: other } },
         { name: 'write_file', input: { path: other, content: 'OVERWRITE' } },
         { name: 'read_file', input: { path: restricted } },
       );
-      processInboundMock.mockResolvedValue({ normalized: 'Run file tools.', dropped: [] });
-      await testChannel.dispatch({ sessionId: owner.sessionId, message: 'Run file tools.' });
+      const message = 'Generate a small CSV and save it.';
+      processInboundMock.mockResolvedValue({ normalized: message, dropped: [] });
+      await testChannel.dispatch({ sessionId: owner.sessionId, message });
       await vi.waitFor(() => expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' })));
-      expect(await readFile(own, 'utf8')).toBe('OWNER_OUTPUT');
+      expect(await readFile(own, 'utf8')).toBe(csv);
+      expect(requests[0].system).toContain(`Write session files to: ${await realpath(ownerFiles)}`);
+      expect(requests[0].system).toContain('use a built-in file tool with an absolute path inside this directory');
+      expect(requests[0].system).toContain('Using an explicit path or cwd does not change existing exec permissions.');
       expect(await readFile(other, 'utf8')).toBe('SIBLING_PRIVATE');
       const results = JSON.stringify(requests.at(-1)?.messages);
       expect(results).toContain('Sandbox filesystem policy rejects write');
@@ -203,6 +237,8 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       await testChannel.dispatch({ sessionId: fork.sessionId, message: 'Run file tools from the fork.' });
       await vi.waitFor(() => expect(agentEvents.filter(event => event.type === 'run_end')).toHaveLength(2));
       expect(await readFile(forkOutput, 'utf8')).toBe('FORK_OUTPUT');
+      expect(requests.at(-1)?.system).toContain(`Write session files to: ${await realpath(join(forkOutput, '..'))}`);
+      expect(requests.at(-1)?.system).not.toContain(await realpath(ownerFiles));
       expect(await readFile(sourceOnly, 'utf8')).toBe('SOURCE_ONLY_PRIVATE');
       const forkResults = requests.at(-1)?.messages
         .flatMap(message => typeof message.content === 'string' ? [message.content] : [])
@@ -211,6 +247,40 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
         expect(forkResults).toContain(JSON.stringify(`Sandbox filesystem policy rejects ${action}: ${sourceOnly}`).slice(1, -1));
       }
       expect(forkResults).not.toContain('SOURCE_ONLY_PRIVATE');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32' && process.platform !== 'linux').each([
+    'denied work directory', 'files is not a directory',
+  ])('does not advertise a sandboxed output path when %s', async scenario => {
+    const requests: ModelInvocationRequest[] = [];
+    const work = join(agentHome, 'work');
+    const { app, testChannel, agentEvents } = await buildApp(agentHome, {
+      useRealRunner: true,
+      sandboxFiles: {
+        config: {
+          enabled: true, network: 'none', read: [], write: [],
+          deny: scenario === 'denied work directory' ? [work] : [],
+        },
+        calls: [],
+      },
+      beforeModelRequest: async request => { requests.push(request); },
+    });
+    try {
+      const { sessionId } = await app.application.createSession();
+      if (scenario === 'files is not a directory') {
+        const root = join(work, sessionId);
+        await mkdir(root, { recursive: true });
+        await writeFile(join(root, 'files'), 'not a directory');
+      }
+      const message = 'Generate a small CSV and save it.';
+      processInboundMock.mockResolvedValue({ normalized: message, dropped: [] });
+      await testChannel.dispatch({ sessionId, message });
+      await vi.waitFor(() => expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' })));
+      expect(requests[0].system).toContain('No managed session files directory is available');
+      expect(requests[0].system).not.toContain('Write session files to:');
     } finally {
       await app.close();
     }
@@ -1345,6 +1415,8 @@ async function buildApp(
     mediaKinds?: readonly ['image'] | readonly [] | null;
     reasoning?: ReasoningCapabilities | null;
     publishImage?: string;
+    denyPublishImage?: boolean;
+    omitPublishImage?: boolean;
     sandboxFiles?: {
       config: NonNullable<RuntimeBuiltinToolOptions['sandbox']>;
       calls: { name: string; input: Record<string, unknown> }[];
@@ -1451,6 +1523,7 @@ async function buildApp(
       : {
           createSessionManager: () => ({
             initialize: vi.fn(async () => undefined),
+            prepareSessionWorkDirectory: vi.fn(async (sessionId: string) => join(agentHome, 'work', sessionId, 'files')),
             sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
             close: vi.fn(async () => undefined),
             getSubagentPresentationRoute: vi.fn(() => undefined),
@@ -1462,18 +1535,20 @@ async function buildApp(
           }) as never,
         }),
     createMemoryManager: async () => null,
-    ...(options.publishImage ? {} : { createSystemPromptBuilder: () => ({ build: () => 'SYSTEM_PROMPT' }) as never }),
+    ...(options.publishImage || options.sandboxFiles
+      ? {}
+      : { createSystemPromptBuilder: () => ({ build: () => 'SYSTEM_PROMPT' }) as never }),
     createAgentRunner: (config: AgentRunnerConfig) => options.useRealRunner
       ? new AgentRunner(config)
       : ({
           run: runnerRun,
           on: vi.fn(),
         }) as unknown as AgentRunner,
-    ...(options.sandboxFiles
+    ...(options.omitPublishImage || options.sandboxFiles
       ? {
-          getBuiltinContributionUnits: ({ agentHome, sandbox, resolveSessionFilesDirectory }) => [
+          getBuiltinContributionUnits: ({ agentHome, sandbox, filesystemPlan, resolveSessionFilesDirectory }) => [
             createEnvironmentContribution({
-              agentHome, sandbox, resolveSessionFilesDirectory,
+              agentHome, sandbox, filesystemPlan, resolveSessionFilesDirectory,
               webFetchEnabled: false, processEnabled: false, execEnabled: false,
             }),
           ],
@@ -1487,6 +1562,7 @@ async function buildApp(
 
   const app = await RuntimeApp.create({
     agentHome: agentHome,
+    ...(options.denyPublishImage ? { cliOverrides: { tools: { deny: ['publish_image'] } } } : {}),
     loadedUnits: [testChannel.unit],
     applicationConfig: {
       llm: {

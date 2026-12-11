@@ -20,7 +20,6 @@ import { MemoryManager } from '../../core/memory/index.js';
 import { SystemPromptBuilder } from '../../core/prompt/index.js';
 import {
   SessionError,
-  SessionWorkDirectoryError,
   SessionManager,
   type SessionHistoryQuery,
 } from '../../core/session/index.js';
@@ -371,11 +370,19 @@ export async function buildRuntimeHandle(
   try {
     const activeParentTurns = new Map<string, ActiveParentTurn>();
     const routeContextByTurn = new Map<string, MessageRouteContext>();
+    const sandbox = resolveSandboxConfig(bootstrap.resources.appConfig.agents.sandbox);
+    const dependencyReads = sandbox.enabled ? await getSandboxDependencyReads() : undefined;
+    const resources = {
+      ...bootstrap.resources,
+      filesystemPlan: createFilesystemPlan(sandbox, dependencyReads),
+    };
     let agentPolicies!: AgentPolicyState;
     const assembly = await assembleLoadedRuntimeUnits({
       options,
       acquiredUnits: bootstrap.acquiredUnits,
-      resources: bootstrap.resources,
+      resources,
+      sandbox,
+      dependencyReads,
       dependencies: bootstrap.dependencies,
       activeParentTurns,
       routeContextByTurn,
@@ -433,7 +440,7 @@ export async function buildRuntimeHandle(
     }
     kernel = createApplication({
       settings,
-      resources: bootstrap.resources,
+      resources,
       state: bootstrap.state,
       captureAgentState: () => agentPolicies.capture(),
       activeParentTurns,
@@ -788,6 +795,8 @@ async function assembleLoadedRuntimeUnits(params: {
   readonly options: RuntimeAppOptions;
   readonly acquiredUnits: readonly LoadedRuntimeUnit[];
   readonly resources: RuntimeResourceSet;
+  readonly sandbox: ReturnType<typeof resolveSandboxConfig>;
+  readonly dependencyReads?: readonly string[];
   readonly dependencies: RuntimeDependencies;
   readonly activeParentTurns: Map<string, ActiveParentTurn>;
   readonly routeContextByTurn: Map<string, MessageRouteContext>;
@@ -801,7 +810,9 @@ async function assembleLoadedRuntimeUnits(params: {
     webFetchEnabled: true,
     execEnabled: true,
     processEnabled: true,
-    sandbox: resolveSandboxConfig(resources.appConfig.agents.sandbox),
+    sandbox: params.sandbox,
+    filesystemPlan: resources.filesystemPlan,
+    dependencyReads: params.dependencyReads,
     ...((process.platform === 'win32' || process.platform === 'linux')
       && resources.appConfig.agents.sandbox?.enabled === true
       ? {
@@ -809,13 +820,7 @@ async function assembleLoadedRuntimeUnits(params: {
             const turn = params.activeParentTurns.get(context.turnId);
             if (!turn || turn.depth !== 0 || context.subagentDepth !== 0
               || turn.sessionId !== context.sessionId || turn.signal !== getToolTurnAuthority(context)) return undefined;
-            try {
-              return await resources.sessionManager.prepareSessionWorkDirectory(turn.sessionId, context.signal);
-            } catch (error) {
-              if (!(error instanceof SessionWorkDirectoryError)) throw error;
-              log.warn('Session files grant unavailable for this call', { sessionId: turn.sessionId, error });
-              return undefined;
-            }
+            return turn.sessionFilesDirectory;
           },
         }
       : {}),
@@ -926,10 +931,7 @@ function createRuntimeDependencies(
     },
     managedProcessLifecycle: processRegistry,
     async getBuiltinContributionUnits(options, memoryManager) {
-      const dependencyReads = options.sandbox?.enabled ? await getSandboxDependencyReads() : undefined;
-      const filesystemPlan = options.sandbox?.enabled
-        ? createFilesystemPlan(options.sandbox, dependencyReads)
-        : undefined;
+      const { dependencyReads, filesystemPlan } = options;
       const commandRunner = options.sandbox?.enabled
         ? await createMxcCommandRunner(options.sandbox, options.agentHome, undefined, dependencyReads, filesystemPlan)
         : undefined;

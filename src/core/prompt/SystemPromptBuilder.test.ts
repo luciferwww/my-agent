@@ -41,7 +41,7 @@ describe('SystemPromptBuilder', () => {
       expect(prompt).not.toContain('<available-subagents>');
     });
 
-    it('minimal mode keeps project-context / Agent Home without datetime', () => {
+    it('minimal mode keeps project-context and environment without datetime', () => {
       const prompt = new SystemPromptBuilder().build({
         mode: 'minimal',
         contextFiles: [{ path: 'IDENTITY.md', content: '# test' }],
@@ -51,8 +51,8 @@ describe('SystemPromptBuilder', () => {
       // tool-definitions section is disabled; tools are passed via LLM API
       expect(prompt).not.toContain('# Available Tools');
       expect(prompt).toContain('# Project Context');
-      expect(prompt).toContain('# Agent Home');
-      expect(prompt).toContain('Your agent home directory is: /work');
+      expect(prompt).toContain('# Environment');
+      expect(prompt).toContain('Agent Home: /work');
     });
 
     it('none mode returns empty string', () => {
@@ -203,35 +203,35 @@ describe('SystemPromptBuilder', () => {
     });
   });
 
-  // ── Agent Home (Section 7) ───────────────────────────────
-
-  describe('Agent Home section (Section 7)', () => {
-    it('renders "# Agent Home" when agentHome is set', () => {
+  describe('Environment section', () => {
+    it('reports Agent Home without inventing session files for other prompts', () => {
       const prompt = new SystemPromptBuilder().build({ agentHome: '/agent/home' });
-      expect(prompt).toContain('# Agent Home');
-      expect(prompt).toContain('Your agent home directory is: /agent/home');
+      expect(prompt).toContain('# Environment\nAgent Home: /agent/home');
+      expect(prompt).not.toMatch(/session files/i);
     });
 
-    it('renders Agent Home section in minimal mode too', () => {
-      const prompt = new SystemPromptBuilder().build({
-        mode: 'minimal',
-        agentHome: '/agent/home',
-      });
-      expect(prompt).toContain('# Agent Home');
-    });
-
-    it('skips Agent Home section when agentHome is not provided', () => {
+    it('omits the section when no environment facts are provided', () => {
       const prompt = new SystemPromptBuilder().build();
-      expect(prompt).not.toContain('# Agent Home');
+      expect(prompt).not.toContain('# Environment');
     });
+  });
 
-    it('returns empty string in none mode regardless of agentHome', () => {
-      const prompt = new SystemPromptBuilder().build({
-        mode: 'none',
-        agentHome: '/agent/home',
-      });
-      expect(prompt).toBe('');
-    });
+  it('gives the same session output and exec cwd guidance in full and minimal prompts', () => {
+    const builder = new SystemPromptBuilder();
+    const params = {
+      agentHome: '/agent/home',
+      sessionFilesDirectory: '/agent/home/work/session/files',
+      toolNames: ['publish_image'],
+    };
+    for (const mode of ['full', 'minimal'] as const) {
+      const prompt = builder.build({ ...params, mode });
+      expect(prompt).toContain('# Environment\nAgent Home: /agent/home\nWrite session files to: /agent/home/work/session/files');
+      expect(prompt).not.toMatch(/^# (Agent Home|Session files)$/m);
+      expect(prompt).toContain('The default exec working directory is Agent Home, not this directory.');
+      expect(prompt).toContain('use a built-in file tool with an absolute path inside this directory');
+      expect(prompt).toContain('Using an explicit path or cwd does not change existing exec permissions.');
+    }
+    expect(builder.build({ ...params, mode: 'none' })).toBe('');
   });
 
   // ── available-subagents (Section 8) ──────────────────────

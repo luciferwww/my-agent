@@ -13,7 +13,7 @@ retaining a Change record.
 
 ## Active
 
-- [Session Work Files](active/session-work-files/plan.md) — Verified Windows and Linux Session-scoped host Bridge grant for built-in file tools. Sandbox-on prompt changes and `exec` grants are out of scope.
+- [Session Work Files](active/session-work-files/plan.md) — Windows and Linux Session-scoped host Bridge grant and default output guidance. The owner verified default saving on a real Windows Agent with Sandbox on and off; `exec` grants remain out of scope.
 
 ## Archived
 

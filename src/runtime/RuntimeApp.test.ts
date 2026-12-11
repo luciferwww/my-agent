@@ -224,6 +224,7 @@ describe('RuntimeApp', () => {
       initialize: vi.fn(async () => undefined),
       close: vi.fn(async () => undefined),
       getPersistedSession: vi.fn(() => sessionEntry('main')),
+      prepareSessionWorkDirectory: vi.fn(async (id: string) => join(selectedAgentHome, 'work', id, 'files')),
     }) as never);
     const createMemoryManager = vi.fn(async () => null);
     const getBuiltinContributionUnits = vi.fn(() => []);
@@ -392,6 +393,7 @@ describe('RuntimeApp', () => {
           close: vi.fn(async () => undefined),
           getPersistedSession: vi.fn((sessionId: string) => sessionEntry(sessionId)),
           archiveSession,
+          prepareSessionWorkDirectory: vi.fn(async (id: string) => join(agentHome, 'work', id, 'files')),
           deleteSession,
           forkSession,
         }) as never,
@@ -691,6 +693,7 @@ describe('RuntimeApp', () => {
         initialize: vi.fn(async () => undefined),
         close: vi.fn(async () => undefined),
         getPersistedSession,
+        prepareSessionWorkDirectory: vi.fn(async (sessionId: string) => join(agentHome, 'work', sessionId, 'files')),
       }) as never,
       createSystemPromptBuilder: () => ({ build } as never),
       createAgentRunner: () => ({ run: runnerRun } as never),
@@ -1119,6 +1122,7 @@ describe('RuntimeApp', () => {
           clearPreparingSubagentSession: vi.fn(),
           createTransientSubagentTranscript: vi.fn(async () => {}),
           retainTransientSubagentTranscript,
+          prepareSessionWorkDirectory: vi.fn(async (id: string) => join(agentHome, 'work', id, 'files')),
           beginSubagentPresentation: vi.fn(async () => {}),
           endSubagentPresentation: vi.fn(async () => {}),
           clearSubagentPresentation: vi.fn(),
@@ -1568,6 +1572,7 @@ describe('RuntimeApp', () => {
             initialize: vi.fn(async () => undefined),
             close: vi.fn(async () => undefined),
             getPersistedSession: vi.fn((id: string) => sessionEntry(id)),
+            prepareSessionWorkDirectory: vi.fn(async (id: string) => join(agentHome, 'work', id, 'files')),
           }) as never,
           createAgentRunner: () => ({
             async run(params: RunParams): Promise<RunResult> {
@@ -1741,6 +1746,7 @@ describe('RuntimeApp', () => {
           close: vi.fn(async () => undefined),
           getPersistedSession: vi.fn((sessionId: string) => sessionEntry(sessionId)),
           registerPreparingSubagentSession: vi.fn(),
+          prepareSessionWorkDirectory: vi.fn(async (sessionId: string) => join(agentHome, 'work', sessionId, 'files')),
           clearPreparingSubagentSession: vi.fn(),
           createTransientSubagentTranscript: vi.fn(async () => {}),
           retainTransientSubagentTranscript: vi.fn(async () => {}),
@@ -4328,13 +4334,14 @@ function createTestDependencies(
       resolveConnection: () => ({ ok: true, connection: { endpointId: 'test' } }),
 
     }]),
-    createSessionManager: () => ({
+    createSessionManager: (agentHome) => ({
       sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
       getSubagentPresentationRoute: vi.fn(),
       initialize: vi.fn(async () => undefined),
       close: vi.fn(async () => undefined),
       getPersistedSession: vi.fn((sessionId: string) => sessionEntry(sessionId)),
       registerPreparingSubagentSession: vi.fn(),
+      prepareSessionWorkDirectory: vi.fn(async (sessionId: string) => join(agentHome, 'work', sessionId, 'files')),
       clearPreparingSubagentSession: vi.fn(),
       createTransientSubagentTranscript: vi.fn(async () => {}),
       retainTransientSubagentTranscript: vi.fn(async () => {}),
