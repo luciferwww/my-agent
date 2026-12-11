@@ -423,6 +423,11 @@ export class CliChannel implements Channel {
         break;
       }
 
+      case 'history_images_omitted':
+        this.breakStream();
+        this.output.write(yellow(`[omitted ${event.count} earlier ${event.count === 1 ? 'image' : 'images'} from model input to stay within the request limits]\n`));
+        break;
+
       case 'compaction_start':
         this.breakStream();
         this.output.write(yellow(`[compacting… trigger=${event.trigger}]\n`));

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { ChatContentBlock } from '../../core/model-invocation/index.js';
+import type { ContentBlock } from '../../core/session/types.js';
 import { ModelInvocationError } from '../../core/model-invocation/index.js';
 import type { ResolvedModel } from '../../core/model-resolution/index.js';
 import type { SessionPermissionState } from '../../core/approval/index.js';
@@ -32,8 +32,8 @@ Missing or possibly changed facts remain unknown. Prior success/approval and Age
 If you cannot establish sufficient grounds, return allow:false. Do not call tools or emit risk/confidence/source fields.`;
 
 export interface RootUserAuthorization {
-  readonly request: string | readonly ChatContentBlock[];
-  readonly steering: readonly (string | readonly ChatContentBlock[])[];
+  readonly request: string | readonly ContentBlock[];
+  readonly steering: readonly RootUserAuthorization['request'][];
 }
 
 export function createRootUserAuthorization(request: RootUserAuthorization['request']) {

@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import sharp from 'sharp';
 import { randomBytes } from 'node:crypto';
 import {
+  prepareStoredImage,
   processImageAttachment,
   processInboundMessage,
+  validateInboundMessage,
 } from './attachment-pipeline.js';
 import type { InboundContentBlock } from '../channel/index.js';
 import type { ChatContentBlock } from '../model-invocation/index.js';
@@ -101,6 +103,56 @@ describe('processImageAttachment', () => {
 });
 
 // ── processInboundMessage ───────────────────────────────────────────────────
+
+describe('prepareStoredImage', () => {
+  it('preserves a still upload byte for byte even above the inline threshold', async () => {
+    const png = await makeNoisePng(1024, 1024);
+    expect(png.byteLength).toBeGreaterThan(2 * 1024 * 1024);
+    const result = validateInboundMessage([
+      { type: 'image', source: { type: 'base64', mediaType: 'image/png', data: toBase64(png) } },
+    ]);
+    if (!result.ok || typeof result.message === 'string') throw new Error('Expected an image upload');
+    const image = result.message[0];
+    if (image?.type !== 'image') throw new Error('Expected original image bytes');
+    const stored = await prepareStoredImage(image);
+    expect(Buffer.compare(stored.bytes, png)).toBe(0);
+    expect(stored.metadata).toEqual({ mediaType: 'image/png', width: 1024, height: 1024 });
+  });
+
+  it('uses the separate APNG cover at full resolution, not the animation frame or model resize', async () => {
+    // The 2001 px red default image precedes blue and green animation frames.
+    const apng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAB9EAAAABCAYAAABpP15DAAAACGFjVEwAAAACAAAAAPONk3AAAAAfSURBVHic7cMBDQAAAMKg9y+t' +
+      'RWCj1VRVVVVVVVXVdk6sk0AK3ABOAAAAGmZjVEwAAAAAAAAH0QAAAAEAAAAAAAAAAAABAAoAAH9gmTEAAAAjZmRBVAAAAAF4nO3D' +
+      'AQ0AAADCIPuXvkVgY1upqqqqqqqqqnW7XpNATRXzNwAAABpmY1RMAAAAAgAAB9EAAAABAAAAAAAAAAAAAQAKAACS9krYAAAAI2Zk' +
+      'QVQAAAADeJztwgEJAAAAAqD+ny76IZoUAAAAAAAAALgBhQWTQJcJwwoAAAAASUVORK5CYII=',
+      'base64',
+    );
+    const stored = await prepareStoredImage({
+      type: 'image', bytes: apng, metadata: { mediaType: 'image/png', width: 2001, height: 1 },
+    });
+    expect(stored.metadata).toEqual({ mediaType: 'image/png', width: 2001, height: 1 });
+    expect(Buffer.from(stored.bytes).includes('acTL')).toBe(false);
+    const { data, info } = await sharp(stored.bytes).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(info.width).toBe(2001);
+    expect([...data.subarray(0, 3)]).toEqual([255, 0, 0]);
+  });
+
+  it.each(['image/gif', 'image/webp'] as const)('normalizes animated %s to the first frame', async (mediaType) => {
+    // Red first frame and blue second frame.
+    const gif = Buffer.from([
+      71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 128, 0, 0, 255, 0, 0, 0, 0, 0,
+      44, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 68, 1, 0,
+      44, 0, 0, 0, 0, 1, 0, 1, 0, 128, 0, 0, 255, 0, 0, 0, 2, 2, 68, 1, 0, 59,
+    ]);
+    const bytes = mediaType === 'image/gif' ? gif : await sharp(gif, { animated: true }).webp({ lossless: true }).toBuffer();
+    expect((await sharp(bytes).metadata()).pages).toBe(2);
+    const stored = await prepareStoredImage({ type: 'image', bytes, metadata: { mediaType, width: 1, height: 1 } });
+    expect(stored.metadata).toEqual({ mediaType: 'image/png', width: 1, height: 1 });
+    expect(await sharp(stored.bytes).metadata()).toMatchObject({ format: 'png', width: 1, height: 1 });
+    expect([...await sharp(stored.bytes).removeAlpha().raw().toBuffer()]).toEqual([255, 0, 0]);
+  });
+});
 
 describe('processInboundMessage', () => {
   it('passes plain text strings through unchanged', async () => {

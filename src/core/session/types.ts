@@ -11,6 +11,7 @@ import type {
 import type { SubagentTerminalFailure, SubagentTerminalResult } from '../subagent/types.js';
 import type { ToolAuthorizationMetadata } from '../approval/index.js';
 import type { ToolAuthorizationOperation } from '../tools/operation-authorization.js';
+import type { ImageAttachmentReference } from '../media/attachment-store.js';
 
 // Session metadata stored in sessions.json.
 
@@ -138,6 +139,7 @@ export interface ToolAuthorizationResultRecord extends TranscriptEntryBase {
 export type ToolExecutionTerminalRecord = TranscriptEntryBase & {
   type: 'tool_execution_terminal';
   executionId: string;
+  readonly artifact?: ImageAttachmentReference;
 } & ExecutionTerminalFact;
 
 /** Trusted Host-origin completion queued for Model delivery. */
@@ -229,9 +231,14 @@ export type TranscriptEntry =
   | PresentationRecord
   | AsyncToolTranscriptRecord;
 
-// Content blocks aligned with the model message format.
+// Persisted attachments have no Provider payload.
 
-export type ContentBlock = ChatContentBlock;
+export type ContentBlock = ChatContentBlock | ImageAttachmentReference;
+
+export interface SessionHistoryArtifact {
+  readonly entryId: string;
+  readonly reference: ImageAttachmentReference;
+}
 
 export type SessionHistoryContentBlock =
   | Exclude<ContentBlock, { type: 'tool_use' } | { type: 'thinking' }>
@@ -245,6 +252,7 @@ export type SessionHistoryContentBlock =
       status?: import('../tools/types.js').ToolResultStatus;
       result_content?: string;
       authorization?: ToolAuthorizationMetadata;
+      artifact?: SessionHistoryArtifact;
     };
 
 export interface SessionHistoryQuery {

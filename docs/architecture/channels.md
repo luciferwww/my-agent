@@ -144,8 +144,10 @@ descendants; this does not add membership or grant Child control. The route
 remains until terminal ancestor persistence and accepted Fanout settle.
 A queued `request_end` has no Session ID, so WebSocket resolves its audience
 from the earlier `user_message` through `originMessageId`; an uncorrelated
-event is not sent. `user_message.attachmentSummaries` may expose type, MIME,
-byte count, and dimensions, but never raw base64.
+event is not sent. `user_message.attachmentSummaries` may expose type, name, MIME,
+byte count, and Attachment ID, but never raw base64. WebSocket uses
+`get_session_attachment` for a separate correlated read through the Runtime
+Session observation boundary.
 
 ### 3.4 Runtime capabilities
 
@@ -310,6 +312,14 @@ The bundled HTML is a minimal reference/debugging client. A production website
 may run elsewhere and connect to the endpoint directly. Authentication, TLS,
 Origin/Host policy, and public-network hardening are deliberately outside this
 Channel and belong to the operational proxy/gateway boundary.
+
+Published image previews and downloads use the same listener via
+`GET /_my_agent/artifact/image.png?sessionId=...&entryId=...&attachmentId=...`
+(the extension must match the stored image format).
+`download=1` switches the response to attachment disposition. The route uses
+Runtime to stream the exact snapshot referenced by a committed result, without
+a WebSocket handshake or an expiring grant. It does not accept local paths or
+serve upload objects. Its transfer deadline is not a link lifetime.
 
 ### 7.1 Protocol and routing
 

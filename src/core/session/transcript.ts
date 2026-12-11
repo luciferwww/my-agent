@@ -1,10 +1,12 @@
 import { readFileSync } from 'fs';
 import { randomUUID } from 'crypto';
-import { appendFile, rename, unlink, writeFile } from 'fs/promises';
+import { appendFile, readFile, rename, unlink, writeFile } from 'fs/promises';
 import { isCanonicalSessionId, SessionDataError } from './store.js';
 import { withFileLock } from './lock.js';
 import { isToolAuthorizationMetadata } from '../approval/index.js';
 import { captureToolAuthorizationRequest } from '../tools/operation-authorization.js';
+import { isAttachmentId } from '../media/attachment-store.js';
+import { ATTACHMENT_RAW_MAX_BYTES, SUPPORTED_IMAGE_MIME } from '../media/constants.js';
 import type { CompactionRecord, TranscriptEntry, TranscriptState } from './types.js';
 import {
   normalizeReasoningPreference,
@@ -43,10 +45,6 @@ const TOOL_RESULT_STATUSES = new Set(['success', 'error', 'denied', 'aborted']);
  * closed as a Session data error.
  */
 export function loadTranscript(filePath: string): TranscriptState {
-  const byId = new Map<string, TranscriptEntry>();
-  let leafId: string | null = null;
-  let version: 1 | 2 | 3 | undefined;
-
   let raw: string;
   try {
     raw = readFileSync(filePath, 'utf-8');
@@ -55,7 +53,18 @@ export function loadTranscript(filePath: string): TranscriptState {
       cause: error,
     });
   }
+  return parseTranscript(raw, filePath);
+}
 
+export async function loadTranscriptForMaintenance(filePath: string, signal: AbortSignal): Promise<TranscriptState> {
+  const raw = await readFile(filePath, { encoding: 'utf8', signal });
+  return parseTranscript(raw, filePath);
+}
+
+function parseTranscript(raw: string, filePath: string): TranscriptState {
+  const byId = new Map<string, TranscriptEntry>();
+  let leafId: string | null = null;
+  let version: 1 | 2 | 3 | undefined;
   const lines = raw.split('\n');
   for (const line of lines) {
     const trimmed = line.trim();
@@ -231,6 +240,8 @@ function assertTranscriptEntry(
               );
             }
             assertThinkingBlock(block, entryId);
+          } else if (block.type === 'image_attachment') {
+            assertImageAttachmentBlock(block, entryId);
           }
         }
         if (hasThinking && value.invocation === undefined) {
@@ -304,6 +315,7 @@ function assertTranscriptEntry(
       }
       return;
     case 'tool_execution_terminal':
+      assertTerminalArtifact(entry, id);
       assertNonEmptyString(
         entry.executionId,
         `terminal execution "${entry.id}" execution identity`,
@@ -525,6 +537,33 @@ function isJsonValue(value: unknown): boolean {
   return isRecord(value) && Object.values(value).every(isJsonValue);
 }
 
+export function assertTerminalArtifact(value: { artifact?: unknown; outcome?: unknown }, entryId: string): void {
+  const { artifact } = value;
+  if (artifact === undefined) return;
+  if (value.outcome !== 'success' || !isRecord(artifact) || artifact.type !== 'image_attachment') {
+    throw new SessionDataError(`Session terminal "${entryId}" has an invalid image artifact.`);
+  }
+  assertImageAttachmentBlock(artifact, entryId);
+}
+
+export function assertImageAttachmentBlock(block: Record<string, unknown>, entryId: string): void {
+  const dimensions = block.dimensions;
+  if (
+    Object.keys(block).some(key => !['type', 'attachmentId', 'mediaType', 'byteLength', 'dimensions'].includes(key))
+    || typeof block.attachmentId !== 'string' || !isAttachmentId(block.attachmentId)
+    || !SUPPORTED_IMAGE_MIME.some(mime => block.mediaType === mime)
+    || !isPositiveInteger(block.byteLength) || block.byteLength > ATTACHMENT_RAW_MAX_BYTES
+    || !isRecord(dimensions) || Object.keys(dimensions).some(key => key !== 'width' && key !== 'height')
+    || !isPositiveInteger(dimensions.width) || !isPositiveInteger(dimensions.height)
+  ) {
+    throw new SessionDataError(`Session Transcript entry "${entryId}" has an invalid image attachment.`);
+  }
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
 function isNonNegativeInteger(value: unknown): boolean {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
@@ -614,6 +653,9 @@ export function assertPresentationBody(
             assertFields(block.source, ['type', 'media_type', 'data']);
             assertFields(block.dimensions, ['width', 'height']);
             break;
+          case 'image_attachment':
+            assertImageAttachmentBlock(block, entryId);
+            break;
           default:
             throw invalid();
         }
@@ -628,13 +670,14 @@ export function assertPresentationBody(
       if (Object.keys(value).some(key => !['type', 'turnId', 'callId', 'executionId', 'toolName', 'authorization'].includes(key))) throw invalid();
       return;
     case 'tool_execution_terminal':
+      assertTerminalArtifact(value, entryId);
       assertNonEmptyString(value.executionId, 'presentation executionId');
       if (!EXECUTION_OUTCOMES.has(String(value.outcome)) || typeof value.content !== 'string') throw invalid();
       if (
         ((value.outcome === 'success' || value.outcome === 'failed') && value.reason !== undefined)
         || (value.outcome === 'aborted' && !ABORTED_REASONS.has(String(value.reason)))
         || (value.outcome === 'outcome_unknown' && !OUTCOME_UNKNOWN_REASONS.has(String(value.reason)))
-        || Object.keys(value).some(key => !['type', 'executionId', 'outcome', 'content', 'reason'].includes(key))
+        || Object.keys(value).some(key => !['type', 'executionId', 'outcome', 'content', 'reason', 'artifact'].includes(key))
       ) throw invalid();
       return;
     case 'subagent_start':

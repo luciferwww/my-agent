@@ -1,5 +1,5 @@
 import { readFileSync } from 'fs';
-import { rename, unlink, writeFile } from 'fs/promises';
+import { readFile, rename, unlink, writeFile } from 'fs/promises';
 import { randomUUID } from 'crypto';
 import { SessionError } from './errors.js';
 import { withFileLock } from './lock.js';
@@ -51,19 +51,28 @@ export function createEmptyStore(): SessionStore {
 export function loadStore(storePath: string): SessionStore {
   try {
     const raw = readFileSync(storePath, 'utf-8');
-    const parsed: unknown = JSON.parse(raw);
-    return normalizeStore(parsed);
+    return parseStore(raw);
   } catch (err: unknown) {
     const error = err as { code?: string };
     if (error?.code === 'ENOENT') {
       return createEmptyStore();
     }
-    if (err instanceof SessionDataError) throw err;
-    if (err instanceof SyntaxError) {
-      throw new SessionDataError('Session Store is not valid JSON.');
-    }
     throw err;
   }
+}
+
+export async function loadStoreForMaintenance(storePath: string, signal: AbortSignal): Promise<SessionStore> {
+  return parseStore(await readFile(storePath, { encoding: 'utf8', signal }));
+}
+
+function parseStore(raw: string): SessionStore {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new SessionDataError('Session Store is not valid JSON.', { cause: error });
+  }
+  return normalizeStore(parsed);
 }
 
 /** Serializes mutations and atomically replaces sessions.json. */

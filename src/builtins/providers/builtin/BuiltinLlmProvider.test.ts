@@ -84,6 +84,7 @@ describe('BuiltinLlmProvider', () => {
           outputTokenLimit: 16_000,
         },
         { modelId: 'beta', protocol: 'anthropic-messages' },
+        { modelId: 'gamma', protocol: 'openai-chat-completions' },
       ],
     }, {
       createClient(protocol) {
@@ -98,11 +99,11 @@ describe('BuiltinLlmProvider', () => {
       protocol: BUILTIN_MODEL_ROUTER_PROTOCOL,
     });
     expect((await provider.entry.getModelCatalog()).models).toEqual([
-      { modelId: 'alpha', displayName: 'Alpha' }, { modelId: 'beta' },
+      { modelId: 'alpha', displayName: 'Alpha' }, { modelId: 'beta' }, { modelId: 'gamma' },
     ]);
     expect(Object.isFrozen(provider.entry)).toBe(true);
     expect(Object.isFrozen((await provider.entry.getModelCatalog()).models)).toBe(true);
-    expect(created).toEqual(['openai-responses', 'anthropic-messages']);
+    expect(created).toEqual(['openai-responses', 'anthropic-messages', 'openai-chat-completions']);
     await providerPort(provider.entry).chat(request);
     await providerPort(provider.entry).chat({ ...request, model: 'beta' });
     expect(calls).toEqual(['openai-responses:alpha', 'anthropic-messages:beta']);
@@ -122,6 +123,7 @@ describe('BuiltinLlmProvider', () => {
         protocol: 'builtin-model-router',
         connection: { endpointId: 'https://example.test/v1' },
         facts: {
+          toolResultImages: true,
           effectiveContextLimit: 272_000,
           maximumContextTokens: 300_000,
           maximumPromptTokens: 272_000,
@@ -130,14 +132,18 @@ describe('BuiltinLlmProvider', () => {
         invocationDefaults: { outputTokenLimit: 16_000 },
       },
     });
-    expect((await provider.entry.getModelCatalog()).resolveModel('beta', connection.connection)).toMatchObject({
+    const beta = (await provider.entry.getModelCatalog()).resolveModel('beta', connection.connection);
+    expect(beta).toMatchObject({
       ok: true,
       descriptor: {
         identity: { providerId: 'builtin', modelId: 'beta' },
         protocol: 'builtin-model-router',
         connection: { endpointId: 'https://example.test/v1' },
-        facts: { effectiveContextLimit: 131_072 },
+        facts: { effectiveContextLimit: 131_072, toolResultImages: true },
       },
+    });
+    expect((await provider.entry.getModelCatalog()).resolveModel('gamma', connection.connection)).toMatchObject({
+      ok: true, descriptor: { facts: { toolResultImages: true } },
     });
     expect((await provider.entry.getModelCatalog()).resolveModel('missing', connection.connection)).toMatchObject({
       ok: false,

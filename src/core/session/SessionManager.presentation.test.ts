@@ -4,19 +4,29 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Logger } from '../../platform/logger/index.js';
+import { AttachmentStore, createAttachmentId, type ImageAttachmentReference } from '../media/attachment-store.js';
 import { SessionManager } from './SessionManager.js';
 import * as sessionStore from './store.js';
-import { loadTranscript } from './transcript.js';
+import * as transcript from './transcript.js';
 import type { SubagentPresentationIdentity } from './types.js';
 
 describe('ancestor presentation retention', () => {
   let directory: string;
   let manager: SessionManager;
+  let attachmentStore: AttachmentStore;
   let root: string;
+
+  function historyTool(observer: SessionManager, sessionId: string, callId: string) {
+    const block = observer.getHistory({ sessionId }).items
+      .flatMap(item => typeof item.content === 'string' ? [] : item.content)
+      .find(block => block.type === 'tool_use' && block.id === callId);
+    return block?.type === 'tool_use' ? block : undefined;
+  }
 
   beforeEach(async () => {
     directory = await mkdtemp(join(tmpdir(), 'ancestor-presentation-'));
-    manager = new SessionManager(directory);
+    attachmentStore = new AttachmentStore(directory);
+    manager = new SessionManager(directory, { attachmentStore });
     root = randomUUID();
     await manager.materializeSession({ sessionId: root, createdAt: 1 });
     await manager.appendMessage(root, {
@@ -49,7 +59,7 @@ describe('ancestor presentation retention', () => {
   }
 
   function copies(sessionId: string) {
-    return [...loadTranscript(join(directory, 'sessions', `${sessionId}.jsonl`)).byId.values()]
+    return [...transcript.loadTranscript(join(directory, 'sessions', `${sessionId}.jsonl`)).byId.values()]
       .filter(record => record.type === 'presentation');
   }
 
@@ -100,6 +110,34 @@ describe('ancestor presentation retention', () => {
       ]),
     });
     await reloaded.close();
+  });
+
+  it('resolves an ancestor image reference after deleting its source Child', async () => {
+    const source = await child();
+    const bytes = Buffer.from([1, 2, 3]);
+    const reference = await attachmentStore.storeOriginal(createAttachmentId(), bytes, {
+      mediaType: 'image/png', dimensions: { width: 16, height: 12 },
+    });
+    const message = await manager.appendMessage(source.sessionId, {
+      turnId: source.turnId, role: 'user', content: [reference],
+    });
+    await manager.deleteTransientSubagentTranscript(source.sessionId);
+    const orphan = await attachmentStore.storeOriginal(createAttachmentId(), bytes, reference);
+    const failures = vi.fn();
+    await attachmentStore.sweep(
+      new AbortController().signal,
+      (retain, signal) => manager.collectRetainedAttachments(retain, signal),
+      failures,
+    );
+    expect(failures).not.toHaveBeenCalled();
+    await expect(attachmentStore.readOriginal(reference)).resolves.toEqual(bytes);
+    await expect(attachmentStore.readOriginal(orphan)).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const reloaded = new SessionManager(directory);
+    const copy = reloaded.getHistory({ sessionId: root }).items.find(item => item.sourceEntryId === message.id);
+    expect(copy?.content).toEqual([reference]);
+    expect(reloaded.findHistoryAttachment(root, copy!.entryId, reference.attachmentId)).toEqual(reference);
+    expect(reloaded.findHistoryAttachment(root, message.id, reference.attachmentId)).toBeUndefined();
   });
 
   it('copies immutable Tool facts idempotently and keeps the original delegation anchor', async () => {
@@ -262,19 +300,19 @@ describe('ancestor presentation retention', () => {
     expect(raw).not.toContain('"replay"');
     expect(raw).not.toContain('private-invocation');
     expect(raw).not.toContain('private-connection');
-    expect(loadTranscript(join(directory, 'sessions', `${a.sessionId}.jsonl`)).version).toBe(3);
+    expect(transcript.loadTranscript(join(directory, 'sessions', `${a.sessionId}.jsonl`)).version).toBe(3);
   });
 
   it.each([1, 2])('atomically upgrades a v%i ancestor without replacing native IDs', async version => {
     const path = join(directory, 'sessions', `${root}.jsonl`);
-    const records = [...loadTranscript(path).byId.values()];
+    const records = [...transcript.loadTranscript(path).byId.values()];
     const nativeIds = records.map(record => record.id);
     await manager.close();
     await writeFile(path, records.map(record => JSON.stringify(record.type === 'session'
       ? { ...record, version } : record)).join('\n') + '\n');
     manager = new SessionManager(directory);
     await child();
-    const state = loadTranscript(path);
+    const state = transcript.loadTranscript(path);
     expect(state.version).toBe(3);
     expect([...state.byId.keys()].slice(0, nativeIds.length)).toEqual(nativeIds);
   });
@@ -418,7 +456,313 @@ describe('ancestor presentation retention', () => {
     expect(await readFile(path, 'utf8')).toContain('next write');
   });
 
-  it('diagnoses metadata failures even when the terminal presentation is already durable', async () => {
+  it('retains a published artifact through an ancestor copy after the source is removed', async () => {
+    const anchor = manager.getLeafId(root)!;
+    const a = await child();
+    await manager.appendMessage(a.sessionId, {
+      turnId: a.turnId, role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call', name: 'work', input: {} }],
+    });
+    await manager.appendToolExecutionAccepted(a.sessionId, {
+      turnId: a.turnId, callId: 'call', executionId: 'execution', toolName: 'work',
+    });
+    const bytes = Buffer.from('snapshot');
+    const failures = vi.fn();
+    const sweep = () => attachmentStore.sweep(new AbortController().signal,
+      (retain, signal) => manager.collectRetainedAttachments(retain, signal), failures);
+    const terminal = { executionId: 'execution', outcome: 'success' as const, content: 'done' };
+    const snapshot = { bytes, mediaType: 'image/png' as const, dimensions: { width: 1, height: 1 } };
+    const signal = new AbortController().signal;
+    const save = attachmentStore.storeOriginal.bind(attachmentStore);
+    const saved = vi.spyOn(attachmentStore, 'storeOriginal').mockImplementationOnce(async (...args) => {
+      const reference = await save(...args);
+      await sweep();
+      await expect(attachmentStore.readOriginal(reference)).resolves.toEqual(bytes);
+      return reference;
+    });
+    const publication = manager.publishToolExecutionArtifact(a.sessionId, terminal, snapshot, signal);
+    const duplicate = manager.publishToolExecutionArtifact(a.sessionId, terminal, snapshot, signal);
+    await expect(duplicate).rejects.toThrow('conflicting terminal');
+    const result = await publication;
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(result.followUp.status).toBe('complete');
+    const copy = copies(root).find(record => record.sourceEntryId === result.entryId);
+    if (copy?.body.type !== 'tool_execution_terminal' || !copy.body.artifact) {
+      throw new Error('Expected an ancestor copy with an image artifact.');
+    }
+    const artifact = copy.body.artifact;
+    expect(historyTool(manager, a.sessionId, 'call')).toMatchObject({
+      status: 'success', result_content: 'done',
+    });
+    expect(historyTool(manager, a.sessionId, 'call')?.artifact).toEqual({
+      entryId: result.entryId, reference: artifact,
+    });
+    expect(manager.findHistoryArtifact(a.sessionId, result.entryId, artifact.attachmentId)).toEqual(artifact);
+    expect(manager.findHistoryArtifact(root, result.entryId, artifact.attachmentId)).toBeUndefined();
+    expect(manager.findHistoryArtifact(root, copy.id, randomUUID())).toBeUndefined();
+    const unrelated = await manager.materializeSession({ sessionId: randomUUID(), createdAt: 1 });
+    expect(manager.findHistoryArtifact(unrelated.sessionId, copy.id, artifact.attachmentId)).toBeUndefined();
+    await expect(manager.settleToolExecutionTerminal(a.sessionId, { ...terminal, outcome: 'failed' }, artifact))
+      .rejects.toThrow('invalid image artifact');
+    await expect(manager.settleToolExecutionTerminal(a.sessionId, terminal, artifact)).resolves.toEqual(result);
+    const other = await attachmentStore.storeOriginal(createAttachmentId(), bytes, artifact);
+    await expect(manager.settleToolExecutionTerminal(a.sessionId, terminal, other)).rejects.toThrow('conflicting terminal');
+    await manager.deleteTransientSubagentTranscript(a.sessionId);
+
+    await sweep();
+    expect(failures).not.toHaveBeenCalled();
+    await expect(attachmentStore.readOriginal(artifact)).resolves.toEqual(bytes);
+    await expect(attachmentStore.readOriginal(other)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(manager.findHistoryArtifact(root, copy.id, artifact.attachmentId)).toEqual(artifact);
+    await manager.appendMessage(root, { turnId: 'another-turn', role: 'user', content: 'continue' });
+    const reloaded = new SessionManager(directory);
+    try {
+      expect(reloaded.findHistoryArtifact(root, copy.id, artifact.attachmentId)).toEqual(artifact);
+      expect(historyTool(reloaded, root, 'call')?.artifact).toEqual({ entryId: copy.id, reference: artifact });
+    } finally {
+      await reloaded.close();
+    }
+    const before = await manager.forkSession(root, anchor);
+    expect(manager.findHistoryArtifact(before.sessionId, copy.id, artifact.attachmentId)).toBeUndefined();
+    expect(historyTool(manager, before.sessionId, 'call')).toBeUndefined();
+    const after = await manager.forkSession(root);
+    expect(manager.findHistoryArtifact(after.sessionId, copy.id, artifact.attachmentId)).toEqual(artifact);
+    expect(historyTool(manager, after.sessionId, 'call')?.artifact).toEqual({ entryId: copy.id, reference: artifact });
+    const rootRecord = transcript.loadTranscript(join(directory, 'sessions', `${root}.jsonl`)).byId.get(anchor);
+    if (!rootRecord?.parentId) throw new Error('Expected an anchor with a parent.');
+    manager.branch(root, rootRecord.parentId);
+    expect(manager.findHistoryArtifact(root, copy.id, artifact.attachmentId)).toBeUndefined();
+    expect(historyTool(manager, root, 'call')).toBeUndefined();
+  });
+
+  it.each([false, true])('resolves publication cancellation against the source append (committed: %s)', async committed => {
+    await manager.appendToolExecutionAccepted(root, {
+      turnId: 'root-turn', callId: 'root-task', executionId: 'execution', toolName: 'task',
+    });
+    const controller = new AbortController();
+    const cancellation = new Error('cancelled');
+    const bytes = Buffer.from('snapshot');
+    const save = attachmentStore.storeOriginal.bind(attachmentStore);
+    let snapshot: ImageAttachmentReference | undefined;
+    vi.spyOn(attachmentStore, 'storeOriginal').mockImplementationOnce(async (...args) => {
+      const reference = await save(...args);
+      snapshot = reference;
+      if (!committed) controller.abort(cancellation);
+      return reference;
+    });
+    if (committed) {
+      const append = transcript.appendToTranscript;
+      vi.spyOn(transcript, 'appendToTranscript').mockImplementationOnce(async (path, record) => {
+        await append(path, record);
+        controller.abort(cancellation);
+      });
+    }
+    const publication = manager.publishToolExecutionArtifact(root, {
+      executionId: 'execution', outcome: 'success', content: 'done',
+    }, { bytes, mediaType: 'image/png', dimensions: { width: 1, height: 1 } }, controller.signal);
+    if (committed) {
+      await expect(publication).resolves.toMatchObject({ followUp: { status: 'complete' } });
+    } else {
+      await expect(publication).rejects.toBe(cancellation);
+    }
+    expect(controller.signal.aborted).toBe(true);
+    if (!snapshot) throw new Error('Expected a stored snapshot before cancellation.');
+    const failures = vi.fn();
+    await attachmentStore.sweep(new AbortController().signal,
+      (retain, signal) => manager.collectRetainedAttachments(retain, signal), failures);
+    expect(failures).not.toHaveBeenCalled();
+    if (committed) {
+      await expect(attachmentStore.readOriginal(snapshot)).resolves.toEqual(bytes);
+    } else {
+      await expect(attachmentStore.readOriginal(snapshot)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+  });
+
+  it('keeps the native terminal but not its later artifact in a fork at an explicit cut', async () => {
+    const cut = manager.getLeafId(root)!;
+    await manager.appendToolExecutionAccepted(root, {
+      turnId: 'root-turn', callId: 'root-task', executionId: 'execution', toolName: 'task',
+    });
+    const artifact = await attachmentStore.storeOriginal(createAttachmentId(), Buffer.from('snapshot'), {
+      mediaType: 'image/png', dimensions: { width: 1, height: 1 },
+    });
+    const result = await manager.settleToolExecutionTerminal(root, {
+      executionId: 'execution', outcome: 'success', content: 'done',
+    }, artifact);
+    const before = await manager.forkSession(root, cut);
+    const after = await manager.forkSession(root);
+    const getTerminal = (sessionId: string) => transcript.loadTranscript(
+      join(directory, 'sessions', `${sessionId}.jsonl`),
+    ).byId.get(result.entryId);
+    expect(getTerminal(before.sessionId)).toMatchObject({ outcome: 'success', content: 'done' });
+    expect(getTerminal(before.sessionId)).not.toHaveProperty('artifact');
+    expect(getTerminal(after.sessionId)).toMatchObject({ artifact });
+    expect(manager.findHistoryArtifact(before.sessionId, result.entryId, artifact.attachmentId)).toBeUndefined();
+    expect(manager.findHistoryArtifact(after.sessionId, result.entryId, artifact.attachmentId)).toEqual(artifact);
+    expect(historyTool(manager, before.sessionId, 'root-task')).toMatchObject({ status: 'success', result_content: 'done' });
+    expect(historyTool(manager, before.sessionId, 'root-task')).not.toHaveProperty('artifact');
+    expect(historyTool(manager, after.sessionId, 'root-task')?.artifact).toEqual({ entryId: result.entryId, reference: artifact });
+  });
+
+  it('does not make an artifact visible on a branch where its tool call is absent', async () => {
+    const shared = manager.getLeafId(root)!;
+    const call = await manager.appendMessage(root, {
+      turnId: 'tool-turn', role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call', name: 'work', input: {} }],
+    });
+    await manager.appendToolExecutionAccepted(root, {
+      turnId: 'tool-turn', callId: 'call', executionId: 'execution', toolName: 'work',
+    });
+    manager.branch(root, shared);
+    const otherBranch = await manager.appendMessage(root, { turnId: 'other', role: 'user', content: 'other' });
+    const { entryId } = await manager.publishToolExecutionArtifact(root, {
+      executionId: 'execution', outcome: 'success', content: 'done',
+    }, { bytes: Buffer.from('snapshot'), mediaType: 'image/png', dimensions: { width: 1, height: 1 } },
+    new AbortController().signal);
+    const terminal = transcript.loadTranscript(join(directory, 'sessions', `${root}.jsonl`)).byId.get(entryId);
+    if (terminal?.type !== 'tool_execution_terminal' || !terminal.artifact) {
+      throw new Error('Expected the persisted artifact terminal.');
+    }
+    expect(terminal.parentId).toBe(otherBranch.id);
+    expect(manager.findHistoryArtifact(root, entryId, terminal.artifact.attachmentId)).toBeUndefined();
+    expect(historyTool(manager, root, 'call')).toBeUndefined();
+    manager.branch(root, call.id);
+    expect(manager.findHistoryArtifact(root, entryId, terminal.artifact.attachmentId)).toBeUndefined();
+    expect(historyTool(manager, root, 'call')).toMatchObject({ status: 'success', result_content: 'done' });
+    expect(historyTool(manager, root, 'call')).not.toHaveProperty('artifact');
+  });
+
+  it('returns the persisted source terminal identity when source metadata fails', async () => {
+    await manager.appendToolExecutionAccepted(root, {
+      turnId: 'root-turn', callId: 'root-task', executionId: 'execution', toolName: 'task',
+    });
+    const terminal = { executionId: 'execution', outcome: 'success' as const, content: 'done' };
+    const error = new Error('source metadata write failed');
+    vi.spyOn(sessionStore, 'updateStore').mockRejectedValueOnce(error);
+
+    const result = await manager.settleToolExecutionTerminal(root, terminal);
+    expect(result.followUp).toEqual({ status: 'failed', phase: 'source_metadata', error });
+    const path = join(directory, 'sessions', `${root}.jsonl`);
+    expect(transcript.loadTranscript(path).byId.get(result.entryId)).toMatchObject(terminal);
+    await expect(manager.settleToolExecutionTerminal(root, terminal)).resolves.toEqual({
+      entryId: result.entryId, followUp: { status: 'complete' },
+    });
+    expect([...transcript.loadTranscript(path).byId.values()]
+      .filter(record => record.type === 'tool_execution_terminal')).toHaveLength(1);
+  });
+
+  it('does not report a confirmed terminal when the source append rejects', async () => {
+    await manager.appendToolExecutionAccepted(root, {
+      turnId: 'root-turn', callId: 'root-task', executionId: 'execution', toolName: 'task',
+    });
+    const error = new Error('source append failed');
+    vi.spyOn(transcript, 'appendToTranscript').mockRejectedValueOnce(error);
+    const metadata = vi.spyOn(sessionStore, 'updateStore');
+
+    await expect(manager.settleToolExecutionTerminal(root, {
+      executionId: 'execution', outcome: 'success', content: 'done',
+    })).rejects.toBe(error);
+    expect(metadata).not.toHaveBeenCalled();
+    expect(manager.getAsyncToolRecords(root).some(record => record.type === 'tool_execution_terminal')).toBe(false);
+  });
+
+  it('reconciles a source append that wrote the record before rejecting', async () => {
+    const a = await child();
+    await manager.appendMessage(a.sessionId, {
+      turnId: a.turnId, role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call', name: 'work', input: {} }],
+    });
+    await manager.appendToolExecutionAccepted(a.sessionId, {
+      turnId: a.turnId, callId: 'call', executionId: 'execution', toolName: 'work',
+    });
+    const append = transcript.appendToTranscript;
+    vi.spyOn(transcript, 'appendToTranscript').mockImplementationOnce(async (path, record) => {
+      await append(path, record);
+      throw new Error('source append did not acknowledge completion');
+    });
+    const terminal = { executionId: 'execution', outcome: 'success' as const, content: 'done' };
+
+    const result = await manager.settleToolExecutionTerminal(a.sessionId, terminal);
+    expect(result.followUp.status).toBe('complete');
+    expect(copies(root).find(record => record.sourceEntryId === result.entryId)?.body).toMatchObject(terminal);
+    await expect(manager.settleToolExecutionTerminal(a.sessionId, terminal)).resolves.toEqual(result);
+    const records = transcript.loadTranscript(join(directory, 'sessions', `${a.sessionId}.jsonl`)).byId;
+    expect([...records.values()].filter(record => record.type === 'tool_execution_terminal'))
+      .toEqual([expect.objectContaining({ id: result.entryId, ...terminal })]);
+  });
+
+  it('does not republish when a committed append could not be confirmed', async () => {
+    await manager.appendToolExecutionAccepted(root, {
+      turnId: 'root-turn', callId: 'root-task', executionId: 'execution', toolName: 'task',
+    });
+    const appendError = new Error('source append reported failure');
+    const readError = new Error('source transcript unreadable');
+    const append = transcript.appendToTranscript;
+    const appended = vi.spyOn(transcript, 'appendToTranscript').mockImplementationOnce(async (path, record) => {
+      await append(path, record);
+      throw appendError;
+    });
+    vi.spyOn(transcript, 'loadTranscript').mockImplementationOnce(() => { throw readError; });
+    const metadata = vi.spyOn(sessionStore, 'updateStore');
+    const saved = vi.spyOn(attachmentStore, 'storeOriginal');
+    const signal = new AbortController().signal;
+    const publish = () => manager.publishToolExecutionArtifact(root, {
+      executionId: 'execution', outcome: 'success', content: 'done',
+    }, { bytes: Buffer.from('snapshot'), mediaType: 'image/png', dimensions: { width: 1, height: 1 } }, signal);
+
+    await expect(publish()).rejects.toMatchObject({ errors: [appendError, readError] });
+    await expect(publish()).rejects.toThrow('conflicting terminal');
+    expect(saved).toHaveBeenCalledTimes(1);
+    expect(appended).toHaveBeenCalledTimes(1);
+    expect(metadata).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('reconciles an ancestor append error only if the copy exists (written: %s)', async (written) => {
+    const a = await child();
+    await manager.appendMessage(a.sessionId, {
+      turnId: a.turnId, role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call', name: 'work', input: {} }],
+    });
+    await manager.appendToolExecutionAccepted(a.sessionId, {
+      turnId: a.turnId, callId: 'call', executionId: 'execution', toolName: 'work',
+    });
+    const append = transcript.appendToTranscript;
+    const error = new Error('ancestor append failed');
+    let attemptedCopyId: string | undefined;
+    vi.spyOn(transcript, 'appendToTranscript').mockImplementation(async (path, record) => {
+      if (record.type === 'presentation' && record.body.type === 'tool_execution_terminal') {
+        attemptedCopyId = record.id;
+        if (written) await append(path, record);
+        throw error;
+      }
+      await append(path, record);
+    });
+    const terminal = { executionId: 'execution', outcome: 'success' as const, content: 'done' };
+    const artifact = await attachmentStore.storeOriginal(createAttachmentId(), Buffer.from('snapshot'), {
+      mediaType: 'image/png', dimensions: { width: 1, height: 1 },
+    });
+    const result = await manager.settleToolExecutionTerminal(a.sessionId, terminal, artifact);
+    if (!attemptedCopyId) throw new Error('Expected an attempted ancestor copy.');
+    expect(manager.findHistoryArtifact(root, attemptedCopyId, artifact.attachmentId)).toEqual(written ? artifact : undefined);
+    const observedTool = historyTool(manager, root, 'call');
+    expect(observedTool).toMatchObject({ execution_id: 'execution' });
+    if (written) {
+      expect(observedTool?.artifact).toEqual({ entryId: attemptedCopyId, reference: artifact });
+    } else {
+      expect(observedTool).not.toHaveProperty('artifact');
+    }
+    const copiesForTerminal = () => copies(root).filter(record => record.sourceEntryId === result.entryId);
+    expect(copiesForTerminal()).toHaveLength(written ? 1 : 0);
+    if (written) {
+      expect(result.followUp.status).toBe('complete');
+      await expect(manager.settleToolExecutionTerminal(a.sessionId, terminal, artifact)).resolves.toEqual(result);
+      expect(copiesForTerminal()).toHaveLength(1);
+    } else {
+      expect(result.followUp).toMatchObject({ status: 'failed', phase: 'ancestor_presentation', error: { cause: error } });
+    }
+  });
+
+  it.each(['legacy append', 'settlement'] as const)('%s diagnoses metadata failures after a durable ancestor copy', async (mode) => {
     const a = await child();
     await manager.appendMessage(a.sessionId, {
       turnId: a.turnId, role: 'assistant',
@@ -434,13 +778,21 @@ describe('ancestor presentation retention', () => {
     vi.spyOn(sessionStore, 'updateStore').mockRejectedValueOnce(failure);
     const terminal = { executionId: 'execution', outcome: 'success' as const, content: 'private tool output' };
 
-    await expect(manager.appendToolExecutionTerminal(a.sessionId, terminal)).rejects.toMatchObject({
-      code: 'SESSION_PERSISTENCE_FAILED',
-      cause: failure,
-    });
+    const persistenceError = { code: 'SESSION_PERSISTENCE_FAILED', cause: failure };
+    let confirmedEntryId: string | undefined;
+    if (mode === 'legacy append') {
+      await expect(manager.appendToolExecutionTerminal(a.sessionId, terminal)).rejects.toMatchObject(persistenceError);
+    } else {
+      const result = await manager.settleToolExecutionTerminal(a.sessionId, terminal);
+      expect(result.followUp).toMatchObject({
+        status: 'failed', phase: 'ancestor_presentation', error: persistenceError,
+      });
+      confirmedEntryId = result.entryId;
+    }
     const retained = copies(root).filter(record => record.body.type === 'tool_execution_terminal');
     expect(retained).toHaveLength(1);
     const sourceEntryId = retained[0]!.sourceEntryId;
+    if (mode === 'settlement') expect(confirmedEntryId).toBe(sourceEntryId);
     expect(manager.getAsyncToolRecords(a.sessionId)).toContainEqual(expect.objectContaining({
       id: sourceEntryId, type: 'tool_execution_terminal', ...terminal,
     }));

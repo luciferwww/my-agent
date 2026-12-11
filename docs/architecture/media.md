@@ -2,15 +2,15 @@
 
 > Status: Current Authority
 > Authority: Current implemented media behavior
-> Verified: 2026-09-18
-> Ownership: Inbound media validation, limits, MIME verification, image optimization, drop reasons, and canonical content-block normalization
+> Verified: 2026-12-08
+> Ownership: Inbound validation and normalization, immutable attachment bytes, and model image derivation
 > Ownership key: media-validation-and-normalization
 
 ---
 
 ## 1. Boundary
 
-`src/core/media/` owns the attachment pipeline between [Channel](channels.md) input and Runtime queue admission. It validates ordered inbound text/image blocks atomically and returns either canonical `ChatContentBlock[]` or structured attachment failures.
+`src/core/media/` owns upload validation, immutable attachment bytes, and model image derivation. Runtime owns admission and publication, Session owns authoritative references, and Runner owns model selection budgets. Provider adapters own wire conversion.
 
 Channel owns transport and wire shape. Runtime invokes Media and rejects any failed attachment before broadcast, queueing, persistence, or Provider invocation. On success it broadcasts summaries and chooses queued or steering delivery. [Prompt](prompt.md) owns Context Hook placement. [Model Resolution](model-resolution.md) validates the resulting requested media kinds. Provider adapters own wire conversion.
 
@@ -20,12 +20,12 @@ Channel owns transport and wire shape. Runtime invokes Media and rejects any fai
 string | InboundContentBlock[]
              |
              v
-processInboundMessage(...)
+storeInboundMessage(...)
 ├── text blocks pass through in order
 ├── image-count and decoded-byte budgets
 ├── MIME allowlist and header sniffing
-├── optional image optimization
-└── normalized blocks + dropped[]
+├── full-resolution PNG projection for animation
+└── store immutable image bytes and return references, or report failures
 ```
 
 A string is returned unchanged. Array input remains a canonical block array even if it contains only text. Successful blocks keep relative order. If any image fails, the pipeline returns no admissible content and records each detected failure by original block index.
@@ -38,24 +38,26 @@ Image count ignores text blocks. The aggregate budget is charged after base64 de
 
 ## 4. Image normalization and optimization
 
-`processImageAttachment()` applies the allowlist, verifies bytes, and attaches dimensions. Oversized accepted images pass through the Sharp-backed optimizer for EXIF rotation, bounded resizing, transparency flattening, and JPEG quality reduction; any failure causes Runtime to reject the complete inbound message.
+The intake pipeline verifies image bytes and dimensions. Still uploads retain their original bytes; Sharp projects animation to one full-resolution PNG. `AttachmentStore` saves the resulting bytes under Agent Home and coordinates reservations and reads with reclamation. Runtime shares one store across intake, Session publication, Runner, reads, and background maintenance.
+
+`prepareModelImage()` projects separate request bytes without overwriting storage. It reuses compatible PNG/JPEG when within bounds; otherwise it derives a bounded image, preserving PNG alpha and using JPEG quality reduction for JPEG inputs.
 
 ## 5. Drop results
 
 The pipeline returns neutral Core failure reasons for
 unsupported/mismatched/unreadable media, size/count/aggregate limits, and
-failed optimization. Media does not own user-visible wording. Runtime rejects
-the message before any side effect and reports the Channel-owned
+failed conversion. Media does not own user-visible wording. Runtime rejects
+the message before queueing or successful presentation and reports the Channel-owned
 `ChannelOperationError` code `ATTACHMENT_REJECTED`.
 
 ## 6. Downstream use
 
-Runtime normalizes before broadcast and routing, exposes summary metadata rather than base64, and derives the `image` requirement before Model Resolution. Steering and persistence behavior belongs to the [Attachments Support Specification](../specifications/attachments-support.md).
+Runtime resolves upload reads through Session observation. For published images, it resolves the committed tool result or retained Presentation copy and streams the validated snapshot; current branch selection affects History, not reads of that committed record. Both paths use the same store. Maintenance first expires eligible Children, then scans all retained Transcript branches and ancestor copies; in-flight operations and incomplete or stale scans cannot permit unsafe reclamation. [Attachments Support](../specifications/attachments-support.md) owns exact read, retention, steering, and model-budget contracts.
 
 ## 7. Evidence
 
 | Kind | Evidence |
 |---|---|
-| Source | [Attachment pipeline](../../src/core/media/attachment-pipeline.ts), [Runtime intake](../../src/runtime/RuntimeApp.ts) |
+| Source | [Attachment pipeline](../../src/core/media/attachment-pipeline.ts), [Attachment store](../../src/core/media/attachment-store.ts), [Model projection](../../src/core/media/model-image.ts), [Runtime intake](../../src/runtime/RuntimeApp.ts) |
 | Tests | [Attachment pipeline tests](../../src/core/media/attachment-pipeline.test.ts), [Runtime intake tests](../../src/runtime/RuntimeApp.intake.test.ts) |
 | Controlling authority | [Attachments Support Specification](../specifications/attachments-support.md), [Model Resolution Specification](../specifications/model-resolution.md) |

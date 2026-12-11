@@ -1,8 +1,10 @@
 import type { ExtensionRegistrationApi, RuntimeContributionUnit } from '../../../core/registry/index.js';
+import type { Tool } from '../../../core/tools/types.js';
 import { createApplyPatchTool } from './filesystem/apply-patch-tool.js';
 import { createEditFileTool } from './filesystem/edit-file-tool.js';
 import { createListDirTool } from './filesystem/list-dir-tool.js';
 import { createReadFileTool } from './filesystem/read-file-tool.js';
+import { createModelReadImageTool } from './filesystem/read-image-tool.js';
 import { createWriteFileTool } from './filesystem/write-file-tool.js';
 import { createFileSearchTool } from './search/file-search-tool.js';
 import { createGrepSearchTool } from './search/grep-search-tool.js';
@@ -17,6 +19,7 @@ import { createFilesystemPolicy } from './common/filesystem-policy.js';
 import { createSandboxFsBridge } from './common/sandbox-fs-bridge.js';
 
 export interface EnvironmentContributionOptions {
+  readonly publishImage?: Tool;
   readonly agentHome: string;
   readonly webFetchEnabled: boolean;
   readonly execEnabled: boolean;
@@ -39,6 +42,8 @@ export function createEnvironmentContribution(
     register(api: ExtensionRegistrationApi) {
       api.registerTool(createListDirTool(options.agentHome, policy, bridge));
       api.registerTool(createReadFileTool(options.agentHome, policy, bridge));
+      api.registerTool(createModelReadImageTool(options.agentHome, bridge));
+      if (options.publishImage) api.registerTool(options.publishImage);
       api.registerTool(createFileSearchTool(options.agentHome, policy, bridge));
       api.registerTool(createGrepSearchTool(options.agentHome, policy, bridge));
       api.registerTool(createApplyPatchTool(options.agentHome, policy, bridge));

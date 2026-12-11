@@ -71,6 +71,7 @@ import {
   processRegistry,
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
+import { createPublishImageTool, PUBLISH_IMAGE } from '../session/publish-image.js';
 import type { ActiveParentTurn } from '../subagent-orchestration.js';
 import type { MessageRouteContext } from '../scheduling/queue-types.js';
 import { classifyRuntimeError } from '../errors.js';
@@ -85,6 +86,7 @@ import {
 } from './agent-home-lock.js';
 
 const log = Logger.get('RuntimeBuilder');
+const SESSION_MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 
 export interface RuntimeApplicationKernel {
   readonly application: RuntimeApplication;
@@ -94,6 +96,7 @@ export interface RuntimeApplicationKernel {
   querySessionsNeedingAbort(): string[];
   abortTurn(sessionId: string): { aborted: boolean; dropped: number };
   blockingTurnIds(generation: number): readonly string[];
+  hasActiveExecutionTree(sessionId: string): boolean;
   abortGeneration(generation: number): readonly string[];
   channelBindingsForTurn(turnId: string): readonly ChannelRuntimeBinding[] | undefined;
   presentationRouteForEvent(event: AgentEvent): ChannelEventRouting | undefined;
@@ -330,6 +333,19 @@ export async function buildRuntimeHandle(
           const { application } = kernel;
           return invokeSessionCapability(() => application.getSessionHistory(query));
         },
+        readAttachment(query: import('../../core/channel/types.js').SessionAttachmentReadQuery) {
+          if (!kernel) {
+            return Promise.reject(new Error('Runtime Session observation capability is not ready.'));
+          }
+          const { application } = kernel;
+          return invokeSessionCapability(() => application.readSessionAttachment(query));
+        },
+        withArtifactRead(query: import('../../core/channel/types.js').SessionAttachmentReadQuery, signal: AbortSignal,
+          consume: (read: import('../../core/channel/types.js').SessionArtifactRead) => Promise<void>) {
+          if (!kernel) throw new Error('Runtime Session observation capability is not ready.');
+          const { application } = kernel;
+          return invokeSessionCapability(() => application.withSessionArtifactRead(query, signal, consume));
+        },
       }),
     }),
   });
@@ -503,9 +519,41 @@ export async function buildRuntimeHandle(
     await releaseAgentHomeLockAfterFailure(agentHomeLock, error, cleanupConverged);
   }
 
+  const maintenanceAbort = new AbortController();
+  let maintenanceTimer: ReturnType<typeof setTimeout> | undefined;
+  let maintenancePass: Promise<void> | undefined;
+  const scheduleMaintenance = (delay: number): void => {
+    maintenanceTimer = setTimeout(() => {
+      const { attachmentStore, sessionManager } = bootstrap.resources;
+      const signal = maintenanceAbort.signal;
+      maintenancePass = sessionManager.sweepExpiredSubagentTranscripts(signal)
+        .then(() => sessionManager.sweepOrphanedWorkDirectories(
+          signal,
+          (sessionId) => kernel!.hasActiveExecutionTree(sessionId),
+        ).catch(error => {
+          if (!signal.aborted) log.warn('Session work directory maintenance failed', { error: messageOf(error) });
+        }))
+        .then(() => attachmentStore.sweep(
+          signal,
+          (retain, scanSignal) => sessionManager.collectRetainedAttachments(retain, scanSignal),
+          (attachmentId, error) => log.warn('Attachment reclamation failed', { attachmentId, error: messageOf(error) }),
+        ))
+        .catch(error => {
+          if (!signal.aborted) log.warn('Session maintenance failed', { error: messageOf(error) });
+        })
+        .finally(() => {
+          if (!maintenanceAbort.signal.aborted) scheduleMaintenance(SESSION_MAINTENANCE_INTERVAL_MS);
+        });
+    }, delay);
+    maintenanceTimer.unref?.();
+  };
+  scheduleMaintenance(0);
+
   let closePromise: Promise<RuntimeShutdownReport> | undefined;
   const close = (reason?: string): Promise<RuntimeShutdownReport> => {
     if (closePromise) return closePromise;
+    maintenanceAbort.abort();
+    clearTimeout(maintenanceTimer);
     const budget = new RuntimeDeadlineBudget(deadlineDriver, deadlinePolicy);
     settingsManager?.beginShutdown(budget);
     compositionManager!.beginShutdown(budget);
@@ -522,7 +570,11 @@ export async function buildRuntimeHandle(
       }
 
       const sessionCleanup = await budget.raceRemainingLazy(
-        () => bootstrap.resources.sessionManager.close(),
+        async () => {
+          await maintenancePass;
+          await bootstrap.resources.attachmentStore.drainPublications();
+          await bootstrap.resources.sessionManager.close();
+        },
       );
       if (sessionCleanup.outcome === 'completed') {
         completed.push('sessionManager');
@@ -747,6 +799,9 @@ async function assembleLoadedRuntimeUnits(params: {
     execEnabled: true,
     processEnabled: true,
     sandbox: resolveSandboxConfig(resources.appConfig.agents.sandbox),
+    ...(process.platform === 'win32' && resources.appConfig.agents.sandbox?.enabled !== true
+      ? { publishImage: createPublishImageTool(resources.sessionManager, params.activeParentTurns) }
+      : {}),
   };
   const loadedUnits: LoadedRuntimeUnit[] = [
     ...(builtinProviderConfig
@@ -766,7 +821,7 @@ async function assembleLoadedRuntimeUnits(params: {
     agentHome: options.agentHome,
     resolveToolPolicy: (profile, canSpawn) => {
       return createApplicationToolPolicy({
-        deny: [...profile.tools?.deny ?? [], ...canSpawn ? [] : ['task']],
+        deny: [...profile.tools?.deny ?? [], PUBLISH_IMAGE, ...canSpawn ? [] : ['task']],
       });
     },
   });
@@ -868,6 +923,7 @@ function createRuntimeDependencies(
           sandbox: options.sandbox,
           filesystemPlan,
           dependencyReads,
+          publishImage: options.publishImage,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),
       ]);

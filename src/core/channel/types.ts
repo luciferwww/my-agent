@@ -12,6 +12,7 @@ import type { ReasoningPreference } from '../model-invocation/index.js';
 import type { SessionErrorCode } from '../session/index.js';
 import type { ResolvedSession, SessionHistoryPage, SessionHistoryQuery } from '../session/index.js';
 import type { SettingsCapability } from '../settings/index.js';
+import type { SupportedImageMime } from '../media/constants.js';
 import type {
   AuthorizationResult,
   ToolAuthorizationOperation,
@@ -21,6 +22,7 @@ export type { ApprovalResult } from '../approval/index.js';
 
 export type ChannelOperationErrorCode =
   | 'ATTACHMENT_REJECTED'
+  | 'ATTACHMENT_UNAVAILABLE'
   | 'REQUEST_INVALID'
   | SessionErrorCode;
 
@@ -224,9 +226,33 @@ export interface ChatSessionCapability {
   ): () => void;
 }
 
+export interface SessionAttachmentReadQuery {
+  readonly sessionId: string;
+  readonly entryId: string;
+  readonly attachmentId: string;
+}
+
+export interface SessionAttachmentReadResult {
+  readonly mediaType: SupportedImageMime;
+  readonly bytes: Uint8Array;
+}
+
+export interface SessionArtifactRead {
+  readonly mediaType: SupportedImageMime;
+  readonly byteLength: number;
+  readonly chunks: AsyncIterable<Uint8Array>;
+  readonly signal: AbortSignal;
+}
+
 export interface SessionObservationCapability {
   resolveSession(sessionId: string): Promise<ResolvedSession>;
   getHistory(query: SessionHistoryQuery): Promise<SessionHistoryPage>;
+  readAttachment?(query: SessionAttachmentReadQuery): Promise<SessionAttachmentReadResult>;
+  withArtifactRead?(
+    query: SessionAttachmentReadQuery,
+    signal: AbortSignal,
+    consume: (read: SessionArtifactRead) => Promise<void>,
+  ): Promise<void>;
 }
 
 export interface ChannelRuntimeCapabilities {

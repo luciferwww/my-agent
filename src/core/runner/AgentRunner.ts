@@ -12,6 +12,8 @@ import {
   findModelInvocationError,
 } from '../model-invocation/index.js';
 import { AgentExecutionFailure } from './errors.js';
+import { prepareModelImage } from '../media/model-image.js';
+import type { ImageAttachmentReference } from '../media/attachment-store.js';
 import type { ResolvedModel } from '../model-resolution/index.js';
 import type { SessionManager } from '../session/SessionManager.js';
 import type {
@@ -24,6 +26,7 @@ import type {
   RunParams,
   RunResult,
   AgentEvent,
+  SteeringMessage,
   ToolResult,
   TurnContext,
 } from './types.js';
@@ -48,6 +51,13 @@ import {
   type PromptUsageAnchor,
 } from './context/context-budget.js';
 import { resolveInputTokenBudget } from './context/input-budget.js';
+import {
+  assertModelImageBudget,
+  modelImageEncodedBytes,
+  MODEL_REQUEST_MAX_ENCODED_BYTES,
+  MODEL_REQUEST_MAX_IMAGES,
+  type ModelImageBlock,
+} from './context/model-image-budget.js';
 import { estimatePromptTokens } from './context/token-estimation.js';
 import { filterIncompatibleThinking } from './context/filter-incompatible-thinking.js';
 import { ContextOverflowError } from './errors.js';
@@ -63,6 +73,12 @@ import {
 } from './async-tools/index.js';
 
 const logger = Logger.get('AgentRunner');
+
+function supportsModelReadImage(params: RunParams): boolean {
+  const { facts } = params.resolvedModel;
+  return facts.toolResultImages === true
+    && (facts.mediaKinds?.includes('image') ?? true);
+}
 
 interface InternalRunResult extends Omit<RunResult, 'content'> {
   content: ChatContentBlock[];
@@ -140,11 +156,13 @@ function isEmptyAbortedAssistant(record: MessageRecord): boolean {
  */
 export class AgentRunner {
   private sessionManager: SessionManager;
+  private readonly attachmentReader: AgentRunnerConfig['attachmentReader'];
   private readonly toolExecutionRuntimeState: ToolExecutionRuntimeState;
   private onEvent?: (event: AgentEvent) => void;
 
   constructor(config: AgentRunnerConfig) {
     this.sessionManager = config.sessionManager;
+    this.attachmentReader = config.attachmentReader;
     this.toolExecutionRuntimeState = config.toolExecutionRuntimeState
       ?? processToolExecutionRuntimeState;
     this.onEvent = config.onEvent;
@@ -519,8 +537,19 @@ export class AgentRunner {
     // Repair missing tool results from persisted state before loading history.
     await this.repairOrphanToolUses(turnCtx);
 
-    let messages = filterIncompatibleThinking(this.loadHistory(params.sessionId, pendingSteering), params.resolvedModel);
     const resumingSteering = pendingSteering.size > 0;
+    const visibleTools = () => [...params.toolProjection.visibleDefinitions(params.toolPolicy)]
+      .filter(tool => tool.name !== 'read_image' || supportsModelReadImage(params));
+    const historyImages = this.attachmentReader && (params.resolvedModel.facts.mediaKinds?.includes('image') ?? true)
+      ? { currentTurnId: params.turnId, candidates: new Map<ChatContentBlock, ImageAttachmentReference>() }
+      : undefined;
+    let messages = filterIncompatibleThinking(
+      await this.loadHistory(params.sessionId, pendingSteering, resumingSteering ? params.turnId : undefined, historyImages),
+      params.resolvedModel,
+    );
+    const currentPrompt = resumingSteering
+      ? undefined
+      : await this.projectRequiredImages(params.userPrompt ?? params.message);
 
     // Layer 1 prunes individual historical tool results, not the current message.
     if (compaction.enabled) {
@@ -550,6 +579,12 @@ export class AgentRunner {
         config: compaction,
       });
       let budget = check();
+      if (!compaction.enabled) {
+        if (budget.overflowTokens > 0) {
+          throw new Error('Model input with required images exceeds the context budget and compaction is disabled.');
+        }
+        return;
+      }
       if (budget.route === 'truncate_tool_results_only') {
         messages = pruneToolResultsAggregate(messages, inputBudgetTokens, compaction);
         budget = check();
@@ -583,15 +618,21 @@ export class AgentRunner {
       }
     };
 
+    const preflightImageCount = this.attachmentReader
+      ? assertModelImageBudget(
+          currentPrompt === undefined ? messages : [...messages, { role: 'user', content: currentPrompt }],
+          params.resolvedModel.protocol,
+        ).count
+      : 0;
     // Keep the initiating input outside persisted history until preflight fits.
-    if (compaction.enabled) {
+    if (compaction.enabled || preflightImageCount > 0) {
       applyContextBudget(
-        [...params.toolProjection.visibleDefinitions(params.toolPolicy)],
-        resumingSteering ? undefined : params.userPrompt ?? params.message,
+        visibleTools(),
+        currentPrompt,
       );
     }
 
-    if (!resumingSteering) {
+    if (currentPrompt !== undefined) {
       await this.sessionManager.appendMessage(params.sessionId, {
         turnId: params.turnId,
         role: 'user',
@@ -601,7 +642,7 @@ export class AgentRunner {
           ? {}
           : { reasoning: params.reasoningPreference }),
       });
-      messages = [...messages, { role: 'user', content: params.userPrompt ?? params.message }];
+      messages = [...messages, { role: 'user', content: currentPrompt }];
     }
 
     // Main LLM and tool-use loop.
@@ -614,6 +655,9 @@ export class AgentRunner {
     let steeringOpen = params.steeringSource !== undefined;
     let completionReserveHeld = false;
     let nextCallConsumesReserve = false;
+    let selectedHistoryImages = new Map<ChatContentBlock, ModelImageBlock>();
+    let suppressHistoryImages = false;
+    let lastSkippedImages = '';
     const toolFramework = new DefaultAsyncToolExecutionFramework({
       sessionManager: this.sessionManager,
       runtimeState: this.toolExecutionRuntimeState,
@@ -638,12 +682,42 @@ export class AgentRunner {
           };
         }
 
-        const tools = [...params.toolProjection.visibleDefinitions(params.toolPolicy)];
+        const tools = visibleTools();
+        const imageUsage = this.attachmentReader || supportsModelReadImage(params)
+          ? assertModelImageBudget(messages, params.resolvedModel.protocol)
+          : { count: 0, bytes: 0 };
         if (compaction.enabled && llmCallCount > 0 && !toolFramework.hasUnsettledWork()) {
           applyContextBudget(tools, undefined, Math.floor(inputBudgetTokens * INNER_LOOP_OVERFLOW_THRESHOLD));
+        } else if (!compaction.enabled && llmCallCount > 0 && imageUsage.count > 0) {
+          applyContextBudget(tools);
+        }
+        let requestMessages = messages;
+        if (historyImages?.candidates.size && !suppressHistoryImages) {
+          const selection = await this.selectHistoryImages({
+            messages,
+            candidates: historyImages.candidates,
+            previouslySelected: selectedHistoryImages,
+            imageUsage,
+            protocol: params.resolvedModel.protocol,
+            fitsContext: (modelMessages) => checkContextBudget({
+              messages: modelMessages,
+              systemPrompt: params.systemPrompt,
+              tools,
+              usageAnchor,
+              inputBudgetTokens,
+              config: compaction,
+            }).route === 'fits',
+          });
+          requestMessages = selection.messages;
+          selectedHistoryImages = selection.selected;
+          const skipKey = selection.skipped.join(',');
+          if (skipKey && skipKey !== lastSkippedImages) {
+            this.emit(turnCtx, { type: 'history_images_omitted', count: selection.skipped.length });
+          }
+          lastSkippedImages = skipKey;
         }
         const promptSnapshot = compaction.enabled
-          ? capturePromptSnapshot({ messages, systemPrompt: params.systemPrompt, tools })
+          ? capturePromptSnapshot({ messages: requestMessages, systemPrompt: params.systemPrompt, tools })
           : undefined;
 
         const assistantMessageId = randomUUID();
@@ -659,12 +733,26 @@ export class AgentRunner {
         const llmResult = await this.callLLMStream(turnCtx, {
           messageId: assistantMessageId,
           system: params.systemPrompt,
-          messages,
+          messages: requestMessages,
           tools,
           ...(params.reasoningPolicy === undefined
             ? {}
             : { reasoning: params.reasoningPolicy }),
-        }, params.resolvedModel, params.signal);
+        }, params.resolvedModel, params.signal).catch((error: unknown) => {
+          if (!(error instanceof ContextOverflowError) || selectedHistoryImages.size === 0) throw error;
+          logger.info('Retrying model input without optional history images after overflow', {
+            sessionKey: params.sessionId, turnId: params.turnId, count: selectedHistoryImages.size,
+          });
+          if (params.maxLlmCalls !== undefined && llmCallCount >= params.maxLlmCalls) {
+            throw new Error('Model input overflowed with optional images and no retry call remains.', { cause: error });
+          }
+          this.emit(turnCtx, { type: 'history_images_omitted', count: selectedHistoryImages.size });
+          suppressHistoryImages = true;
+          selectedHistoryImages.clear();
+          nextCallConsumesReserve = consumesCompletionReserve;
+          return undefined;
+        });
+        if (!llmResult) continue;
 
         totalUsage = {
           inputTokens: totalUsage.inputTokens + llmResult.usage.inputTokens,
@@ -786,7 +874,7 @@ export class AgentRunner {
           });
           messages.push({
             role: 'user',
-            content: persistedUnavailable.message.content,
+            content: this.requireModelContent(persistedUnavailable.message.content),
           });
           totalToolRounds++;
           return {
@@ -860,8 +948,12 @@ export class AgentRunner {
               role: 'toolResult',
               content: immediateBlocks,
             });
+            const persistedContent = persisted.message.content;
+            if (!Array.isArray(persistedContent)) {
+              throw new TypeError('Persisted Tool Result batch must contain content blocks.');
+            }
             const persistedByCallId = new Map(
-              (persisted.message.content as ChatContentBlock[])
+              persistedContent
                 .filter(
                   (block): block is Extract<ChatContentBlock, { type: 'tool_result' }> => (
                     block.type === 'tool_result'
@@ -947,8 +1039,7 @@ export class AgentRunner {
               ? await params.prepareSteeringMessages(claimedMessages)
               : claimedMessages;
             await this.appendInjectedMessages(
-              params.sessionId,
-              params.turnId,
+              params,
               messages,
               preparedMessages,
               pendingSteering,
@@ -1010,7 +1101,7 @@ export class AgentRunner {
   ): Promise<void> {
     this.sanitizeSessionTail(turnCtx, pendingSteering);
 
-    const messages = this.loadHistory(params.sessionId, pendingSteering);
+    const messages = await this.loadHistory(params.sessionId, pendingSteering);
     const estimatedTokens = estimatePromptTokens({ messages });
     const turnSignal = params.signal ?? new AbortController().signal;
 
@@ -1099,10 +1190,12 @@ export class AgentRunner {
    *
    * toolResult records become user-role messages for the Anthropic API.
    */
-  private loadHistory(
+  private async loadHistory(
     sessionKey: string,
     pendingSteering?: ReadonlyMap<string, ChatMessage>,
-  ): ChatMessage[] {
+    requiredTurnId?: string,
+    historyImages?: { currentTurnId: string; candidates: Map<ChatContentBlock, ImageAttachmentReference> },
+  ): Promise<ChatMessage[]> {
     const records = this.sessionManager.getMessages(sessionKey);
     const lifecycleRecords = this.sessionManager.getAsyncToolRecords(sessionKey);
 
@@ -1132,23 +1225,42 @@ export class AgentRunner {
       }
     }
 
+    const optionalTurns = new Set<string>();
+    if (historyImages) {
+      for (let index = effectiveRecords.length - 1; index >= 0 && optionalTurns.size < 2; index--) {
+        const record = effectiveRecords[index]!;
+        if (record.message.role === 'user' && record.turnId !== historyImages.currentTurnId) {
+          optionalTurns.add(record.turnId);
+        }
+      }
+    }
+
     const messages: ChatMessage[] = [];
     for (let index = 0; index < effectiveRecords.length; index++) {
       const record = effectiveRecords[index]!;
       if (isEmptyAbortedAssistant(record)) continue;
       if (record.message.role === 'toolResult') {
-        messages.push({ role: 'user', content: record.message.content });
+        const content = this.projectHistoryBaseline(record.message.content);
+        if (content.length > 0) messages.push({ role: 'user', content });
         this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id));
         continue;
       }
 
-      messages.push(pendingSteering?.get(record.id) ?? {
+      const message: ChatMessage = pendingSteering?.get(record.id) ?? {
         role: record.message.role,
-        content: record.message.content,
+        content: record.message.role === 'user'
+          ? record.turnId === requiredTurnId
+            ? await this.projectRequiredImages(record.message.content, true)
+            : this.projectHistoryBaseline(
+                record.message.content,
+                optionalTurns.has(record.turnId) ? historyImages?.candidates : undefined,
+              )
+          : this.projectHistoryBaseline(record.message.content),
         ...(record.message.role === 'assistant' && record.message.invocation !== undefined
           ? { invocation: record.message.invocation }
           : {}),
-      });
+      };
+      if (typeof message.content === 'string' || message.content.length > 0) messages.push(message);
 
       const accepted = acceptedByParent.get(record.id)?.filter(
         (candidate) => candidate.type === 'tool_execution_accepted',
@@ -1578,6 +1690,9 @@ export class AgentRunner {
     if (params.toolPolicy.isDenied(toolUse.name)) {
       return rejected('denied', `Tool "${toolUse.name}" is denied by Application policy.`);
     }
+    if (toolUse.name === 'read_image' && !supportsModelReadImage(params)) {
+      return rejected('unavailable', 'This model route does not support receiving images from tools.');
+    }
 
     if (turnSignal.aborted) {
       return {
@@ -1648,7 +1763,7 @@ export class AgentRunner {
     allowSteering: boolean,
     pendingSteering?: Map<string, ChatMessage>,
   ): Promise<boolean> {
-    const hostCompletions: string[] = [];
+    const hostCompletions: Array<string | [text: string, image: ModelImageBlock]> = [];
     while (framework.hasUnsettledWork()) {
       const event = allowSteering && params.steeringSource
         ? await this.waitForFrameworkOrSteering(framework, params.steeringSource, turnSignal)
@@ -1665,8 +1780,7 @@ export class AgentRunner {
           ? await params.prepareSteeringMessages(claimed)
           : claimed;
         await this.appendInjectedMessages(
-          params.sessionId,
-          params.turnId,
+          params,
           messages,
           prepared,
           pendingSteering,
@@ -1782,7 +1896,7 @@ export class AgentRunner {
     params: RunParams,
     turnSignal: AbortSignal,
     turnCtx: TurnContext,
-  ): Promise<string> {
+  ): Promise<string | [text: string, image: ModelImageBlock]> {
     if (event.type === 'execution_persistence_failed'
       || event.type === 'execution_invariant_failed') {
       throw event.error;
@@ -1822,15 +1936,29 @@ export class AgentRunner {
       turnId: params.turnId,
       completion,
     });
-    return renderHostTaskCompletion(completion);
+    const text = renderHostTaskCompletion(completion);
+    if (event.modelImage && event.toolName === 'read_image' && supportsModelReadImage(params)) {
+      return [
+        `${text}\nThe next image is the result of tool call ${JSON.stringify(event.callId)}.`,
+        event.modelImage,
+      ];
+    }
+    return text;
   }
 
-  private appendHostCompletionBatch(messages: ChatMessage[], completions: string[]): void {
+  private appendHostCompletionBatch(
+    messages: ChatMessage[],
+    completions: Array<string | [text: string, image: ModelImageBlock]>,
+  ): void {
     if (completions.length === 0) return;
     messages.push({
       role: 'user',
       origin: 'host',
-      content: completions.join('\n\n'),
+      content: completions.every(completion => typeof completion === 'string')
+        ? completions.join('\n\n')
+        : completions.flatMap<ChatContentBlock>(completion => typeof completion === 'string'
+          ? [{ type: 'text', text: completion }]
+          : [{ type: 'text', text: completion[0] }, completion[1]]),
     });
     completions.length = 0;
   }
@@ -1890,6 +2018,106 @@ export class AgentRunner {
     };
   }
 
+  private async projectRequiredImages(content: string | ContentBlock[], fromHistory = false): Promise<string | ChatContentBlock[]> {
+    if (typeof content === 'string') return content;
+    const projected: ChatContentBlock[] = [];
+    for (const block of content) {
+      if (fromHistory && block.type === 'image') continue;
+      if (block.type !== 'image_attachment') {
+        projected.push(block);
+        continue;
+      }
+      projected.push(await this.readModelImage(block));
+    }
+    return projected;
+  }
+
+  private async readModelImage(reference: ImageAttachmentReference): Promise<ModelImageBlock> {
+    if (!this.attachmentReader) throw new Error('Cannot read image attachment: no attachment reader.');
+    return prepareModelImage(await this.attachmentReader.readOriginal(reference), reference);
+  }
+
+  private projectHistoryBaseline(
+    content: string | ContentBlock[],
+    candidates?: Map<ChatContentBlock, ImageAttachmentReference>,
+  ): string | ChatContentBlock[] {
+    if (typeof content === 'string') return content;
+    return content.flatMap((block): ChatContentBlock[] => {
+      if (block.type === 'image') return [];
+      if (block.type !== 'image_attachment') return [block];
+      const placeholder = { type: 'text', text: '[Image attachment omitted from model context.]' } as const;
+      candidates?.set(placeholder, block);
+      return [placeholder];
+    });
+  }
+
+  private async selectHistoryImages(options: {
+    messages: ChatMessage[];
+    candidates: ReadonlyMap<ChatContentBlock, ImageAttachmentReference>;
+    previouslySelected: ReadonlyMap<ChatContentBlock, ModelImageBlock>;
+    imageUsage: { count: number; bytes: number };
+    protocol: string;
+    fitsContext: (messages: ChatMessage[]) => boolean;
+  }) {
+    const { messages, candidates, previouslySelected, imageUsage, protocol, fitsContext } = options;
+    const projected = [...messages];
+    const selected = new Map<ChatContentBlock, ModelImageBlock>();
+    const skipped: string[] = [];
+    let { count, bytes } = imageUsage;
+    const baselineFits = fitsContext(messages);
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const message = messages[index]!;
+      if (typeof message.content === 'string') continue;
+      let content = message.content;
+      for (const [blockIndex, placeholder] of message.content.entries()) {
+        const reference = candidates.get(placeholder);
+        if (!reference) continue;
+        if (!baselineFits || count >= MODEL_REQUEST_MAX_IMAGES || bytes + 4 > MODEL_REQUEST_MAX_ENCODED_BYTES) {
+          skipped.push(reference.attachmentId);
+          continue;
+        }
+        let image: ModelImageBlock;
+        try {
+          image = previouslySelected.get(placeholder) ?? await this.readModelImage(reference);
+        } catch (error) {
+          logger.warn('Unable to project optional history image', { attachmentId: reference.attachmentId, error });
+          continue;
+        }
+        const nextBytes = bytes + modelImageEncodedBytes(image, protocol);
+        if (nextBytes > MODEL_REQUEST_MAX_ENCODED_BYTES) {
+          skipped.push(reference.attachmentId);
+          continue;
+        }
+        const next = content.slice();
+        next[blockIndex] = image;
+        const previous = projected[index]!;
+        projected[index] = { ...message, content: next };
+        // Test the projection without invoking any pruning or compaction.
+        if (!fitsContext(projected)) {
+          projected[index] = previous;
+          skipped.push(reference.attachmentId);
+          continue;
+        }
+        content = next;
+        selected.set(placeholder, image);
+        count++;
+        bytes = nextBytes;
+      }
+    }
+    return { messages: selected.size ? projected : messages, selected, skipped };
+  }
+
+  private requireModelContent(content: string | ContentBlock[]): string | ChatContentBlock[] {
+    if (typeof content === 'string') return content;
+    return content.map((block) => {
+      // Transcript references are not Provider blocks and must be projected before replay.
+      if (block.type === 'image_attachment') {
+        throw new Error('Image attachment has not been projected for model input.');
+      }
+      return block;
+    });
+  }
+
   /** Extract plain text from content blocks. */
   private extractText(content: ChatContentBlock[]): string {
     return content
@@ -1899,26 +2127,38 @@ export class AgentRunner {
   }
 
   private async appendInjectedMessages(
-    sessionKey: string,
-    turnId: string,
+    params: RunParams,
     targetMessages: ChatMessage[],
-    injectedMessages: import('./types.js').SteeringMessage[],
+    injectedMessages: SteeringMessage[],
     pendingSteering?: Map<string, ChatMessage>,
   ): Promise<void> {
+    const batch: Array<{
+      persisted: Omit<SteeringMessage, 'userPrompt'>;
+      modelMessage: ChatMessage;
+    }> = [];
     for (const injected of injectedMessages) {
       const { reasoning, messageId, userPrompt, ...message } = injected;
       if (message.origin === 'host') {
         throw new TypeError('Trusted Host messages cannot enter through steering injection.');
       }
-      const modelMessage = { ...message, content: userPrompt ?? message.content };
-      targetMessages.push(modelMessage);
-      const record = await this.sessionManager.appendMessage(sessionKey, {
-        turnId,
+      const content = await this.projectRequiredImages(userPrompt ?? message.content);
+      batch.push({ persisted: { ...message, reasoning, messageId }, modelMessage: { ...message, content } });
+      if (this.attachmentReader) {
+        assertModelImageBudget([...targetMessages, ...batch.map(entry => entry.modelMessage)], params.resolvedModel.protocol);
+      }
+    }
+    if (params.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+    for (const { persisted, modelMessage } of batch) {
+      const { reasoning, messageId, role, content } = persisted;
+      const record = await this.sessionManager.appendMessage(params.sessionId, {
+        turnId: params.turnId,
         ...(messageId === undefined ? {} : { messageId }),
-        role: message.role,
-        content: message.content,
+        role,
+        content,
         ...(reasoning === undefined ? {} : { reasoning }),
       });
+      targetMessages.push(modelMessage);
       pendingSteering?.set(record.id, modelMessage);
     }
   }

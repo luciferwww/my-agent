@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { AttachmentStore, createAttachmentId } from '../media/attachment-store.js';
 import { SessionManager } from './SessionManager.js';
 import type { SessionMessageInput } from './SessionManager.js';
 
@@ -74,6 +75,45 @@ describe('SessionManager transcript behavior', () => {
     expect(messages[2]?.parentId).toBe(assistantId);
     expect(messages.every((message) => message.turnId === 'test-turn')).toBe(true);
     expect(messages.every((message) => !Object.hasOwn(message.message, 'turnId'))).toBe(true);
+  });
+
+  it('reloads and forks image references without exposing a reference on an inactive branch', async () => {
+    const sessionId = await materialize();
+    const rootMessage = manager.getMessages(sessionId)[0]!;
+    const attachmentStore = new AttachmentStore(agentHome);
+    const bytes = Buffer.from([1, 2, 3]);
+    const reference = await attachmentStore.storeOriginal(createAttachmentId(), bytes, {
+      mediaType: 'image/png', dimensions: { width: 16, height: 12 },
+    });
+    const entryId = await appendMessage(sessionId, { role: 'user', content: [reference] });
+    manager.branch(sessionId, rootMessage.id);
+    await appendMessage(sessionId, { role: 'user', content: 'alternate branch' });
+    const reloaded = new SessionManager(agentHome, { attachmentStore });
+    expect(reloaded.findHistoryAttachment(sessionId, entryId, reference.attachmentId)).toBeUndefined();
+    await attachmentStore.sweep(
+      new AbortController().signal,
+      (retain, signal) => reloaded.collectRetainedAttachments(retain, signal),
+      (_id, error) => { throw error; },
+    );
+    await expect(attachmentStore.readOriginal(reference)).resolves.toEqual(bytes);
+    const { sessionId: forkId } = await reloaded.forkSession(sessionId, entryId);
+    expect(reloaded.getHistory({ sessionId: forkId }).items.at(-1)?.content).toEqual([reference]);
+    expect(reloaded.findHistoryAttachment(forkId, entryId, reference.attachmentId)).toEqual(reference);
+    expect(reloaded.findHistoryAttachment(forkId, rootMessage.id, reference.attachmentId)).toBeUndefined();
+
+    expect(reloaded.findHistoryAttachment(sessionId, entryId, reference.attachmentId)).toBeUndefined();
+    expect(reloaded.findHistoryAttachment(forkId, entryId, reference.attachmentId)).toEqual(reference);
+  });
+
+  it('rejects an image reference with an inline payload before persisting', async () => {
+    const sessionId = await materialize();
+    const reference = {
+      type: 'image_attachment', attachmentId: randomUUID(), mediaType: 'image/png',
+      byteLength: 123, dimensions: { width: 16, height: 12 }, data: 'inline',
+    } as const;
+    await expect(appendMessage(sessionId, { role: 'user', content: [reference] }))
+      .rejects.toThrow('invalid image attachment');
+    expect(new SessionManager(agentHome).getMessages(sessionId)).toHaveLength(1);
   });
 
   it('preserves abort metadata across reload', async () => {
@@ -487,7 +527,7 @@ describe('SessionManager transcript behavior', () => {
     expect(earlier).toMatchObject({ hasMore: false, nextCursor: null });
   });
 
-  it('rejects off-branch History cursors and preserves images', async () => {
+  it('rejects off-branch History cursors and omits legacy inline image bytes without rewriting storage', async () => {
     const sessionId = await materialize(manager, 'shared');
     const sharedId = manager.getMessages(sessionId)[0]!.id;
     const abandonedId = await appendMessage(sessionId, {
@@ -495,24 +535,17 @@ describe('SessionManager transcript behavior', () => {
       content: 'abandoned',
     });
     manager.branch(sessionId, sharedId);
-    await appendMessage(sessionId, {
-      role: 'user',
-      content: [{
-        type: 'image',
-        source: { type: 'base64', media_type: 'image/png', data: 'secret' },
-        dimensions: { width: 1280, height: 720 },
-      }],
-    });
+    const image = {
+      type: 'image',
+      source: { type: 'base64', media_type: 'image/png', data: 'secret' },
+      dimensions: { width: 1280, height: 720 },
+    } as const;
+    await appendMessage(sessionId, { role: 'user', content: [image] });
 
     expect(() => manager.getHistory({ sessionId, beforeEntryId: abandonedId }))
       .toThrowError(expect.objectContaining({ code: 'SESSION_HISTORY_CURSOR_INVALID' }));
-    expect(manager.getHistory({ sessionId }).items.at(-1)?.content).toEqual([
-      {
-        type: 'image',
-        source: { type: 'base64', media_type: 'image/png', data: 'secret' },
-        dimensions: { width: 1280, height: 720 },
-      },
-    ]);
+    expect(manager.getHistory({ sessionId }).items.at(-1)?.content).toEqual([]);
+    expect(new SessionManager(agentHome).getMessages(sessionId).at(-1)?.message.content).toEqual([image]);
   });
 
   it('persists Compaction records without storing summary counters', async () => {

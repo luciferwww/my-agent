@@ -508,6 +508,32 @@ describe('Built-in Protocol Clients', () => {
     });
   });
 
+  it('keeps interleaved Anthropic tool inputs associated with their block indexes', async () => {
+    const start = (index: number, id: string) => frame({
+      type: 'content_block_start', index, content_block: { type: 'tool_use', id, name: 'read_image', input: {} },
+    });
+    const delta = (index: number, partial_json: string) => frame({
+      type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json },
+    });
+    const stop = (index: number) => frame({ type: 'content_block_stop', index });
+    const client = new AnthropicMessagesClient({
+      baseURL: 'https://example.test',
+      fetch: async () => sse(
+        frame({ type: 'message_start', message: { usage: { input_tokens: 3 } } })
+        + start(0, 'main') + delta(0, '{"path":')
+        + start(1, 'detail') + delta(1, '{"path":"detail.png"}') + stop(1)
+        + delta(0, '"main.png"}') + stop(0)
+        + frame({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 3 } })
+        + frame({ type: 'message_stop' }),
+      ),
+    });
+    await expect(client.chat(request)).resolves.toMatchObject({
+      toolCalls: ['detail', 'main'].map(callId => ({
+        callId, name: 'read_image', input: { state: 'ready', value: { path: `${callId}.png` } },
+      })),
+    });
+  });
+
   it('encodes and decodes OpenAI Responses without an output limit or ambient auth', async () => {
     const fetchImpl = vi.fn(async () => sse(
       frame({ type: 'response.created' })
@@ -1444,7 +1470,10 @@ describe('Built-in Protocol Clients', () => {
     expect(requestBody(fetchImpl, 3)).toHaveProperty('max_completion_tokens', 16);
   });
 
-  it('projects accepted receipts and trusted Host messages for all protocols', async () => {
+  it('projects accepted receipts and a Host image continuation for all protocols', async () => {
+    const text = 'Host completion: the next image is from tool call "call-1".';
+    const source = { type: 'base64' as const, media_type: 'image/png', data: 'AQID' };
+    const imageUrl = `data:${source.media_type};base64,${source.data}`;
     const lifecycleRequest: ModelInvocationRequest = {
       model: 'test',
       messages: [
@@ -1463,7 +1492,7 @@ describe('Built-in Protocol Clients', () => {
         {
           role: 'user',
           origin: 'host',
-          content: 'trusted Host completion envelope',
+          content: [{ type: 'text', text }, { type: 'image', source, dimensions: { width: 2, height: 3 } }],
         },
       ],
     };
@@ -1513,7 +1542,7 @@ describe('Built-in Protocol Clients', () => {
         role: 'user',
         content: [{ type: 'tool_result', tool_use_id: 'call-1', content: accepted }],
       },
-      { role: 'user', content: 'trusted Host completion envelope' },
+      { role: 'user', content: [{ type: 'text', text }, { type: 'image', source }] },
     ]);
     expect(requestBody(chatFetch).messages).toEqual([
       {
@@ -1526,14 +1555,14 @@ describe('Built-in Protocol Clients', () => {
         }],
       },
       { role: 'tool', tool_call_id: 'call-1', content: accepted },
-      { role: 'user', content: 'trusted Host completion envelope' },
+      { role: 'user', content: [{ type: 'text', text }, { type: 'image_url', image_url: { url: imageUrl } }] },
     ]);
     expect(requestBody(responsesFetch).input).toEqual([
       { type: 'function_call', call_id: 'call-1', name: 'demo', arguments: '{"value":1}' },
       { type: 'function_call_output', call_id: 'call-1', output: accepted },
       {
         role: 'user',
-        content: [{ type: 'input_text', text: 'trusted Host completion envelope' }],
+        content: [{ type: 'input_text', text }, { type: 'input_image', image_url: imageUrl }],
       },
     ]);
   });

@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import type { CurrentCallApprovalCapability } from '../core/approval/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import sharp from 'sharp';
 import { ModelInvocationError } from '../core/model-invocation/index.js';
 import { unusedInvocationPort } from '../test-fixtures/provider.js';
 import type {
@@ -41,6 +42,7 @@ import { CompositionCoordinator } from './composition/composition-coordinator.js
 import * as runtimeBootstrap from './composition/bootstrap.js';
 import { RuntimeCompositionManager } from './composition/runtime-composition-manager.js';
 import { createBuiltinLlmProviderUnit } from '../builtins/providers/builtin/index.js';
+import { createEnvironmentContribution } from '../builtins/tools/environment/contribution.js';
 import type { RuntimeHandle } from './composition/runtime-composition.js';
 import type {
   RunTurnParams,
@@ -55,6 +57,11 @@ import { SessionManager } from '../core/session/SessionManager.js';
 import { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
 import { ensureAgentContext } from '../core/agent-context/index.js';
 import { DEFAULT_MEMORY_CONFIG } from '../core/memory/index.js';
+
+// Fail-closed tests intentionally retain ownership; real lock behavior is covered in process integration tests.
+vi.mock('./composition/agent-home-lock.js', () => ({
+  acquireAgentHomeLock: async () => ({ release: async () => {} }),
+}));
 
 async function requestApprovalForTest(
   capability: CurrentCallApprovalCapability | undefined,
@@ -212,6 +219,7 @@ describe('RuntimeApp', () => {
   it('routes Agent state, Environment Tools, and prompts to agentHome', async () => {
     const selectedAgentHome = join(agentHome, 'agent-home');
     const createSessionManager = vi.fn(() => ({
+      sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
       getSubagentPresentationRoute: vi.fn(),
       initialize: vi.fn(async () => undefined),
       close: vi.fn(async () => undefined),
@@ -298,6 +306,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: closeSessionManager,
@@ -328,6 +337,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => {
@@ -376,6 +386,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -439,6 +450,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -469,6 +481,7 @@ describe('RuntimeApp', () => {
 
       dependencies: createTestDependencies({
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -673,6 +686,7 @@ describe('RuntimeApp', () => {
 
     const deps = createTestDependencies({
       createSessionManager: () => ({
+        sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
         getSubagentPresentationRoute: vi.fn(),
         initialize: vi.fn(async () => undefined),
         close: vi.fn(async () => undefined),
@@ -1096,6 +1110,7 @@ describe('RuntimeApp', () => {
           makeProvider('child'),
         ]),
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -1548,6 +1563,7 @@ describe('RuntimeApp', () => {
         dependencies: createTestDependencies({
           createBuiltinProviderUnit: createBuiltinLlmProviderUnit,
           createSessionManager: () => ({
+            sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
             getSubagentPresentationRoute: vi.fn(),
             initialize: vi.fn(async () => undefined),
             close: vi.fn(async () => undefined),
@@ -1719,6 +1735,7 @@ describe('RuntimeApp', () => {
       dependencies: createTestDependencies({
         createAgentRunner: () => ({ run: runnerRun }) as never,
         createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
           getSubagentPresentationRoute: vi.fn(),
           initialize: vi.fn(async () => undefined),
           close: vi.fn(async () => undefined),
@@ -3042,6 +3059,135 @@ describe('RuntimeApp', () => {
     await app.close();
   });
 
+  it.each(['openai-responses', 'openai-chat-completions', 'anthropic-messages'] as const)('sends only the image approved by the originating Channel via %s', async (protocol) => {
+    const names = ['main.png', 'detail.png'];
+    const paths = names.map(name => join(agentHome, name));
+    const images = await Promise.all(['#138acd', '#f0a844'].map(background => sharp({
+      create: { width: 2, height: 3, channels: 3, background },
+    }).png().toBuffer()));
+    await Promise.all(paths.map((path, index) => writeFile(path, images[index]!)));
+    const sessionId = randomUUID();
+    await new SessionManager(agentHome).materializeSession({ sessionId, createdAt: Date.now() });
+    const approvals: ApprovalRequest[] = [];
+    const channel = createApprovalTestChannel('image-approval', { approvalRequests: approvals, autoDecision: null });
+    const events: RuntimeEvent[] = [];
+    type WireMessage = { content?: Array<{
+      type: string;
+      image_url?: string | { url: string };
+      source?: { media_type: string; data: string };
+    }> };
+    const sent: Array<{
+      tools: Array<{ name?: string; function?: { name: string } }>;
+      input?: WireMessage[];
+      messages?: WireMessage[];
+    }> = [];
+    const baseConfig = testApplicationConfig({ providerId: 'builtin', modelId: 'test-model' });
+    const builtin = baseConfig.llm.builtin;
+    if (!builtin) throw new Error('Expected a builtin Provider fixture.');
+    const app = await RuntimeApp.create({
+      agentHome,
+      loadedUnits: [channel.unit],
+      applicationConfig: {
+        ...baseConfig,
+        llm: { ...baseConfig.llm, builtin: { ...builtin, models: [{ modelId: 'test-model', protocol }] } },
+      },
+      onEvent: event => events.push(event),
+      dependencies: {
+        getBuiltinContributionUnits: () => [createEnvironmentContribution({
+          agentHome, webFetchEnabled: false, processEnabled: false, execEnabled: false,
+        })],
+        createBuiltinProviderUnit: config => createBuiltinLlmProviderUnit(config, {
+          fetch: async (_input, init) => {
+            sent.push(JSON.parse(String(init?.body)));
+            if (protocol === 'anthropic-messages') {
+              const first = sent.length === 1;
+              const events = [
+                { type: 'message_start', message: { model: 'test-model', usage: { input_tokens: 10 } } },
+                ...(first ? names.flatMap((path, index) => [
+                  { type: 'content_block_start', index, content_block: {
+                    type: 'tool_use', id: `image-${index}`, name: 'read_image', input: {},
+                  } },
+                  { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ path }) } },
+                  { type: 'content_block_stop', index },
+                ]) : [{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Only the detail image was available.' } }]),
+                { type: 'message_delta', delta: { stop_reason: first ? 'tool_use' : 'end_turn' }, usage: { output_tokens: 2 } },
+                { type: 'message_stop' },
+              ];
+              return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+                headers: { 'content-type': 'text/event-stream' },
+              });
+            }
+            if (protocol === 'openai-chat-completions') {
+              const first = sent.length === 1;
+              const delta = first ? {
+                tool_calls: names.map((path, index) => ({
+                  index, id: `image-${index}`, type: 'function',
+                  function: { name: 'read_image', arguments: JSON.stringify({ path }) },
+                })),
+              } : { content: 'Only the detail image was available.' };
+              const chunks = [
+                { model: 'test-model', choices: [{ index: 0, delta, finish_reason: first ? 'tool_calls' : 'stop' }] },
+                { choices: [], usage: { prompt_tokens: 10, completion_tokens: 2 } },
+              ];
+              return new Response(`${chunks.map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join('')}data: [DONE]\n\n`, {
+                headers: { 'content-type': 'text/event-stream' },
+              });
+            }
+            const events = [
+              { type: 'response.created', response: { model: 'test-model' } },
+              ...(sent.length === 1
+                ? names.map((path, index) => ({
+                    type: 'response.output_item.done',
+                    item: { type: 'function_call', call_id: `image-${index}`, name: 'read_image', arguments: JSON.stringify({ path }) },
+                  }))
+                : [{ type: 'response.output_text.delta', delta: 'Only the detail image was available.' }]),
+              { type: 'response.completed', response: { usage: { input_tokens: 10, output_tokens: 2 } } },
+            ];
+            return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), {
+              headers: { 'content-type': 'text/event-stream' },
+            });
+          },
+        }),
+      },
+    });
+    const running = channel.dispatch({
+      sessionId, clientId: 'image-client',
+      message: 'Use main.png as the environment reference and detail.png as extra detail.',
+    });
+    try {
+      await vi.waitFor(() => expect(approvals).toHaveLength(2));
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.tools.map(tool => tool.name ?? tool.function?.name)).toContain('read_image');
+      for (const [index, path] of paths.entries()) {
+        const approval = approvals.find(item => item.callId === `image-${index}`);
+        expect(approval).toMatchObject({
+          toolName: 'read_image', originClientId: 'image-client',
+          operations: [{ action: 'read', targets: [{ path, type: 'file' }] }],
+        });
+        channel.respond({
+          id: approval!.id, kind: 'approval', outcome: 'submitted', decision: index === 0 ? 'deny' : 'allow',
+        });
+      }
+      await running;
+      expect(sent).toHaveLength(2);
+      const pictured = (index: number) => (sent[index]?.input ?? sent[index]?.messages ?? [])
+        .flatMap(item => Array.isArray(item.content) ? item.content : [])
+        .filter(block => block.type === 'input_image' || block.type === 'image_url' || block.type === 'image')
+        .map(block => block.source
+          ? `data:${block.source.media_type};base64,${block.source.data}`
+          : typeof block.image_url === 'string' ? block.image_url : block.image_url?.url);
+      expect(pictured(0)).toEqual([]);
+      expect(pictured(1)).toEqual([`data:image/png;base64,${images[1]!.toString('base64')}`]);
+      expect(JSON.stringify(sent[1])).toContain('denied');
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'turn_end', outcome: 'completed', result: expect.objectContaining({ text: 'Only the detail image was available.' }),
+      }));
+    } finally {
+      await app.close();
+      await running;
+    }
+  });
+
   it.each(['none', 'unavailable', 'throwing'] as const)(
     'fails closed for no-Origin Approval when candidates are %s',
     async (candidate) => {
@@ -4183,6 +4329,7 @@ function createTestDependencies(
 
     }]),
     createSessionManager: () => ({
+      sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
       getSubagentPresentationRoute: vi.fn(),
       initialize: vi.fn(async () => undefined),
       close: vi.fn(async () => undefined),

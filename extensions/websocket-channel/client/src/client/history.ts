@@ -1,13 +1,11 @@
-import {
-  SUPPORTED_IMAGE_MIME,
-  base64DecodedSize,
-} from '../attachments';
 import type {
+  ArtifactSummary,
   ConversationItem,
   ConversationSegment,
   ToolCallGroup,
 } from './conversation';
 import { isToolGroupComplete, parseTaskSubagentSessionId } from './conversation';
+import { ATTACHMENT_RAW_MAX_BYTES, SUPPORTED_IMAGE_MIME } from '../attachments';
 
 export type HistoryStatus = 'notLoaded' | 'loading' | 'loaded' | 'error';
 
@@ -23,6 +21,8 @@ export interface FailedHistoryRequest {
 }
 
 export interface HistoryContentBlock {
+  readonly attachmentId?: string;
+  readonly byteLength?: number;
   readonly type?: string;
   readonly text?: string;
   readonly id?: string;
@@ -34,11 +34,7 @@ export interface HistoryContentBlock {
   readonly name?: string;
   readonly input?: unknown;
   readonly result_content?: unknown;
-  readonly source?: {
-    readonly type?: string;
-    readonly media_type?: string;
-    readonly data?: string;
-  };
+  readonly artifact?: unknown;
   readonly dimensions?: {
     readonly width?: number;
     readonly height?: number;
@@ -122,6 +118,29 @@ export function scopeRootTurnId(scope: SubagentScope, scopes: readonly SubagentS
 }
 
 const TERMINAL_TOOL_STATUSES = new Set(['success', 'error', 'denied', 'aborted']);
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function summarizeArtifact(value: unknown): ArtifactSummary | undefined {
+  if (!value || typeof value !== 'object' || !('reference' in value)
+    || !('entryId' in value) || typeof value.entryId !== 'string' || !value.entryId) return undefined;
+  const reference = value.reference;
+  if (!reference || typeof reference !== 'object'
+    || !('type' in reference) || reference.type !== 'image_attachment'
+    || !('attachmentId' in reference) || typeof reference.attachmentId !== 'string' || !reference.attachmentId
+    || !('mediaType' in reference) || typeof reference.mediaType !== 'string' || !SUPPORTED_IMAGE_MIME.has(reference.mediaType)
+    || !('byteLength' in reference) || !positiveInteger(reference.byteLength) || reference.byteLength > ATTACHMENT_RAW_MAX_BYTES
+    || !('dimensions' in reference) || !reference.dimensions || typeof reference.dimensions !== 'object') return undefined;
+  const dimensions = reference.dimensions;
+  if (!('width' in dimensions) || !positiveInteger(dimensions.width)
+    || !('height' in dimensions) || !positiveInteger(dimensions.height)) return undefined;
+  return {
+    entryId: value.entryId, attachmentId: reference.attachmentId,
+    mediaType: reference.mediaType, byteLength: reference.byteLength, width: dimensions.width, height: dimensions.height,
+  };
+}
 
 function takeFirstMatching<T>(
   items: T[],
@@ -345,20 +364,6 @@ export function buildHistoryItems(
       continue;
     }
     if (record.role === 'user') {
-      const attachments = content
-        .filter(block =>
-          block.type === 'image'
-          && block.source?.type === 'base64'
-          && typeof block.source.media_type === 'string'
-          && SUPPORTED_IMAGE_MIME.has(block.source.media_type)
-          && typeof block.source.data === 'string')
-        .map((block, index) => ({
-          id: `${record.entryId}-image-${index}`,
-          previewUrl: `data:${block.source!.media_type};base64,${block.source!.data}`,
-          name: `Image ${index + 1} (${block.dimensions?.width ?? '?'}×${block.dimensions?.height ?? '?'})`,
-          sizeBytes: base64DecodedSize(block.source!.data!),
-          willResize: false,
-        }));
       items.push({
         kind: 'user',
         id: `history-${record.entryId}`,
@@ -371,7 +376,11 @@ export function buildHistoryItems(
           .filter(block => block.type === 'text')
           .map(block => block.text)
           .join('\n'),
-        attachments,
+        attachments: [],
+        imageReferences: content.flatMap((block) =>
+          block.type === 'image_attachment' && typeof block.attachmentId === 'string' && typeof block.byteLength === 'number'
+            ? [{ id: block.attachmentId, sizeBytes: block.byteLength, name: `Image (${block.dimensions?.width ?? '?'}×${block.dimensions?.height ?? '?'})` }]
+            : []),
         reasoning: record.reasoning,
       });
       continue;
@@ -424,6 +433,7 @@ export function buildHistoryItems(
           resultContent: block.result_content === undefined
             ? unmatched?.content ?? ''
             : String(block.result_content),
+          artifact: block.status === 'success' ? summarizeArtifact(block.artifact) : undefined,
           isError: (block.status ?? unmatched?.status) === 'error',
           expanded: false,
           resultExpanded: false,
@@ -511,10 +521,20 @@ export function mergeRealtimeWithHistory(
           : !item.messageId
             && item.turnId === historyItem.turnId
             && item.text === historyItem.text
-            && (item.attachments?.length ?? item.attachmentSummaries?.length ?? 0)
-              === (historyItem.attachments?.length ?? 0));
+            && (item.imageReferences?.length ?? item.attachments?.length ?? item.attachmentSummaries?.length ?? 0)
+              === (historyItem.imageReferences?.length || historyItem.attachments?.length || 0));
       if (!realtime) return historyItem;
       usedUsers.add(realtime);
+      if (historyItem.imageReferences?.length) {
+        return {
+          ...realtime,
+          turnId: historyItem.turnId,
+          entryId: historyItem.entryId,
+          imageReferences: historyItem.imageReferences,
+          attachments: undefined,
+          attachmentSummaries: undefined,
+        };
+      }
       return historyItem.messageId
         ? { ...realtime, turnId: historyItem.turnId, entryId: historyItem.entryId }
         : realtime;
@@ -578,6 +598,10 @@ export function mergeRealtimeWithHistory(
       if (!realtime) return historySegment;
 
       usedSegments.add(realtime.segment);
+      if (historySegment.type === 'tool_call') {
+        // History alone determines which artifacts are visible, even if the live result text wins.
+        realtime.segment.artifact = historySegment.artifact;
+      }
       if (id === historyItem.id && !usedIds.has(realtime.item.id)) {
         id = realtime.item.id;
       }

@@ -6,9 +6,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createSSRApp, type Component } from 'vue';
 import { compileScript, parse } from 'vue/compiler-sfc';
 import { renderToString } from 'vue/server-renderer';
+import * as websocketConstants from '../../../websocket-constants.js';
 import * as conversation from '../client/conversation';
 import type { ConversationItem, PendingApproval } from '../client/conversation';
-import { buildHistoryItems } from '../client/history';
+import { buildHistoryItems, mergeRealtimeWithHistory } from '../client/history';
 import * as markdown from '../client/markdown';
 import * as toolPresentation from '../client/tool-presentation';
 import { createSessionUiState } from '../client/session-state';
@@ -16,8 +17,12 @@ import { createSessionUiState } from '../client/session-state';
 let MessageItem: Component;
 let ApprovalPanel: Component;
 let ConversationPanel: Component;
+let HistoryAttachment: Component;
+let ArtifactActions: Component;
 
 beforeAll(async () => {
+  HistoryAttachment = await loadComponent('./HistoryAttachment.vue');
+  ArtifactActions = await loadComponent('./ArtifactActions.vue');
   MessageItem = await loadComponent('./MessageItem.vue');
   ApprovalPanel = await loadComponent('./ApprovalPanel.vue');
   ConversationPanel = await loadComponent('./ConversationPanel.vue');
@@ -39,7 +44,11 @@ async function loadComponent(path: string): Promise<Component> {
       if (specifier === '../client/conversation') return conversation;
       if (specifier === '../client/markdown') return markdown;
       if (specifier === '../client/tool-presentation') return toolPresentation;
+      if (specifier === '../../../websocket-constants.js') return websocketConstants;
       if (specifier === './MessageItem.vue') return { default: MessageItem };
+      if (specifier === './HistoryAttachment.vue') return { default: HistoryAttachment };
+      if (specifier === './ArtifactActions.vue') return { default: ArtifactActions };
+      if (specifier === './ApprovalPanel.vue') return { default: ApprovalPanel };
       return require(specifier);
     },
     module,
@@ -61,8 +70,54 @@ function renderConversation(items: ConversationItem[], children: Record<string, 
     scopes: [], currentSessionLabel: 'Root', pendingApprovalCount: 0,
     isConnected: true, connectionStatus: 'connected', historyStatus: 'loaded',
     historyHasMore: false, historyError: '', canRetryHistory: false,
+    readAttachment: async () => new Blob(),
   }));
 }
+
+it('renders a stored history image without an attachment summary', async () => {
+  const items = buildHistoryItems([{
+    entryId: 'upload', messageId: 'upload', role: 'user',
+    content: [{ type: 'image_attachment', attachmentId: 'image', byteLength: 32, dimensions: { width: 1, height: 1 } }],
+  }]);
+  const html = await renderConversation(items);
+  expect(html).toContain('aria-label="Open Image (1\u00d71)"');
+});
+
+it('shows a read-only Artifact summary from History without replacing the live tool result', async () => {
+  const tool = { type: 'tool_use', id: 'publish', name: 'publish_image', status: 'success' };
+  const record = { entryId: 'tool-call', turnId: 'turn', role: 'assistant' };
+  const live = buildHistoryItems([{ ...record, content: [{ ...tool, result_content: 'Live result text' }] }]);
+  live[0].segments![0].expanded = true;
+  const artifact = {
+    entryId: 'local-terminal',
+    reference: {
+      type: 'image_attachment', attachmentId: 'snapshot-id', mediaType: 'image/png',
+      byteLength: 1024, dimensions: { width: 640, height: 480 },
+    },
+  };
+  const history = buildHistoryItems([{ ...record, content: [{ ...tool, result_content: 'Saved text', artifact }] }]);
+  const html = await renderConversation(mergeRealtimeWithHistory(history, live));
+  expect(html).toContain('Image artifact · image/png · 640×480');
+  expect(html).toContain('1.0 KB');
+  expect(html).toContain('Live result text');
+  expect(html).not.toContain('<img');
+  expect(html).toContain('href="/_my_agent/artifact/image.png?sessionId=root&amp;entryId=local-terminal&amp;attachmentId=snapshot-id&amp;download=1"');
+
+  const refreshed = buildHistoryItems([{ ...record, content: [tool] }]);
+  expect(await renderConversation(mergeRealtimeWithHistory(refreshed, live))).not.toContain('Image artifact');
+});
+
+it('does not show an Artifact for a failed result or invalid image metadata', async () => {
+  const reference = { type: 'image_attachment', attachmentId: 'snapshot', mediaType: 'image/png', byteLength: 10, dimensions: { width: 1, height: 1 } };
+  const items = buildHistoryItems([{
+    entryId: 'tool-call', turnId: 'turn', role: 'assistant',
+    content: [
+      { type: 'tool_use', id: 'failed', name: 'publish_image', status: 'error', artifact: { entryId: 'failed', reference } },
+      { type: 'tool_use', id: 'invalid', name: 'publish_image', status: 'success', artifact: { entryId: 'invalid', reference: { ...reference, byteLength: -1 } } },
+    ],
+  }]);
+  expect(await renderConversation(items)).not.toContain('Image artifact');
+});
 
 describe('Assistant Turn headings', () => {
   function messages(turnId = 'c5b64474-turn'): ConversationItem[] {

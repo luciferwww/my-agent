@@ -70,7 +70,7 @@ export class AnthropicMessagesClient implements ModelInvocationPort {
       let terminal = false;
       let usage = { inputTokens: 0, outputTokens: 0 };
       let stopReason = 'end_turn';
-      let currentTool: { id: string; name: string; arguments: string } | undefined;
+      const pendingTools = new Map<number | undefined, { id: string; name: string; arguments: string }>();
       let currentThinking: {
         blockId: string;
         text: string;
@@ -126,12 +126,13 @@ export class AnthropicMessagesClient implements ModelInvocationPort {
             requireStarted(started, type);
             const block = asRecord(event.content_block);
             if (block?.type === 'tool_use') {
-              if (currentTool) throw new Error('Anthropic started overlapping Tool Calls.');
-              currentTool = {
+              const index = optionalBlockIndex(event.index);
+              if (pendingTools.has(index)) throw new Error('Anthropic reused an active Tool Call block index.');
+              pendingTools.set(index, {
                 id: readNonEmptyString(block.id, 'Anthropic Tool Call id'),
                 name: readNonEmptyString(block.name, 'Anthropic Tool Call name'),
                 arguments: '',
-              };
+              });
             } else if (block?.type === 'thinking') {
               if (currentThinking || currentRedacted) {
                 throw new Error('Anthropic started overlapping Thinking blocks.');
@@ -170,6 +171,7 @@ export class AnthropicMessagesClient implements ModelInvocationPort {
               if (text === undefined) throw new Error('Anthropic text delta is invalid.');
               yield { type: 'text_delta', text };
             } else if (delta?.type === 'input_json_delta') {
+              const currentTool = pendingTools.get(optionalBlockIndex(event.index));
               if (!currentTool) throw new Error('Anthropic sent Tool input without a Tool Call.');
               const partial = readString(delta.partial_json);
               if (partial === undefined) throw new Error('Anthropic Tool input delta is invalid.');
@@ -198,8 +200,10 @@ export class AnthropicMessagesClient implements ModelInvocationPort {
             }
             break;
           }
-          case 'content_block_stop':
+          case 'content_block_stop': {
             requireStarted(started, type);
+            const index = optionalBlockIndex(event.index);
+            const currentTool = pendingTools.get(index);
             if (currentTool) {
               if (seenCallIds.has(currentTool.id)) {
                 throw new Error(`Anthropic sent duplicate Tool Call id "${currentTool.id}".`);
@@ -210,7 +214,7 @@ export class AnthropicMessagesClient implements ModelInvocationPort {
                 name: currentTool.name,
                 input: parseToolInput(currentTool.arguments || '{}'),
               });
-              currentTool = undefined;
+              pendingTools.delete(index);
               yield { type: 'tool_call', call };
             } else if (currentThinking) {
               if (!currentThinking.signature) {
@@ -254,6 +258,7 @@ export class AnthropicMessagesClient implements ModelInvocationPort {
               };
             }
             break;
+          }
           case 'message_delta': {
             requireStarted(started, type);
             const delta = asRecord(event.delta);
@@ -273,7 +278,7 @@ export class AnthropicMessagesClient implements ModelInvocationPort {
           }
           case 'message_stop':
             requireStarted(started, type);
-            if (currentTool) throw new Error('Anthropic stopped during a Tool Call.');
+            if (pendingTools.size > 0) throw new Error('Anthropic stopped during a Tool Call.');
             if (currentThinking || currentRedacted) {
               throw new Error('Anthropic stopped during a Thinking block.');
             }
@@ -341,6 +346,10 @@ function buildAnthropicReasoning(
     thinking: { type: 'adaptive' },
     ...(effort === 'default' ? {} : { effort }),
   };
+}
+
+function optionalBlockIndex(value: unknown): number | undefined {
+  return value === undefined ? undefined : readNonNegativeInteger(value, 'Anthropic content block index');
 }
 
 function convertMessages(

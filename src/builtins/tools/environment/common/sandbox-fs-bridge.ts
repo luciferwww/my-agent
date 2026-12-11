@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { mkdir, open, readFile as readFileFromDisk, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 
@@ -51,6 +52,24 @@ function entryType(entry: { isFile(): boolean; isDirectory(): boolean }): Direct
   return 'other';
 }
 
+export async function readBoundedRegularFile(path: string, maxBytes: number): Promise<Buffer> {
+  const handle = await open(path, process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.nlink !== 1) throw new Error('Bounded read requires a regular file with one link.');
+    const buffer = Buffer.alloc(Math.min(maxBytes, info.size));
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    return buffer.subarray(0, length);
+  } finally {
+    await handle.close();
+  }
+}
+
 export function createSandboxFsBridge(
   plan: FilesystemPlan,
   policy: FilesystemPolicy,
@@ -100,14 +119,7 @@ export function createSandboxFsBridge(
       if (options?.maxBytes === undefined) {
         return await readFileFromDisk(resolved.hostPath);
       }
-      const handle = await open(resolved.hostPath, 'r');
-      try {
-        const buffer = Buffer.alloc(options.maxBytes);
-        const { bytesRead } = await handle.read(buffer, 0, options.maxBytes, 0);
-        return buffer.subarray(0, bytesRead);
-      } finally {
-        await handle.close();
-      }
+      return await readBoundedRegularFile(resolved.hostPath, options.maxBytes);
     },
 
     async readDirectory(path) {

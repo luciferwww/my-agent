@@ -58,6 +58,8 @@ export interface ProviderModelFacts {
   readonly maximumOutputTokens?: number;
   readonly toolUse?: boolean;
   readonly mediaKinds?: readonly string[];
+  /** Can receive a tool-produced image in a Host completion. */
+  readonly toolResultImages?: boolean;
   readonly reasoning?: ReasoningCapabilities;
 }
 
@@ -135,6 +137,7 @@ export interface ResolvedModel {
     maximumOutputTokens?: number;
     toolUse?: boolean;
     mediaKinds?: readonly string[];
+    toolResultImages?: boolean;
     reasoning?: ReasoningCapabilities;
   }>;
 }

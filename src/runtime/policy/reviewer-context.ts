@@ -1,6 +1,5 @@
 import { resolve } from 'node:path';
-import type { ChatContentBlock } from '../../core/model-invocation/index.js';
-import type { AsyncToolTranscriptRecord, MessageRecord } from '../../core/session/types.js';
+import type { AsyncToolTranscriptRecord, ContentBlock, MessageRecord } from '../../core/session/types.js';
 
 function credentialField(name: string): boolean {
   return /(?:apikey|token|password|passwd|secret|privatekey|credentials?|authorization|cookie)$/iu.test(name.replace(/[_-]/gu, ''));
@@ -34,7 +33,7 @@ export function containsReviewCredentials(value: unknown, agentHome?: string): b
   });
 }
 
-export function reviewText(content: string | readonly ChatContentBlock[]): string {
+export function reviewText(content: string | readonly ContentBlock[]): string {
   if (typeof content === 'string') return content;
   const text = content.filter(block => block.type === 'text').map(block => block.text).join('\n');
   return content.some(block => block.type !== 'text')

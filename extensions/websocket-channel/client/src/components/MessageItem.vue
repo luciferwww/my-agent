@@ -16,12 +16,17 @@ import {
 } from '../client/conversation';
 import { renderAssistantMarkdown } from '../client/markdown';
 import type { SubagentScope } from '../client/history';
+import type { ReadAttachment } from '../client/attachment-reads';
+import ArtifactActions from './ArtifactActions.vue';
+import HistoryAttachment from './HistoryAttachment.vue';
 import { taskAgentLabel, toolDisplayTitle, toolGroupTitle } from '../client/tool-presentation';
 
 const props = defineProps<{
   item: ConversationItem;
   isConnected: boolean;
   sourceSessionId: string;
+  observingSessionId?: string;
+  readAttachment?: ReadAttachment;
   itemsBySession: Record<string, ConversationItem[]>;
   scopes: SubagentScope[];
 }>();
@@ -33,6 +38,8 @@ const showHeader = computed(() => {
     candidate.kind === 'turn' && candidate.label === 'Assistant' && candidate.turnId === item.turnId);
   return !first || first.id === item.id;
 });
+const attachmentEntryId = computed(() => props.item.entryId
+  ?? (props.observingSessionId === props.sourceSessionId ? props.item.messageId : undefined));
 
 function childScope(segment: ConversationSegment): SubagentScope | undefined {
   return props.scopes.find(scope =>
@@ -157,6 +164,16 @@ function childSessionId(segment: ConversationSegment): string | undefined {
               >{{ segment.resultExpanded ? 'Show preview' : 'Show full result' }}</button>
             </template>
           </template>
+          <div v-if="segment.artifact" class="tool-card-summary">
+            Image artifact · {{ segment.artifact.mediaType }} · {{ segment.artifact.width }}×{{ segment.artifact.height }}
+            · {{ formatBytes(segment.artifact.byteLength) }}
+          </div>
+          <ArtifactActions
+            v-if="segment.artifact && observingSessionId"
+            :key="`${observingSessionId}:${segment.artifact.entryId}:${segment.artifact.attachmentId}`"
+            :query="{ sessionId: observingSessionId, entryId: segment.artifact.entryId, attachmentId: segment.artifact.attachmentId }"
+            :media-type="segment.artifact.mediaType"
+          />
           <section
             v-if="childSessionId(segment)"
             class="subagent-execution"
@@ -186,6 +203,8 @@ function childSessionId(segment: ConversationSegment): string | undefined {
                 :key="childItem.id"
                 :item="childItem"
                 :source-session-id="childSessionId(segment)!"
+                :observing-session-id="observingSessionId"
+                :read-attachment="readAttachment"
                 :items-by-session="itemsBySession"
                 :scopes="scopes"
                 :is-connected="isConnected"
@@ -226,6 +245,16 @@ function childSessionId(segment: ConversationSegment): string | undefined {
               <span v-if="summary.bytes != null" class="attachment-chip-size">{{ formatBytes(summary.bytes) }}</span>
             </div>
           </div>
+        </div>
+        <div v-if="attachmentEntryId && item.imageReferences?.length && observingSessionId && readAttachment" class="bubble-attachments">
+          <HistoryAttachment
+            v-for="(image, index) in item.imageReferences"
+            :key="`${observingSessionId}:${item.messageId ?? attachmentEntryId}:${image.id}:${index}`"
+            :query="{ sessionId: observingSessionId, entryId: attachmentEntryId, attachmentId: image.id }"
+            :name="image.name"
+            :connected="isConnected"
+            :read-attachment="readAttachment"
+          />
         </div>
         <div v-if="item.kind === 'user'" class="reasoning-summary">
           {{ formatReasoningSummary(item.reasoning) }}

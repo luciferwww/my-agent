@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { Paperclip, Square, X } from '@lucide/vue';
 
 interface Attachment {
@@ -7,7 +7,7 @@ interface Attachment {
   readonly name: string;
   readonly previewUrl: string;
   readonly sizeBytes: number;
-  readonly willResize: boolean;
+  readonly animation?: 'animated' | 'still' | 'unknown';
 }
 
 const props = defineProps<{
@@ -35,6 +35,15 @@ const emit = defineEmits<{
 const fileInput = ref<HTMLInputElement>();
 const dragDepth = ref(0);
 const dragHover = ref(false);
+const animationHint = computed(() => {
+  if (props.attachments.some(attachment => attachment.animation === 'animated')) {
+    return 'Animated images will be saved and shown as still images. Animated PNGs may use their cover image.';
+  }
+  if (props.attachments.some(attachment => attachment.animation === 'unknown')) {
+    return 'If an image is animated, only a still image will be saved and shown. Animated PNGs may use their cover image.';
+  }
+  return '';
+});
 
 function onPaste(event: ClipboardEvent): void {
   const files = [...(event.clipboardData?.files ?? [])];
@@ -103,8 +112,8 @@ function formatBytes(value: number): string {
           <div class="attachment-chip-meta">
             <span class="attachment-chip-name">{{ attachment.name }}</span>
             <span class="attachment-chip-size">{{ formatBytes(attachment.sizeBytes) }}</span>
-            <span v-if="attachment.willResize" class="attachment-chip-badge">Compressed</span>
           </div>
+          <p v-if="animationHint" role="status">{{ animationHint }}</p>
           <button
             class="attachment-chip-remove"
             aria-label="Remove attachment"

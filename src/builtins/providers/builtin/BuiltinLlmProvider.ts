@@ -90,6 +90,7 @@ export class BuiltinLlmProvider {
             protocol: BUILTIN_MODEL_ROUTER_PROTOCOL,
             connection,
             facts: Object.freeze({
+              toolResultImages: true,
               effectiveContextLimit:
                 registration.maximumPromptTokens
                 ?? registration.maximumContextTokens

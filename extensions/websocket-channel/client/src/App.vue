@@ -1,8 +1,8 @@
 <script>
-import { defineComponent } from 'vue';
+import { defineComponent, markRaw } from 'vue';
 
 import {
-  ATTACHMENT_INLINE_THRESHOLD_BYTES,
+  detectAttachmentAnimation,
   MAX_ATTACHMENTS_PER_MESSAGE,
   readFileAsBase64,
   validateAttachmentSelection,
@@ -22,6 +22,7 @@ import {
 } from './client/history';
 import { applyExecutionHistoryPage, buildExecutionPresentation } from './client/execution';
 import { parseServerMessage } from './client/protocol';
+import { AttachmentReads } from './client/attachment-reads';
 import { configuredWebSocketUrl, SocketClient } from './client/socket';
 import { SettingsRequests } from './client/settings';
 import {
@@ -73,6 +74,7 @@ function createClientId() {
             },
             transport: null,
             settingsRequests: null,
+            attachmentReads: null,
             settingsOpen: false,
             connectionStatus: 'disconnected',
             helloAcknowledged: false,
@@ -110,6 +112,10 @@ function createClientId() {
         },
         mounted() {
           this.settingsRequests = new SettingsRequests(payload => this.sendJson(payload));
+          this.attachmentReads = markRaw(new AttachmentReads(payload => {
+            if (!this.isConnected) throw new Error('Attachment connection is not ready.');
+            this.sendJson(payload);
+          }));
           this.transport = new SocketClient(CLIENT_SOCKET_URL, {
             onStatusChange: status => { this.connectionStatus = status; },
             onConnecting: (url, isRetry) => {
@@ -361,6 +367,7 @@ function createClientId() {
           // ── Connection ────────────────────────────────────────
           clearTransientState() {
             this.settingsRequests?.interrupt();
+            this.attachmentReads?.interrupt();
             this.stopSessionRefresh();
             this.helloAcknowledged = false;
             this.modelCatalog = null;
@@ -385,6 +392,7 @@ function createClientId() {
           },
           stopConnection() {
             this.settingsRequests?.interrupt();
+            this.attachmentReads?.interrupt();
             this.stopSessionRefresh();
             this.transport?.stop();
           },
@@ -566,6 +574,10 @@ function createClientId() {
               ...(request.beforeEntryId ? { beforeEntryId: request.beforeEntryId } : {}),
               limit: 50,
             });
+          },
+          async readAttachment(query, signal) {
+            if (!this.attachmentReads) throw new Error('Attachment connection is not ready.');
+            return this.attachmentReads.read(query, signal);
           },
           loadEarlierHistory() {
             const state = this.activeSessionState;
@@ -827,15 +839,9 @@ function createClientId() {
               text,
               isSteer,
               reasoning: this.currentReasoningPreference(),
-              attachments: hasAttachments
-                ? this.attachments.map(a => ({
-                    id: a.id,
-                    previewUrl: a.previewUrl,
-                    name: a.name,
-                    sizeBytes: a.sizeBytes,
-                    willResize: a.willResize,
-                  }))
-                : [],
+              attachmentSummaries: this.attachments.map(a => ({
+                type: 'image', mime: a.mediaType, bytes: a.sizeBytes,
+              })),
             }, this.form.sessionId, { forceScroll: true });
 
             const pendingTurn = {
@@ -860,9 +866,7 @@ function createClientId() {
               this.pushEvent('create_session', 'Requested a Session for the first message');
             }
             this.draft = '';
-            // Do NOT revoke previewUrl here — the bubble still references it.
-            this.attachments = [];
-            this.attachError = '';
+            this.clearAttachments();
           },
 
           dispatchRunTurn(turn) {
@@ -908,6 +912,7 @@ function createClientId() {
               const encoded = await Promise.all(incoming.map(async file => ({
                 file,
                 base64: await readFileAsBase64(file),
+                animation: await detectAttachmentAnimation(file).catch(() => 'unknown'),
               })));
               if (!this.selectedModelSupportsImages) {
                 state.attachError = this.attachmentCapabilityExplanation;
@@ -918,14 +923,14 @@ function createClientId() {
                 state.attachError = `${commitErrors.join('; ')}. No files from this selection were added.`;
                 return;
               }
-              const prepared = encoded.map(({ file, base64 }) => ({
+              const prepared = encoded.map(({ file, base64, animation }) => ({
                   id: this.nextId++,
                   file,
                   name: file.name,
                   mediaType: file.type,
                   sizeBytes: file.size,
                   base64,
-                  willResize: file.size > ATTACHMENT_INLINE_THRESHOLD_BYTES,
+                  animation,
                   previewUrl: URL.createObjectURL(file),
                 }));
               state.attachments.push(...prepared);
@@ -985,6 +990,10 @@ function createClientId() {
             }
             const message = parsed.message;
             switch (message.type) {
+              case 'session_attachment':
+              case 'session_attachment_error':
+                this.attachmentReads?.receive(message);
+                break;
               case 'settings_action_result':
                 try {
                   if (!this.settingsRequests?.receive(message)) this.pushEvent('settings', 'Ignored an unmatched Settings result.');
@@ -1480,6 +1489,7 @@ function createClientId() {
       :history-status="historyStatus"
       :displayed-chat-items="displayedChatItems"
       :session-id="form.sessionId"
+      :read-attachment="readAttachment"
       :items-by-session="executionPresentation.itemsBySession"
       :scopes="executionPresentation.scopes"
       :history-has-more="historyHasMore"

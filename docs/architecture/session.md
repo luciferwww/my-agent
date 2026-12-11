@@ -234,9 +234,11 @@ Copied items expose their real source identity; `scopes` carries recursive
 Child links and terminal state. A missing end is running only when this target
 still has a live route, otherwise unknown. A running snapshot is not a
 terminal replacement.
-History projection removes image base64 and emits a MIME/dimensions text
-placeholder while preserving persisted text, Tool Use input, folded execution
-identity/status/result content, and Assistant abort metadata.
+History projection exposes stored image references and metadata without image
+bytes, while preserving persisted text, Tool Use input, folded execution
+identity/status/result content, and Assistant abort metadata. Old inline images
+are omitted. Fork and retained ancestor copies reuse references; reads are
+authorized against the observing Session's visible entry.
 
 ## 5. Message tree and branching
 

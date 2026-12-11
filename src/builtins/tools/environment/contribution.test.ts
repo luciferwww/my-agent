@@ -154,6 +154,7 @@ describe('Environment Runtime Contribution', () => {
     expect(snapshot.tools.definitions.map(({ name }) => name)).toEqual(expect.arrayContaining([
       'list_dir',
       'read_file',
+      'read_image',
       'file_search',
       'grep_search',
       'apply_patch',

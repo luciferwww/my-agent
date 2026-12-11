@@ -77,8 +77,9 @@ ModelStreamEvent =
   | error
 ```
 
-Canonical history supports text, base64 image, Tool Use, correlated Tool Result,
-and Thinking blocks. Complete Thinking carries normalized display text plus a
+Projected model history supports text, base64 image, Tool Use, correlated Tool
+Result, and Thinking blocks. Runner projects stored image references before
+invocation; Provider adapters do not read attachment storage. Complete Thinking carries normalized display text plus a
 Provider-owned JSON replay envelope; partial Thinking carries display text only.
 Core persists and orders the envelope but never interprets its format or payload.
 Presentation projection exposes only `id`, `text`, and `status`. Image dimensions

@@ -35,6 +35,7 @@ export interface ActiveParentTurn {
   readonly turnId: string;
   readonly signal: AbortSignal;
   readonly skills: readonly string[];
+  readonly artifactWorkDirectory?: string;
   readonly effectiveReference: ModelReference;
   readonly contextFiles: readonly ContextFile[];
   readonly registrySnapshot: RegistrySnapshot;

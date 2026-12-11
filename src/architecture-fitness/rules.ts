@@ -50,10 +50,12 @@ const MIXED_PRODUCTION_PATHS = new Set([
   'src/core/agent-context/types.ts',
   'src/core/agent-context/config.ts',
   'src/core/media/attachment-pipeline.ts',
+  'src/core/media/attachment-store.ts',
   'src/core/media/constants.ts',
   'src/core/media/image-metadata.ts',
   'src/core/media/image-optimize.ts',
   'src/core/media/index.ts',
+  'src/core/media/model-image.ts',
   'src/platform/logger/ConsoleAdapter.ts',
   'src/platform/logger/FileAdapter.ts',
   'src/platform/logger/index.ts',
@@ -295,7 +297,7 @@ function classifyBoundary(sourcePath: string): Boundary | undefined {
   if (sourcePath === 'src/platform/logger/types.ts') {
     return 'Application';
   }
-  if (sourcePath.startsWith('src/platform/logger/')) {
+  if (sourcePath.startsWith('src/platform/logger/') || sourcePath.startsWith('src/platform/filesystem/')) {
     return 'Infrastructure';
   }
   if (sourcePath.startsWith('src/platform/config/') || sourcePath === 'src/runtime/composition/bootstrap.ts') {
