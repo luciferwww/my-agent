@@ -13,7 +13,7 @@ async function readDirectoryBinding(path: string): Promise<DirectoryBinding> {
   const actual = await realpath(path);
   const key = (value: string) => process.platform === 'win32' ? value.toLowerCase() : value;
   if (!entry.isDirectory() || entry.ino === 0n || key(actual) !== key(path)) {
-    throw new Error(`Cannot bind sandbox directory: ${path}`);
+    throw new Error(`Cannot bind sandbox exchange directory: ${path}`);
   }
   return { path, dev: entry.dev, ino: entry.ino };
 }
@@ -26,6 +26,6 @@ export async function assertDirectoryBinding(binding: DirectoryBinding): Promise
   // This check detects a stale binding but does not pin the directory for a later open.
   const current = await readDirectoryBinding(binding.path);
   if (current.dev !== binding.dev || current.ino !== binding.ino) {
-    throw new Error(`Bound sandbox directory was replaced: ${binding.path}`);
+    throw new Error(`Sandbox exchange directory was replaced: ${binding.path}`);
   }
 }

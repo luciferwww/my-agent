@@ -1604,6 +1604,7 @@ export class RuntimeApp {
         sessionId: params.sessionId,
         depth: 0,
         turnId: params.turnId,
+        rootTurnId: params.turnId,
         signal: controller.signal,
         skills: agentState.rootSkills,
         resolveFilesystemPlan,

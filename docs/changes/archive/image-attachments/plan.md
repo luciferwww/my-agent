@@ -35,6 +35,7 @@ Keep immutable uploaded images available for history and model reuse without emb
 
 ## Delivery and closeout
 
+- Pre-merge follow-up: the full/minimal root Chat system prompt reports Agent Home and session files in one `Environment` section. The follow-up does not change sandbox grants. Real-model retesting of the prompt is not recorded.
 - The owner replied “继续” after the closeout report. The archive records the verified slice only: final regression ran 148 focused tests and 16 architecture checks, and the production build and asset audit passed. Durable behavior is recorded in the stable specification, ADR, and Current Architecture. No commit or push is included.
 - Work on `feat/image-attachments` from `main`; if Stage 1 merges first, start Stage 2 on a new branch from the resulting `main`.
 - For each item, close architecture-affecting unknowns before Delivery. Use a bounded Spike with its own approval only if static inspection and small checks cannot resolve an issue affecting the design.

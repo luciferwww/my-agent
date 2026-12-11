@@ -90,7 +90,7 @@ A missing selected Agent Home is valid and its normalized lexical path remains a
 
 `AgentPathContext` contains only `installDir` and `agentHome`. `RuntimeApp.create()` and `RuntimeResourceSet` contain `agentHome` and no `workingDir`. Runtime events do not publish a second path. Dynamic Environment Tool targets remain invocation resources and do not become Runtime path roles.
 
-The prompt path section becomes `# Agent Home` and renders only `agentHome`. Subagents inherit the same Agent Home execution context while their profiles and Context continue to use their existing Agent-owned locations.
+This change replaced `# Workspace` with an Agent Home path, without making process CWD a Runtime path. The prompt now renders Agent Home in `# Environment` alongside any applicable [session files context](../specifications/attachments-support.md#published-image-artifacts). Subagents inherit the same Agent Home execution context while their profiles and Context continue to use their existing Agent-owned locations.
 
 ### Environment capability package
 

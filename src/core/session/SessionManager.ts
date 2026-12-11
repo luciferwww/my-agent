@@ -60,6 +60,7 @@ import {
   type ReasoningPreference,
 } from '../model-invocation/index.js';
 import { Logger } from '../../platform/logger/index.js';
+import { bindDirectory, type DirectoryBinding } from '../../platform/filesystem/directory-binding.js';
 import { readWindowsConfinedFile } from '../../platform/filesystem/windows-confined-read.js';
 import { ATTACHMENT_RAW_MAX_BYTES } from '../media/constants.js';
 
@@ -507,7 +508,18 @@ export class SessionManager {
     }
   }
 
+  async prepareExchangeDirectory(rootSessionId: string, signal: AbortSignal): Promise<DirectoryBinding> {
+    return this.prepareWorkDirectories(rootSessionId, signal, async files =>
+      bindDirectory(join(files, 'exchange')), true);
+  }
+
   prepareSessionWorkDirectory(sessionId: string, signal: AbortSignal): Promise<string> {
+    return this.prepareWorkDirectories(sessionId, signal, files => files, false);
+  }
+
+  private prepareWorkDirectories<T>(
+    sessionId: string, signal: AbortSignal, finish: (files: string) => T | Promise<T>, exchange: boolean,
+  ): Promise<T> {
     this.assertSessionId(sessionId);
     return withFileLock(this.storePath, async () => {
       signal.throwIfAborted();
@@ -520,7 +532,7 @@ export class SessionManager {
         const root = join(workDir, sessionId);
         files = join(root, 'files');
         // Check each component before descending so an existing junction is never used as a parent.
-        for (const directory of [workDir, root, files]) {
+        for (const directory of [workDir, root, files, ...(exchange ? [join(files, 'exchange')] : [])]) {
           signal.throwIfAborted();
           let entry = await lstatIfPresent(directory);
           if (!entry) {
@@ -538,8 +550,9 @@ export class SessionManager {
         if (!(error instanceof Error && 'syscall' in error)) throw error;
         throw new SessionWorkDirectoryError('Could not prepare the Session work directory.', { cause: error });
       }
+      const result = await finish(files);
       signal.throwIfAborted();
-      return files;
+      return result;
     });
   }
 

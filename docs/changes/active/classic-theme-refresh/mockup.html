@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>my-agent · Classic design 04</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f9fafb;
+      --panel: #fff;
+      --surface: #f3f4f6;
+      --surface-soft: #f4f6f8;
+      --border: #e1e7ef;
+      --border-strong: #cbd5e1;
+      --text: #3f4248;
+      --muted: #6b7078;
+      --accent: #0b7a58;
+      --accent-strong: #086445;
+      --accent-soft: #e9f7f1;
+      --success: #177245;
+      --danger: #b42318;
+      --danger-soft: #fff4f2;
+      --warning: #945500;
+      --warning-soft: #fffaeb;
+      --font-ui: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      --mono: "Cascadia Code", "Cascadia Mono", "SFMono-Regular", Consolas, "Noto Sans Mono CJK SC", "Microsoft YaHei UI", "PingFang SC", monospace;
+      font: 14px/1.6 var(--font-ui);
+      color: var(--text);
+      background: var(--bg);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100dvh; display: flex; flex-direction: column; }
+    button, textarea { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; }
+    button:focus-visible, summary:focus-visible, input:focus-visible, textarea:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 3px;
+    }
+    .design-bar {
+      flex: none; display: flex; justify-content: space-between; align-items: center;
+      gap: 12px; min-height: 42px; padding: 6px 20px; border-bottom: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .design-name { font-weight: 600; }
+    .design-note { margin-left: 12px; color: var(--muted); font-size: 12px; }
+    .scene-controls { display: flex; gap: 12px; flex-wrap: wrap; }
+    .scene-controls label { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+    input[type="radio"] { accent-color: var(--accent); }
+    .workspace { flex: 1; min-height: 0; display: flex; width: min(768px, 100%); margin: 0 auto; }
+    .subtle { color: var(--muted); }
+    .icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-library { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+    .chat-shell { flex: 1; min-height: 0; background: var(--bg); border-inline: 1px solid var(--border); overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
+    .chat-header { flex: none; min-height: 64px; padding: 16px 28px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 20px; background: var(--panel); }
+    .chat-header h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 1.5; font-weight: 650; color: #24262b; }
+    .chat-header small { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .conversation {
+      flex: 1; min-height: 0; overflow: auto;
+      padding: 40px 36px 24px; scrollbar-width: thin; scrollbar-color: #cbd0d7 transparent;
+    }
+    .message { min-width: 0; }
+    .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; margin-bottom: 10px; }
+    .meta strong { color: var(--text); font-weight: 600; }
+    .meta code { background: transparent; padding: 0; color: var(--muted); font-size: 12px; }
+    .user { display: flex; flex-direction: column; align-items: flex-end; }
+    .user .meta { justify-content: flex-end; }
+    .user-bubble { max-width: min(760px, 85%); padding: 12px 16px; background: var(--surface); border-radius: 12px 12px 4px 12px; }
+    .prose { font-size: 17px; line-height: 28px; font-weight: 400; letter-spacing: normal; overflow-wrap: anywhere; }
+    .prose p { margin: 0 0 15px; }
+    .prose p:last-child { margin-bottom: 0; }
+    .prose ul { padding-left: 30px; margin: 17px 0 19px; }
+    .prose li + li { margin-top: 1px; }
+    .prose strong { font-weight: 650; }
+    code { font-family: var(--mono); font-size: .86em; border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; background: transparent; color: var(--text); }
+    pre { min-width: 0; max-width: 100%; margin: 10px 0 0; overflow: auto; padding: 13px 15px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 7px; font: 13px/1.65 var(--mono); }
+    pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+    .process { margin: 0 0 14px; min-width: 0; }
+    details { min-width: 0; }
+    summary { cursor: pointer; list-style: none; }
+    summary::-webkit-details-marker { display: none; }
+    .process-row, .tool-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .process-row { min-height: 28px; border-radius: 5px; padding: 0; color: var(--muted); font-size: 14px; }
+    .process-row:hover { color: var(--text); }
+    .tool-heading:hover .tool-title { text-decoration: underline; text-underline-offset: 3px; }
+    .chevron { width: 14px; flex: none; font-size: 13px; text-align: center; transition: transform 120ms; }
+    details > summary > .chevron { transform: rotate(-90deg); }
+    details[open] > summary > .chevron { transform: rotate(0); }
+    .process-title, .tool-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .execution-summary { gap: 8px; flex-wrap: wrap; }
+    .execution-summary .chevron { order: 2; }
+    .execution-summary .process-title { white-space: normal; }
+    .message-info { margin-top: 22px; color: var(--muted); font-size: 12px; }
+    .message-info > summary { display: inline-flex; align-items: center; min-width: 32px; min-height: 32px; }
+    .message-info .meta { padding-top: 8px; margin: 0; }
+    .process-body { margin: 4px 0 9px 7px; padding: 1px 0 1px 12px; border-left: 1px dotted var(--border-strong); min-width: 0; }
+    .thinking-text { color: var(--muted); font-size: 13px; line-height: 1.7; margin: 6px 0; }
+    .tool { width: fit-content; min-width: 0; max-width: 100%; margin: 2px 0; }
+    .single-tool { margin-bottom: 10px; }
+    .tool-heading { display: inline-flex; width: fit-content; max-width: 100%; min-height: 28px; gap: 7px; padding: 2px 0; font-size: 13px; }
+    .tool-heading .icon { width: 14px; height: 14px; color: var(--muted); }
+    .agent-label { color: var(--muted); font-size: 12px; flex: none; }
+    .tool-title { color: var(--muted); font-weight: 400; flex: 0 1 auto; }
+    .tool-title code { padding: 1px 4px; border: 0; background: #eef1f4; font-size: .95em; color: var(--text); }
+    .badge { display: inline-flex; align-items: center; flex: none; border-radius: 5px; padding: 2px 7px; font-size: 12px; line-height: 1.6; color: var(--muted); background: var(--surface); }
+    .badge.success { color: var(--success); background: var(--accent-soft); }
+    .badge.running { color: var(--accent); background: var(--accent-soft); }
+    .badge.error { color: var(--danger); background: var(--danger-soft); }
+    .badge.warning { color: var(--warning); background: var(--warning-soft); }
+    .tool .badge { padding: 0; border-radius: 0; background: transparent; }
+    .tool-details { max-width: 100%; padding: 4px 0 8px 21px; color: var(--muted); font-size: 12px; }
+    .tool-details p { margin: 5px 0; overflow-wrap: anywhere; }
+    .child { width: fit-content; max-width: 100%; margin: 2px 0 8px 21px; }
+    .child > summary { display: inline-flex; width: fit-content; max-width: 100%; gap: 7px; font-size: 13px; }
+    .child .process-body { padding-left: 10px; }
+    .child .prose { margin: 8px 0; }
+    .reasoning-summary { color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .composer {
+      flex: none; min-width: 0; margin: 10px 26px 8px;
+      border: 1px solid var(--border); border-radius: 22px; padding: 22px 20px 14px;
+      box-shadow: 0 5px 10px rgb(31 41 55 / 7%), 0 1px 3px rgb(31 41 55 / 4%); background: var(--bg);
+    }
+    textarea { display: block; width: 100%; resize: none; min-height: 54px; max-height: 30dvh; border: 0; border-radius: 5px; padding: 7px 10px; color: var(--text); background: transparent; font-size: 16px; line-height: 28px; }
+    textarea::placeholder { color: var(--muted); opacity: 1; }
+    .composer-bottom, .model-controls, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; min-width: 0; }
+    .composer-bottom { justify-content: space-between; gap: 6px; margin-top: 8px; }
+    .model-controls { flex: 1 1 260px; gap: 2px; }
+    .control { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 36px; border: 0; border-radius: 9px; padding: 6px 8px; background: transparent; color: var(--muted); font-size: 13px; }
+    .control .chevron { width: 12px; height: 12px; }
+    .attachment-control { width: 36px; padding: 6px; }
+    .actions { justify-content: flex-end; margin-left: auto; }
+    .primary { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--accent); background: var(--accent); color: white; border-radius: 16px; padding: 9px 14px; font-weight: 600; }
+    .send-idle { border-color: var(--border); color: #9a9fa6; background: transparent; }
+    .chinese-demo, .states-demo, .approval-composer { display: none; }
+    body:has(#scene-zh:checked) .english-demo { display: none; }
+    body:has(#scene-zh:checked) .chinese-demo { display: block; }
+    body:has(#scene-states:checked) .flow-demo, body:has(#scene-states:checked) .normal-composer { display: none; }
+    body:has(#scene-states:checked) .states-demo, body:has(#scene-states:checked) .approval-composer { display: block; }
+    .gallery-title { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
+    .state-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 22px; }
+    .error-copy { color: var(--danger); }
+    .banner { margin-top: 20px; padding: 10px 13px; background: var(--warning-soft); color: var(--warning); border: 1px solid #d6bc8e; border-radius: 7px; font-size: 12px; }
+    .approval-deck { padding: 13px; border: 1px solid #d6bc8e; background: var(--warning-soft); border-radius: 8px; }
+    .approval-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--warning); }
+    .approval-source { color: var(--muted); font-size: 12px; margin: 7px 0; }
+    .approval-deck pre { background: var(--panel); }
+    .approval-deck summary { color: var(--muted); font-size: 12px; margin-top: 9px; }
+    .approval-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+    .static-note { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+    @media (max-width: 640px) {
+      .design-bar { padding: 8px 12px; flex-wrap: wrap; gap: 5px; }
+      .design-note { display: block; margin: 0; }
+      .scene-controls { font-size: 12px; gap: 10px; }
+      .chat-header { min-height: 56px; padding: 12px 20px; }
+      .conversation { padding: 28px 20px 20px; }
+      .prose { font-size: 16px; line-height: 27px; }
+      .user-bubble { max-width: 94%; }
+      .composer { padding: 16px 12px 10px; margin: 6px 12px 10px; border-radius: 18px; }
+      .model-controls { flex-basis: 100%; }
+      .tool-heading { gap: 6px; }
+      .process-body { margin-left: 6px; padding-left: 8px; }
+      .child { margin-left: 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <!--
+  Static icon geometry rendered from the existing @lucide/vue package.
+
+  ISC License
+  Copyright (c) 2026 Lucide Icons and Contributors
+
+  Permission to use, copy, modify, and/or distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+  ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+  Feather-derived icons:
+  The MIT License (MIT)
+  Copyright (c) 2013-present Cole Bemis
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+  -->
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle><circle cx="5" cy="12" r="1"></circle></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="M12 5v14"></path></symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"></path><path d="m21.854 2.147-10.94 10.939"></path></symbol>
+    <symbol id="icon-read" viewBox="0 0 24 24"><path d="M12 5v16"></path><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"></path></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"></path><circle cx="11" cy="11" r="8"></circle></symbol>
+    <symbol id="icon-terminal" viewBox="0 0 24 24"><path d="M12 19h8"></path><path d="m4 17 6-6-6-6"></path></symbol>
+    <symbol id="icon-task" viewBox="0 0 24 24"><circle cx="12" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><circle cx="18" cy="6" r="3"></circle><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"></path><path d="M12 12v3"></path></symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></symbol>
+  </svg>
+  <header class="design-bar">
+    <div><span class="design-name">Classic / 04</span><span class="design-note">单项直出 / 多项分组 · 合成内容 · 非生产页面</span></div>
+    <nav class="scene-controls" aria-label="Design scenarios">
+      <label><input id="scene-flow" type="radio" name="scene" checked> English</label>
+      <label><input id="scene-zh" type="radio" name="scene"> 中文</label>
+      <label><input id="scene-states" type="radio" name="scene"> States &amp; approval</label>
+    </nav>
+  </header>
+  <div class="workspace">
+    <main class="chat-shell">
+      <header class="chat-header">
+        <h1>A calmer, more readable chat flow…</h1><small>my-agent</small>
+      </header>
+      <div class="conversation">
+        <div class="flow-demo">
+          <article class="message assistant">
+            <details class="tool single-tool">
+              <summary class="tool-heading"><svg class="icon" aria-hidden="true"><use href="#icon-terminal"/></svg><span class="tool-title">Run <code>node --version</code></span><span class="badge success">Succeeded</span></summary>
+              <div class="tool-details"><p>Input</p><pre><code>{ "command": "node --version" }</code></pre><p>Result</p><pre><code>静态单工具调用示例；未执行命令。</code></pre></div>
+            </details>
+            <div class="process">
+              <details open>
+                <summary class="process-row execution-summary"><span class="process-title">2 file reads, 1 search</span><svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></summary>
+                <div class="process-body">
+                  <details class="tool">
+                    <summary class="tool-heading"><svg class="icon" aria-hidden="true"><use href="#icon-read"/></svg><span class="tool-title">Read <code>theme.ts</code></span><span class="badge success">Succeeded</span></summary>
+                    <div class="tool-details"><p>Input</p><pre><code>{ "path": "client\\src\\client\\theme.ts" }</code></pre><p>Result</p><pre><code>/* 静态样例：主题 ID 与本地偏好入口 */</code></pre></div>
+                  </details>
+                  <details class="tool">
+                    <summary class="tool-heading"><svg class="icon" aria-hidden="true"><use href="#icon-read"/></svg><span class="tool-title">Read <code>MessageItem.vue</code></span><span class="badge success">Succeeded</span></summary>
+                    <div class="tool-details"><p>静态文件读取结果示意。</p></div>
+                  </details>
+                  <details class="tool">
+                    <summary class="tool-heading"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><span class="tool-title">Search for "data-theme"</span><span class="badge success">Succeeded</span></summary>
+                    <div class="tool-details"><p>静态搜索结果示意；未运行搜索。</p></div>
+                  </details>
+                </div>
+              </details>
+            </div>
+            <div class="prose english-demo" lang="en">
+              <p>This draft gives <code>classic</code> a quieter reading surface. The conversation and composer share one soft background; text, rather than a stack of cards, sets the rhythm of the page.</p>
+              <p>What changes in this draft:</p>
+              <ul>
+                <li><strong>A continuous reading surface</strong> — a pale neutral background replaces the white panel inside another panel. The header stays white, separated by a single fine rule.</li>
+                <li><strong>Comfortable typography</strong> — regular-weight body text, generous line height, and restrained bold emphasis. Chinese and English use an explicit local sans-serif fallback.</li>
+                <li>A single Tool Call appears directly. Only multiple sibling calls share a compact group row; separate sequential calls are not combined.</li>
+                <li>Inline code uses a small outlined surface; long code and tables scroll within their own bounds.</li>
+                <li>The composer feels like part of the conversation, with a larger radius, a soft shadow, and borderless secondary controls.</li>
+                <li><strong>Details stay available</strong> — message identity is accessible below the reply. Tool results, errors and Child output remain attached to their original execution.</li>
+              </ul>
+              <p>This is a visual proposal for <code>my-agent</code>, not a new preview panel or a change to the WebSocket protocol.</p>
+            </div>
+            <div class="prose chinese-demo">
+              <p>这一版让 <code>classic</code> 更接近参考图的阅读感：聊天正文和输入区使用连续的浅灰底面，不再把白色卡片叠在另一张卡片上。视觉中心是内容，而不是界面容器。</p>
+              <p>这次重点调整：</p>
+              <ul>
+                <li><strong>连续、安静的底面</strong>——白色只留给标题栏和必要的浮层。正文保持柔和的深灰，不用大面积绿色，也不添加显眼的消息外框。</li>
+                <li><strong>适合长文的中英文排版</strong>——常规字重、舒展行距和克制的加粗。中文明确回退到微软雅黑、苹方或 Noto CJK，避免只调英文字体。</li>
+                <li>单个工具调用直接显示操作行，不套分组。多个并列调用才显示分组摘要；独立轮次的串行单调用不合并，单项 Input、Result 仍可展开。</li>
+                <li>行内代码 <code>WebSocket</code> 使用薄描边；代码块和长表格只在自身内部滚动，不把聊天列撑宽。</li>
+                <li>输入框使用更大的圆角和柔和阴影，模型、推理与附件入口保持原有归属，次级按钮不再逐个套边框。</li>
+                <li><strong>信息退后，而不是丢失</strong>——角色、时间和 Turn ID 放在回复末尾的详情入口。审批、失败、中止和 Child 层级仍可辨认。</li>
+              </ul>
+              <p>混排检查：IPv6、WebSocket、中文标点，以及路径 <code>C:\projects\my-agent\client</code> 都应自然阅读。本页是合成设计样例，没有修改实际客户端。</p>
+            </div>
+            <details class="message-info">
+              <summary aria-label="Message details" title="Message details"><svg class="icon" aria-hidden="true"><use href="#icon-more"/></svg></summary>
+              <div class="meta"><span>Assistant</span><time>16:20</time><code>turn demo001</code></div>
+            </details>
+          </article>
+        </div>
+        <section class="states-demo" aria-label="Independent state examples">
+          <h2 class="gallery-title">状态与审批，不是装饰</h2>
+          <p class="subtle">以下为独立的合成状态样例，并非同一轮执行记录。</p>
+          <div class="state-list">
+            <span class="badge">Requested</span><span class="badge running">Running</span>
+            <span class="badge success">Succeeded</span><span class="badge error">Failed</span>
+            <span class="badge error">Denied</span><span class="badge warning">Aborted</span>
+            <span class="badge warning">Approval required</span><span class="badge warning">Approval unavailable</span>
+            <span class="badge">Unknown</span>
+          </div>
+          <details class="process">
+            <summary class="process-row"><svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg><span>Thinking</span></summary>
+            <div class="process-body"><p class="thinking-text">静态 Thinking 容器，不包含真实推理内容。保留已有展开与收起语义。</p></div>
+          </details>
+          <div class="tool">
+            <details>
+              <summary class="tool-heading"><svg class="icon" aria-hidden="true"><use href="#icon-task"/></svg><span class="agent-label">Researcher</span><span class="tool-title">核对中文阅读与可访问性</span><span class="badge success">Succeeded</span></summary>
+              <div class="tool-details"><pre><code>{ "description": "合成任务，不启动 Agent" }</code></pre></div>
+            </details>
+            <details class="child">
+              <summary class="process-row"><svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg><span>Researcher</span><span class="badge success">ok</span></summary>
+              <div class="process-body"><p class="prose">Child 输出独立于 Tool Input 展开，不改变所属 Session。</p><pre><code>// 中文注释与 English identifiers
+const theme = "classic";</code></pre></div>
+            </details>
+          </div>
+          <details class="tool error-card" open>
+            <summary class="tool-heading"><svg class="icon" aria-hidden="true"><use href="#icon-terminal"/></svg><span class="tool-title">Run <code>npm run lint</code></span><span class="badge error">Failed</span></summary>
+            <div class="tool-details"><p class="error-copy">合成错误：仅演示错误文字、边框与长输出，不表示项目 lint 失败。</p><pre><code>Error: 示例错误文本，用于检查中文和错误信息的对比度。</code></pre></div>
+          </details>
+          <details class="tool">
+            <summary class="tool-heading"><svg class="icon" aria-hidden="true"><use href="#icon-terminal"/></svg><span class="tool-title">Run example command</span><span class="badge warning">Aborted</span></summary>
+            <div class="tool-details"><p>合成中止状态。Aborted 不使用红色失败样式或绿色成功样式。</p></div>
+          </details>
+          <div class="banner" role="note">断线状态示例：Agent unavailable. Retrying automatically…</div>
+          <p class="static-note">生产环境断线时审批按钮应禁用；下方按钮在本稿始终禁用。</p>
+        </section>
+      </div>
+      <section class="composer normal-composer" aria-label="Composer design example">
+        <label class="sr-only" for="draft">Message</label>
+        <textarea id="draft" placeholder="Message my-agent…" readonly></textarea>
+        <div class="composer-bottom">
+          <div class="model-controls"><button type="button" class="control attachment-control" disabled aria-label="Attach images"><svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg></button><button type="button" class="control" disabled>Model <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button><button type="button" class="control" disabled>Thinking <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button><button type="button" class="control" disabled>Effort <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"/></svg></button></div>
+          <div class="actions"><button type="button" class="control" disabled>Reset</button><button type="button" class="primary send-idle" disabled><svg class="icon" aria-hidden="true"><use href="#icon-send"/></svg>Send</button></div>
+        </div>
+      </section>
+      <section class="composer approval-composer" aria-label="Approval design example">
+        <div class="approval-deck">
+          <div class="approval-heading"><strong>Approval required</strong><span>1 / 1</span></div>
+          <p class="approval-source">Root session · example-tool</p>
+          <pre><code>npm run lint</code></pre>
+          <p>Why confirmation is needed: 这里演示审批原因与目标信息。不会执行命令。</p>
+          <details><summary>Details</summary><pre><code>{ "tool": "exec", "request": "static-example-only" }</code></pre></details>
+        </div>
+        <div class="approval-actions"><button type="button" class="control" disabled>Stop</button><button type="button" class="control" disabled>Deny</button><button type="button" class="primary" disabled>Allow</button></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

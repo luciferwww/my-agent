@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentExecutionFailure } from '../core/runner/index.js';
 import type { AgentEvent } from '../core/runner/index.js';
@@ -8,6 +10,7 @@ import type { SubagentProfile } from '../core/subagent/types.js';
 import type { SubagentExecutionRequest } from '../core/subagent/SubagentExecutor.js';
 import {
   createSubagentDelegationPort,
+  resolveActiveExchangeDirectory,
   SubagentDelegationRejected,
   type ActiveParentTurn,
 } from './subagent-orchestration.js';
@@ -86,6 +89,7 @@ function setup(options: {
     sessionId: '5cb8b687-f263-4355-9d09-7749064e3318',
     depth: 0,
     turnId: 'parent-turn',
+    rootTurnId: 'parent-turn',
     signal: controller.signal,
     skills: ['parent-only'],
     effectiveReference: { providerId: 'parent', modelId: 'parent-model' },
@@ -293,6 +297,23 @@ describe('Runtime Subagent delegation', () => {
 
   it('registers a resolved Child as a recursive Parent with inherited root supervision', async () => {
     const subject = setup();
+    const home = 'agent-home';
+    const exchange = join(home, 'work', subject.parent.sessionId, 'files', 'exchange');
+    const resolveExchange = (execution: Pick<ActiveParentTurn, 'sessionId' | 'turnId'>) =>
+      resolveActiveExchangeDirectory(home, subject.activeParents, execution);
+    const other: ActiveParentTurn = {
+      ...subject.parent,
+      requestId: 'other-request',
+      sessionId: randomUUID(),
+      turnId: 'other-turn',
+      rootTurnId: 'other-turn',
+    };
+    subject.activeParents.set(other.turnId, other);
+    expect(resolveExchange(other)).toBe(join(home, 'work', other.sessionId, 'files', 'exchange'));
+    expect(resolveExchange({ sessionId: other.sessionId, turnId: subject.parent.turnId })).toBeUndefined();
+    subject.activeParents.delete(other.turnId);
+
+    const grandchildExchanges: (string | undefined)[] = [];
     subject.setExecutionPolicy({ maxSubagentDepth: 2, maxLlmCallsPerTurn: 6 });
     subject.execute.mockImplementationOnce(async (prepared, resolvedModel) => {
       const child = subject.activeParents.get(prepared.turnId);
@@ -302,6 +323,12 @@ describe('Runtime Subagent delegation', () => {
         approvalCapability: subject.parent.approvalCapability,
       });
       expect(child?.contextFiles).toBe(prepared.contextFiles);
+      expect(resolveExchange(prepared)).toBe(exchange);
+      const execute = subject.execute.getMockImplementation()!;
+      subject.execute.mockImplementationOnce((grandchild, model) => {
+        grandchildExchanges.push(resolveExchange(grandchild));
+        return execute(grandchild, model);
+      });
       const nested = await subject.port.delegate({
         ...subject.request,
         parent: { sessionId: prepared.sessionId, turnId: prepared.turnId, toolUseId: 'nested-task' },
@@ -315,6 +342,9 @@ describe('Runtime Subagent delegation', () => {
       };
     });
     await expect(subject.port.delegate(subject.request)).resolves.toMatchObject({ outcome: 'ok' });
+    expect(grandchildExchanges).toEqual([exchange]);
+    expect(resolveExchange(subject.execute.mock.calls[0]![0])).toBeUndefined();
+    expect(resolveExchange(subject.execute.mock.calls[1]![0])).toBeUndefined();
     expect(subject.registerChild).toHaveBeenCalledTimes(2);
     expect(subject.releaseChild).toHaveBeenCalledTimes(2);
     expect(subject.activeParents.size).toBe(1);
