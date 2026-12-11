@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { AgentExecutionFailure } from '../core/runner/index.js';
 import type { AgentEvent } from '../core/runner/index.js';
 import { ModelResolutionError } from '../core/model-resolution/index.js';
 import { ModelResolver, type ModelReference } from '../core/model-resolution/index.js';
 import type { RegistrySnapshot } from '../core/registry/index.js';
 import type { SessionManager } from '../core/session/SessionManager.js';
+import { isCanonicalSessionId } from '../core/session/store.js';
 import { resolveSubagentCapabilities } from '../core/subagent/capabilities.js';
 import { deriveSubagentRequestRequirements } from '../core/subagent/request-requirements.js';
 import type {
@@ -33,6 +35,7 @@ export interface ActiveParentTurn {
   readonly sessionId: string;
   readonly depth: number;
   readonly turnId: string;
+  readonly rootTurnId: string;
   readonly signal: AbortSignal;
   readonly skills: readonly string[];
   readonly sessionFilesDirectory?: string;
@@ -47,6 +50,19 @@ export interface ActiveParentTurn {
   readonly appendUserAuthorization?: (content: RootUserAuthorization['request']) => void;
   readonly canRequestToolApproval?: () => boolean;
   registerChild(): () => void;
+}
+
+export function resolveActiveExchangeDirectory(
+  agentHome: string,
+  activeParents: ReadonlyMap<string, ActiveParentTurn>,
+  execution: Pick<ActiveParentTurn, 'sessionId' | 'turnId'>,
+): string | undefined {
+  const turn = activeParents.get(execution.turnId);
+  if (!turn || turn.sessionId !== execution.sessionId || turn.signal.aborted) return undefined;
+  const root = activeParents.get(turn.rootTurnId);
+  if (!root || root.depth !== 0 || root.requestId !== turn.requestId
+    || root.signal.aborted || !isCanonicalSessionId(root.sessionId)) return undefined;
+  return join(agentHome, 'work', root.sessionId, 'files', 'exchange');
 }
 
 export interface CreateSubagentDelegationPortParams {

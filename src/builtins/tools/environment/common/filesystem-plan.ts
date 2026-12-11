@@ -8,7 +8,8 @@ export type FilesystemGrantSource =
   | 'dependency'
   | 'configured-read'
   | 'configured-write'
-  | 'session-files';
+  | 'session-files'
+  | 'scoped-exchange';
 
 export interface FilesystemGrant {
   readonly root: string;
@@ -54,6 +55,31 @@ export async function withSessionFilesGrant(
   await assertDirectoryBinding(binding);
   const grant: FilesystemGrant = Object.freeze({
     root: binding.path, access: 'write', sources: Object.freeze(['session-files'] as const), binding,
+  });
+  return Object.freeze({ ...plan, grants: Object.freeze([...plan.grants, grant]) });
+}
+
+export async function withScopedExchangeGrant(plan: FilesystemPlan, binding: DirectoryBinding): Promise<FilesystemPlan> {
+  const root = binding.path;
+  const key = filesystemPathKey(root, plan.platform);
+  const restrictedRoots = [
+    ...plan.denied,
+    ...plan.grants.filter(grant => grant.access === 'read').map(grant => grant.root),
+  ];
+  for (const restricted of restrictedRoots) {
+    const restrictedKey = filesystemPathKey(await canonicalPath(restricted), plan.platform);
+    // Do not rely on native precedence to preserve a restriction inside a new write grant.
+    if (containsPath(restrictedKey, key) || containsPath(key, restrictedKey)) {
+      throw new Error(`Sandbox exchange grant overlaps a read-only or denied path: ${restricted}`);
+    }
+  }
+
+  await assertDirectoryBinding(binding);
+  const grant: FilesystemGrant = Object.freeze({
+    root,
+    access: 'write',
+    sources: Object.freeze<FilesystemGrantSource[]>(['scoped-exchange']),
+    binding,
   });
   return Object.freeze({ ...plan, grants: Object.freeze([...plan.grants, grant]) });
 }

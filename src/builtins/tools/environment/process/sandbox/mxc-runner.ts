@@ -9,6 +9,7 @@ import type { CommandRunner, OutputChunk, RunCommandOptions } from '../exec-type
 import { BOOTSTRAP_FRAME_BYTES, BOOTSTRAP_REQUEST_BYTES, ROOT_VARIABLE, validateCommandEnvironment } from './bootstrap.js';
 import type { SandboxConfig } from './config.js';
 import { createFilesystemPlan, filesystemPathKey, type FilesystemPlan } from '../../common/filesystem-plan.js';
+import { assertDirectoryBinding } from '../../../../../platform/filesystem/directory-binding.js';
 import { canonicalPath } from '../../common/filesystem-policy.js';
 import { bootstrapPath, getSandboxDependencyReads } from './dependencies.js';
 
@@ -160,7 +161,8 @@ export async function createMxcCommandRunner(
   const readwriteKeys = new Set<string>();
   for (const grant of plan.grants) {
     if (grant.access !== 'write') continue;
-    const canonical = await canonicalPath(grant.root);
+    if (grant.binding) await assertDirectoryBinding(grant.binding);
+    const canonical = grant.binding?.path ?? await canonicalPath(grant.root);
     const key = filesystemPathKey(canonical, plan.platform);
     // MXC rejects a root that is both read-only and read-write; the plan is read-only there.
     if (readonlyKeys.has(key) || readwriteKeys.has(key)) continue;
@@ -386,6 +388,10 @@ function runSandboxCommand(
             } },
           } : { containment: { type: 'bubblewrap' as const } }),
         };
+        // A runner can outlive resolution of its scoped plan. Check again before native startup.
+        for (const grant of plan.grants) {
+          if (grant.binding) await assertDirectoryBinding(grant.binding);
+        }
         if (process.platform === 'win32') {
           const probe = sdk.probe(request);
           if (probe.tier !== 'base-container') throw new Error(`Sandbox request is unsupported: ${probe.error ?? 'native policy unavailable'}`);

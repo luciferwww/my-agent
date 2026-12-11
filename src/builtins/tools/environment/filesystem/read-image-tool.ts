@@ -1,4 +1,3 @@
-import { stat } from 'node:fs/promises';
 import { ATTACHMENT_RAW_MAX_BYTES, type SupportedImageMime } from '../../../../core/media/constants.js';
 import { sniffImage } from '../../../../core/media/image-metadata.js';
 import { prepareModelImage } from '../../../../core/media/model-image.js';
@@ -78,3 +77,4 @@ async function readAuthorizedImage(
   if (!inspected.ok) throw new Error(`Unsupported or unreadable image: ${inspected.reason}.`);
   return { bytes, metadata: inspected.metadata, displayPath };
 }
+import { stat } from 'node:fs/promises';

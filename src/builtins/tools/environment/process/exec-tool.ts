@@ -1,6 +1,6 @@
 import { resolve as resolvePath } from 'node:path';
 
-import type { Tool } from '../../../../core/tools/types.js';
+import type { Tool, ToolExecutionContext } from '../../../../core/tools/types.js';
 import type { ExecAuthorizationOperation } from '../../../../core/tools/operation-authorization.js';
 import type {
   NormalizedExecRequest,
@@ -217,7 +217,11 @@ function formatBackgroundStarted(runId: string, yielded: boolean): string {
     : `Process started in background.\nrunId: ${runId}\nUse the process tool to check status, read logs, or kill it.`;
 }
 
-export function createExecTool(agentHome: string, runner: CommandRunner = runCommand): Tool {
+export function createExecTool(
+  agentHome: string,
+  baseRunner: CommandRunner = runCommand,
+  resolveRunner?: (context: ToolExecutionContext) => Promise<CommandRunner | undefined>,
+): Tool {
   return {
   name: 'exec',
   description: 'Execute a shell command. Supports foreground execution, yield continuation with yieldMs, and immediate background execution with background=true.',
@@ -264,6 +268,11 @@ export function createExecTool(agentHome: string, runner: CommandRunner = runCom
     const { request } = normalized;
     await context.authorize({ operations: [toExecAuthorizationOperation(request)] });
     if (context.signal.aborted) return { outcome: 'failed', content: 'Process aborted before startup' };
+    let runner = baseRunner;
+    if (resolveRunner) {
+      runner = await resolveRunner(context) ?? baseRunner;
+      if (context.signal.aborted) return { outcome: 'failed', content: 'Process aborted before startup' };
+    }
 
     if (request.mode === 'foreground') {
       // The pure foreground path bypasses the registry and behaves like a synchronous command run.

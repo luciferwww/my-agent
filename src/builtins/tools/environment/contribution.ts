@@ -30,6 +30,10 @@ export interface EnvironmentContributionOptions {
   readonly filesystemPlan?: FilesystemPlan;
   readonly dependencyReads?: readonly string[];
   readonly resolveSessionFilesDirectory?: (context: ToolExecutionContext) => Promise<string | undefined>;
+  readonly scopedFilesystem?: {
+    resolvePlan(context: ToolExecutionContext): Promise<FilesystemPlan | undefined>;
+    createCommandRunner(plan: FilesystemPlan): Promise<CommandRunner>;
+  };
 }
 
 export function createEnvironmentContribution(
@@ -38,19 +42,32 @@ export function createEnvironmentContribution(
   const plan = options.filesystemPlan ?? createFilesystemPlan(options.sandbox, options.dependencyReads);
   const policy = createFilesystemPolicy(plan);
   const bridge = plan && policy ? createSandboxFsBridge(plan, policy) : undefined;
-  const resolveSessionFilesDirectory = options.resolveSessionFilesDirectory;
-  const resolveAccess: ResolveFileAccess | undefined = plan && resolveSessionFilesDirectory
+  const scope = plan ? options.scopedFilesystem : undefined;
+
+  async function resolvePlan(context: ToolExecutionContext): Promise<FilesystemPlan | undefined> {
+    context.signal.throwIfAborted();
+    const effective = await scope?.resolvePlan(context);
+    context.signal.throwIfAborted();
+    return effective;
+  }
+
+  const resolveAccess: ResolveFileAccess | undefined = plan && (scope || options.resolveSessionFilesDirectory)
     ? async context => {
-      context.signal.throwIfAborted();
-      const directory = await resolveSessionFilesDirectory(context);
-      const effective = directory
-        ? await withSessionFilesGrant(plan, await bindDirectory(directory))
+      const scoped = await resolvePlan(context);
+      const directory = await options.resolveSessionFilesDirectory?.(context);
+      const sessionPlan = directory
+        ? await withSessionFilesGrant(scoped ?? plan, await bindDirectory(directory))
         : undefined;
       context.signal.throwIfAborted();
+      const effective = sessionPlan ?? scoped;
       if (!effective) return undefined;
       const scopedPolicy = createFilesystemPolicy(effective)!;
       return { policy: scopedPolicy, bridge: createSandboxFsBridge(effective, scopedPolicy) };
     } : undefined;
+  const resolveRunner = scope && (async (context: ToolExecutionContext) => {
+    const effective = await resolvePlan(context);
+    return effective ? scope.createCommandRunner(effective) : undefined;
+  });
 
   return Object.freeze({
     id: 'builtin-environment',
@@ -66,7 +83,7 @@ export function createEnvironmentContribution(
       api.registerTool(createWriteFileTool(options.agentHome, policy, bridge, resolveAccess));
       api.registerTool(createEditFileTool(options.agentHome, policy, bridge, resolveAccess));
       if (options.webFetchEnabled) api.registerTool(webFetchTool);
-      if (options.execEnabled) api.registerTool(createExecTool(options.agentHome, options.commandRunner));
+      if (options.execEnabled) api.registerTool(createExecTool(options.agentHome, options.commandRunner, resolveRunner));
       if (options.processEnabled) api.registerTool(processTool);
     },
   });

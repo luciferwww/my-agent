@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createFilesystemPolicy } from './filesystem-policy.js';
-import { createFilesystemPlan } from './filesystem-plan.js';
+import { createFilesystemPlan, withScopedExchangeGrant } from './filesystem-plan.js';
 import { resolveSandboxConfig } from '../process/sandbox/config.js';
+import { bindDirectory } from '../../../../platform/filesystem/directory-binding.js';
+import { createSandboxFsBridge } from './sandbox-fs-bridge.js';
 
 let root: string;
 let work: string;
@@ -15,7 +17,7 @@ function policyFor(config: Parameters<typeof createFilesystemPlan>[0], dependenc
 }
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'filesystem-policy-'));
+  root = await mkdtemp(join(await realpath(tmpdir()), 'filesystem-policy-'));
   work = join(root, 'work');
   outside = join(root, 'outside');
   await mkdir(work);
@@ -25,6 +27,42 @@ beforeEach(async () => {
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
 describe('software filesystem policy', () => {
+  it('rejects a scoped exchange grant that overlaps an aliased read-only ancestor or denied child', async () => {
+    const exchange = join(work, 'exchange');
+    const alias = join(root, 'work-alias');
+    await mkdir(exchange);
+    const binding = await bindDirectory(exchange);
+    await symlink(work, alias, process.platform === 'win32' ? 'junction' : 'dir');
+    for (const config of [{ read: [alias] }, { deny: [join(exchange, 'private')] }]) {
+      const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true, ...config }))!;
+      await expect(withScopedExchangeGrant(plan, binding)).rejects.toThrow('overlaps a read-only or denied path');
+    }
+  });
+
+  it('does not reuse an exchange grant for a replacement directory or an alias target', async () => {
+    const exchange = join(root, 'exchange');
+    const archived = join(root, 'old-exchange');
+    await mkdir(exchange);
+    await writeFile(join(work, 'baseline.txt'), 'BASELINE');
+    const binding = await bindDirectory(exchange);
+    const baseline = createFilesystemPlan(resolveSandboxConfig({ enabled: true, read: [work] }))!;
+    const scoped = await withScopedExchangeGrant(baseline, binding);
+    const bridge = createSandboxFsBridge(scoped, createFilesystemPolicy(scoped)!);
+
+    await rename(exchange, archived);
+    await mkdir(exchange);
+    await writeFile(join(exchange, 'data.txt'), 'REPLACEMENT');
+    await expect(withScopedExchangeGrant(baseline, binding)).rejects.toThrow('directory was replaced');
+    await expect(bridge.readFile(join(exchange, 'data.txt'))).rejects.toThrow('directory was replaced');
+
+    await rename(exchange, join(root, 'replacement'));
+    await symlink(outside, exchange, process.platform === 'win32' ? 'junction' : 'dir');
+    await expect(withScopedExchangeGrant(baseline, binding)).rejects.toThrow('Cannot bind');
+    await expect(bridge.readFile(join(exchange, 'data.txt'))).rejects.toThrow('rejects read');
+    await expect(bridge.readFile(join(outside, 'data.txt'))).rejects.toThrow('rejects read');
+    expect((await bridge.readFile(join(work, 'baseline.txt'))).toString()).toBe('BASELINE');
+  });
+
   it('inherits grants for new children with strict equal-path rules and specific child exceptions', async () => {
     await mkdir(join(work, 'secret'));
     const policy = policyFor(resolveSandboxConfig({

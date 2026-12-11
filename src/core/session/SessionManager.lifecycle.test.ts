@@ -51,25 +51,25 @@ describe('SessionManager lifecycle persistence', () => {
     return input.sessionId;
   }
 
-  it('prepares the same work directory repeatedly for a persisted root, but not for a Child or deleted root', async () => {
+  it('prepares the same exchange repeatedly for a persisted root, but not for a Child or deleted root', async () => {
     const root = await materialize();
     const child = await createChild();
     const signal = new AbortController().signal;
-    const files = join(await realpath(agentHome), 'work', root, 'files');
+    const exchange = join(await realpath(agentHome), 'work', root, 'files', 'exchange');
 
     const [first, second] = await Promise.all([
-      manager.prepareSessionWorkDirectory(root, signal),
-      manager.prepareSessionWorkDirectory(root, signal),
+      manager.prepareExchangeDirectory(root, signal),
+      manager.prepareExchangeDirectory(root, signal),
     ]);
-    expect(first).toBe(files);
-    expect(second).toBe(first);
-    await expect(readdir(files)).resolves.toEqual([]);
-    await expect(manager.prepareSessionWorkDirectory(child, signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+    expect(first.path).toBe(exchange);
+    expect(second).toEqual(first);
+    await expect(readdir(exchange)).resolves.toEqual([]);
+    await expect(manager.prepareExchangeDirectory(child, signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
     await manager.deleteSession(root);
-    await expect(manager.prepareSessionWorkDirectory(root, signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+    await expect(manager.prepareExchangeDirectory(root, signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
   });
 
-  it('rejects a linked work directory', async () => {
+  it('rejects a linked ancestor without creating an exchange at its target', async () => {
     const root = await materialize();
     const rootWork = join(agentHome, 'work', root);
     const outside = join(agentHome, 'outside');
@@ -77,8 +77,9 @@ describe('SessionManager lifecycle persistence', () => {
     await mkdir(outside);
     await symlink(outside, join(rootWork, 'files'), process.platform === 'win32' ? 'junction' : 'dir');
 
-    await expect(manager.prepareSessionWorkDirectory(root, new AbortController().signal))
+    await expect(manager.prepareExchangeDirectory(root, new AbortController().signal))
       .rejects.toMatchObject({ code: 'SESSION_PERSISTENCE_FAILED' });
+    await expect(readdir(outside)).resolves.toEqual([]);
   });
 
   it.skipIf(process.platform !== 'win32')('reads bounded Session bytes without following directory links', async () => {
@@ -114,13 +115,13 @@ describe('SessionManager lifecycle persistence', () => {
     const retained = await materialize();
     const child = await createChild();
     const workDir = join(agentHome, 'work');
-    const files = join(workDir, active, 'files');
-    const marker = join(files, 'result.txt');
+    const exchange = join(workDir, active, 'files', 'exchange');
+    const marker = join(exchange, 'result.txt');
     const childWork = join(workDir, child, 'files');
     const linkId = randomUUID();
     const link = join(workDir, linkId);
     const other = join(workDir, 'not-a-session-id');
-    await mkdir(files, { recursive: true });
+    await mkdir(exchange, { recursive: true });
     await writeFile(marker, 'result');
     await mkdir(childWork, { recursive: true });
     await mkdir(join(workDir, retained));

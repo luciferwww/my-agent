@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import type { CurrentCallApprovalCapability } from '../core/approval/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { probe } from '@microsoft/mxc-sdk/v1';
 import sharp from 'sharp';
 import { ModelInvocationError } from '../core/model-invocation/index.js';
 import { unusedInvocationPort } from '../test-fixtures/provider.js';
@@ -43,6 +44,8 @@ import * as runtimeBootstrap from './composition/bootstrap.js';
 import { RuntimeCompositionManager } from './composition/runtime-composition-manager.js';
 import { createBuiltinLlmProviderUnit } from '../builtins/providers/builtin/index.js';
 import { createEnvironmentContribution } from '../builtins/tools/environment/contribution.js';
+import { resolveSandboxConfig } from '../builtins/tools/environment/process/sandbox/config.js';
+import { createMxcCommandRunner } from '../builtins/tools/environment/process/sandbox/mxc-runner.js';
 import type { RuntimeHandle } from './composition/runtime-composition.js';
 import type {
   RunTurnParams,
@@ -1542,6 +1545,89 @@ describe('RuntimeApp', () => {
       await app.close();
     }
   });
+
+  it.skipIf(process.platform !== 'win32' || probe().tier !== 'base-container')(
+    'hands off one file across three Runtime levels using an explicitly writable workspace',
+    async () => {
+      const workspace = join(agentHome, 'fixture-workspace');
+      const path = join(workspace, 'handoff.txt');
+      await mkdir(workspace);
+      await writeFile(join(workspace, 'transform.cjs'), [
+        'const fs = require("node:fs");',
+        'const path = "handoff.txt";',
+        'fs.writeFileSync(path, fs.readFileSync(path, "utf8") + "-grandchild");',
+      ].join('\n'));
+      const sandbox = resolveSandboxConfig({ enabled: true, write: [workspace] });
+      const runner = await createMxcCommandRunner(sandbox, agentHome);
+      const sessions = new SessionManager(agentHome);
+      const sessionId = randomUUID();
+      await sessions.materializeSession({ sessionId, createdAt: 1 });
+      const run = async (params: RunParams): Promise<RunResult> => {
+        const depth = params.subagentDepth ?? 0;
+        const { message, signal, turnId } = params;
+        if (!signal) throw new Error('Expected a Runtime execution signal.');
+        if (typeof message !== 'string') throw new Error('Expected a text-only fixture prompt.');
+        await sessions.appendMessage(params.sessionId, { turnId, role: 'user', content: message });
+
+        async function call(name: string, input: Record<string, unknown>): Promise<string> {
+          const tool = params.toolProjection.resolve(name);
+          if (!tool || !signal) throw new Error(`Missing fixture tool: ${name}`);
+          const callId = randomUUID();
+          if (name === 'task') {
+            await sessions.appendMessage(params.sessionId, {
+              turnId, role: 'assistant', content: [{ type: 'tool_use', id: callId, name, input }],
+            });
+          }
+          const output = await tool.execute(input, {
+            sessionId: params.sessionId, turnId, callId, executionId: randomUUID(),
+            subagentDepth: depth, signal, reportActivity: () => {}, authorize: async () => {},
+          });
+          expect(output.outcome, output.content).toBe('success');
+          return output.content;
+        }
+
+        let text: string;
+        if (depth === 2) {
+          expect(message).toBe(path);
+          await call('exec', { command: 'node transform.cjs', cwd: workspace });
+          text = message;
+        } else {
+          const input = depth === 0 ? path : message;
+          if (depth === 0) await call('write_file', { path: input, content: 'root' });
+          else expect(await call('read_file', { path: input })).toMatch(/\n\nroot$/);
+          const result = await call('task', { subagent_type: 'reviewer', description: 'pass file', prompt: input });
+          const returned = result.split('\nResult:\n')[1];
+          expect(returned).toBe(input);
+          text = depth === 0 ? await call('read_file', { path: returned }) : returned;
+        }
+        await sessions.appendMessage(params.sessionId, { turnId, role: 'assistant', content: text });
+        return {
+          text, content: [{ type: 'text', text }], stopReason: 'end_turn',
+          usage: { inputTokens: 1, outputTokens: 1 }, toolRounds: 1,
+        };
+      };
+      const app = await RuntimeApp.create({
+        agentHome,
+        applicationConfig: testApplicationConfig(undefined, {
+          maxSubagentDepth: 2, list: [{ id: 'reviewer', description: 'file handoff fixture' }],
+        }),
+        dependencies: createTestDependencies({
+          createSessionManager: () => sessions,
+          createAgentRunner: () => ({ run }) as never,
+          getBuiltinContributionUnits: () => [createEnvironmentContribution({
+            agentHome, sandbox, commandRunner: runner,
+            webFetchEnabled: false, processEnabled: false, execEnabled: true,
+          })],
+        }),
+      });
+      try {
+        const result = await runRootTurnForTest(app, { sessionId, message: 'delegate', promptMode: 'full' });
+        expect(result.text).toMatch(/\n\nroot-grandchild$/);
+      } finally {
+        await app.close();
+      }
+    },
+  );
 
   it('uses the captured default for an old Root and the published default for a new Root', async () => {
     const entered = createDeferred<void>();
