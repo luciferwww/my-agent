@@ -91,7 +91,8 @@ live Sandbox changes. Other section saves preserve the leaf. No native probe
 or command is executed by a Sandbox save.
 Builtin assembly selects explicit dependency reads once and shares them between
 native Exec and software host file/search checks. User path lists are unchanged;
-backend/OS access and per-Exec temporary grants are not inferred for host tools.
+backend/OS access and the private Exec root are not inferred for host tools, while
+the shared Exec temporary directory is one explicit `exec-temp` grant.
 [Sandbox Execution](../specifications/sandbox-execution.md) owns
 the enforcement and lifecycle contract.
 

@@ -55,6 +55,8 @@ export interface SystemPromptBuildParams {
   sessionFilesDirectory?: string | null;
   /** Host system temp directory when host filesystem policy permits writing there. */
   hostTempDirectory?: string;
+  /** Shared sandboxed-exec temporary directory that host file tools can read. */
+  execTempDirectory?: string;
   /** Injected by prompt-factory only in full mode when subagents are enabled. */
   availableSubagents?: AvailableSubagentEntry[];
   availableSkills?: readonly SkillSummary[];

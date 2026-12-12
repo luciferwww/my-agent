@@ -68,7 +68,9 @@ import {
   createEnvironmentContribution,
   createFilesystemPlan,
   createMxcCommandRunner,
+  ensureExecTempDirectory,
   getSandboxDependencyReads,
+  resolveExecTempDirectory,
   resolveSandboxConfig,
   processRegistry,
 } from '../../builtins/tools/environment/index.js';
@@ -376,9 +378,14 @@ export async function buildRuntimeHandle(
       sandbox.enabled ? getSandboxDependencyReads() : undefined,
       getWindowsPathReads(process.env.PATH, options.agentHome, sandbox),
     ]);
+    // One host-visible temporary directory for sandboxed commands, authored in the same plan
+    // the host file tools consume so a generated file can be handed over afterwards.
+    const execTempDirectory = sandbox.enabled
+      ? await ensureExecTempDirectory(await resolveExecTempDirectory())
+      : undefined;
     const resources = {
       ...bootstrap.resources,
-      filesystemPlan: createFilesystemPlan(sandbox, dependencyReads, hostPathReads),
+      filesystemPlan: createFilesystemPlan(sandbox, dependencyReads, hostPathReads, execTempDirectory),
     };
     let agentPolicies!: AgentPolicyState;
     const assembly = await assembleLoadedRuntimeUnits({

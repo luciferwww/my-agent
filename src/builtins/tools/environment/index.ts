@@ -20,6 +20,7 @@ export type {
   SandboxFsStat,
 } from './common/sandbox-fs-bridge.js';
 export { createFilesystemPlan } from './common/filesystem-plan.js';
+export { EXEC_TEMP_DIRECTORY_NAME, ensureExecTempDirectory, resolveExecTempDirectory } from './common/exec-temp.js';
 export type {
   FilesystemGrant,
   FilesystemGrantSource,

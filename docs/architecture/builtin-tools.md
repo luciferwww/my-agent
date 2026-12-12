@@ -52,8 +52,10 @@ With Sandbox enabled, seven file/search tools use one Runtime-owned
 `FilesystemPlan`: explicit System32/Node/Bootstrap/manifest/Linux npm reads plus
 user read/write/deny. A `FilesystemPolicy` and `SandboxFsBridge` derive from the
 plan, and the Exec adapter projects its MXC request from the same plan rather
-than reading `SandboxConfig` path lists again. No copied OS access, per-Exec
-TEMP or implicit Home/cwd grant. Rules are canonicalized
+than reading `SandboxConfig` path lists again. No copied OS access or implicit
+Home/cwd grant; the only native temporary path in the plan is one `exec-temp`
+write grant for the shared Exec temporary directory.
+Rules are canonicalized
 per operation; equal paths use deny > read > write and deeper rules override parents.
 Directories cover descendants, including new files. Checks and admitted I/O go
 through the bridge; checks distinguish link targets
@@ -129,16 +131,19 @@ Windows BaseContainer or Linux bubblewrap with Node 24.21+ in the Node 24 line. 
 execution unchanged. Startup awaits SDK validation before publication; unsupported
 enabled hosts/requests fail without fallback.
 
-A fixed Node entry inside the boundary prepares private HOME/appdata/TEMP and
-private npm data before unchanged cmd execution. npm is offline only in network
+A fixed Node entry inside the boundary prepares private HOME/appdata and
+private npm data before unchanged cmd execution, and points the command's
+temporary directory at the shared `exec-temp` grant instead of the private root,
+which is created owner-only before the command launches.
+npm is offline only in network
 mode `none`. Its initial frame confirms
 actual Shell spawn; later output remains user data. Host/caller Node startup hooks
 cannot run in the bootstrap. Necessary installed package metadata is read-only,
 not a whole-project read grant.
 
 Linux reuses the control/framing/supervision path but launches `/bin/sh -c`,
-with a ready private HOME/cache and namespace-private `/tmp`; no Windows profile
-variables or enumeration are applied. Runtime requires bubblewrap availability,
+with a ready private HOME/cache and `TMPDIR` in the shared `exec-temp` directory;
+no Windows profile variables or enumeration are applied. Runtime requires bubblewrap availability,
 and unsupported actual mount/setup requests fail before successful handoff.
 Linux path/environment identity is case-sensitive. Broad host-temp mounts,
 including aliases, are rejected rather than replacing private `/tmp`.

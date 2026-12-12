@@ -1,7 +1,7 @@
 import { ChildProcess } from 'node:child_process';
 import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -30,35 +30,66 @@ describe('sandbox bootstrap', () => {
   it('prepares owned paths but rejects a reparse/symlink escape before creation', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mxc-bootstrap-test-'));
     const outside = await mkdtemp(join(tmpdir(), 'mxc-bootstrap-outside-'));
+    const shared = join(outside, 'shared-temp');
+    const request = { command: 'x', root, temp: shared };
     try {
       await symlink(outside, join(root, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
       const environment = { [ROOT_VARIABLE]: root, TEMP: join(root, 'tmp'), TMP: join(root, 'tmp'), LOCALAPPDATA: join(root, 'data') };
-      const result = prepareChildEnvironment({ command: 'x', root, environment: { NODE_OPTIONS: '--require ./hook.cjs' } }, environment);
+      const result = prepareChildEnvironment({ ...request, environment: { NODE_OPTIONS: '--require ./hook.cjs' } }, environment);
       expect(result.NODE_OPTIONS).toBe('--require ./hook.cjs');
       expect(result.npm_config_offline).toBe('true');
-      expect(prepareChildEnvironment({ command: 'x', root, environment: {} },
+      expect(prepareChildEnvironment({ ...request, environment: {} },
         { ...environment, npm_config_offline: 'false' }).npm_config_offline).toBe('false');
-      expect(() => prepareChildEnvironment({ command: 'x', root, environment: {} },
+      expect(() => prepareChildEnvironment({ ...request, environment: {} },
         { ...environment, npm_config_offline: 'invalid' })).toThrow('npm offline setting');
       expect(result[ROOT_VARIABLE]).toBeUndefined();
       if (process.platform === 'win32') {
-        expect(() => prepareChildEnvironment({ command: 'x', root, environment: {} },
+        expect(result.TEMP).toBe(shared);
+        expect(result.TMP).toBe(shared);
+        expect(() => prepareChildEnvironment({ ...request, environment: {} },
           { ...environment, TEMP: join(root, 'link', 'not-created') })).toThrow('outside');
       } else {
-        expect(() => prepareChildEnvironment({ command: 'x', root: root.toUpperCase(), environment: {} }, environment))
+        expect(() => prepareChildEnvironment({ ...request, root: root.toUpperCase(), environment: {} }, environment))
           .toThrow('does not match');
-        expect(result.TMPDIR).toBe('/tmp');
+        expect(result.TMPDIR).toBe(shared);
         expect(result.SHELL).toBe('/bin/sh');
         expect(result).not.toHaveProperty('USERPROFILE');
         await rm(join(root, 'home'), { recursive: true });
         await symlink(outside, join(root, 'home'), 'dir');
-        expect(() => prepareChildEnvironment({ command: 'x', root, environment: {} }, environment))
+        expect(() => prepareChildEnvironment({ ...request, environment: {} }, environment))
           .toThrow('outside');
       }
     } finally {
       await rm(join(root, 'link'), { force: true });
       await rm(root, { recursive: true, force: true });
       await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a shared temporary path that overlaps the owned root', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mxc-bootstrap-shared-'));
+    const host = await mkdtemp(join(tmpdir(), 'mxc-bootstrap-host-'));
+    const environment = {
+      [ROOT_VARIABLE]: root, TEMP: join(root, 'tmp'), TMP: join(root, 'tmp'), LOCALAPPDATA: join(root, 'data'),
+    };
+    const link = join(host, 'root-alias');
+    try {
+      expect(() => prepareChildEnvironment({ command: 'x', root, temp: join(root, 'tmp'), environment: {} }, environment))
+        .toThrow('inside the owned root');
+      expect(() => prepareChildEnvironment({ command: 'x', root, temp: root, environment: {} }, environment))
+        .toThrow('inside the owned root');
+      expect(() => prepareChildEnvironment({ command: 'x', root, temp: dirname(root), environment: {} }, environment))
+        .toThrow('overlaps the owned root');
+      await symlink(root, link, process.platform === 'win32' ? 'junction' : 'dir');
+      expect(() => prepareChildEnvironment({ command: 'x', root, temp: join(link, 'nested'), environment: {} }, environment))
+        .toThrow('resolves inside the owned root');
+      expect(() => parseBootstrapRequest(JSON.stringify({ command: 'x', root, environment: {} })))
+        .toThrow('Invalid');
+      expect(() => parseBootstrapRequest(JSON.stringify({ command: 'x', root, temp: 'relative', environment: {} })))
+        .toThrow('Invalid');
+    } finally {
+      await rm(host, { recursive: true, force: true });
+      await rm(root, { recursive: true, force: true });
     }
   });
 

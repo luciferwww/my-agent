@@ -10,6 +10,7 @@ export type FilesystemGrantSource =
   | 'host-path'
   | 'configured-read'
   | 'configured-write'
+  | 'exec-temp'
   | 'session-files';
 
 export interface FilesystemGrant {
@@ -35,6 +36,11 @@ interface MutableGrant {
 
 export function filesystemPathKey(path: string, platform: FilesystemPlan['platform']): string {
   return platform === 'win32' ? path.toLowerCase() : path;
+}
+
+/** The shared Exec temporary directory, present only when Runtime authored it in the plan. */
+export function execTempGrantRoot(plan: FilesystemPlan | undefined): string | undefined {
+  return plan?.grants.find(grant => grant.access === 'write' && grant.sources.includes('exec-temp'))?.root;
 }
 
 export async function canGrantSessionFiles(plan: FilesystemPlan, directory: string): Promise<boolean> {
@@ -67,6 +73,7 @@ export function createFilesystemPlan(
   config: SandboxConfig | undefined,
   dependencyReads: readonly string[] = [],
   hostPathReads: readonly string[] = [],
+  execTempDirectory?: string,
 ): FilesystemPlan | undefined {
   if (!config?.enabled) return undefined;
 
@@ -88,6 +95,9 @@ export function createFilesystemPlan(
   for (const root of hostPathReads) add(root, 'read', 'host-path');
   for (const root of config.read) add(root, 'read', 'configured-read');
   for (const root of config.write) add(root, 'write', 'configured-write');
+  // The only native temporary path that enters the plan: a command writes there and host
+  // file tools must be able to read the result afterwards.
+  if (execTempDirectory) add(execTempDirectory, 'write', 'exec-temp');
 
   return Object.freeze({
     platform,

@@ -10,6 +10,7 @@ import { assertDirectoryBinding } from '../../../../../platform/filesystem/direc
 import { BOOTSTRAP_FRAME_BYTES, BOOTSTRAP_REQUEST_BYTES, ROOT_VARIABLE, validateCommandEnvironment } from './bootstrap.js';
 import type { SandboxConfig } from './config.js';
 import { canGrantSessionFiles, createFilesystemPlan, filesystemPathKey, type FilesystemPlan } from '../../common/filesystem-plan.js';
+import { EXEC_TEMP_DIRECTORY_NAME, ensureExecTempDirectory } from '../../common/exec-temp.js';
 import { canonicalPath } from '../../common/filesystem-policy.js';
 import { bootstrapPath, getSandboxDependencyReads } from './dependencies.js';
 
@@ -54,6 +55,20 @@ function requirePaths(plan: FilesystemPlan, paths: readonly string[]): void {
   }
 }
 
+/** The shared temporary directory needs an authored write grant and no restricting read grant. */
+function requireExecTemp(plan: FilesystemPlan, execTemp: string): void {
+  requirePaths(plan, [execTemp]);
+  const key = filesystemPathKey(execTemp, plan.platform);
+  const granted = plan.grants.some(grant => grant.access === 'write'
+    && filesystemPathKey(grant.root, plan.platform) === key);
+  if (!granted) throw new Error(`Shared exec temporary directory is not authorized: ${execTemp}`);
+  for (const grant of plan.grants) {
+    if (grant.access === 'read' && contains(grant.root, execTemp)) {
+      throw new Error(`Shared exec temporary directory is restricted by a read-only grant: ${grant.root}`);
+    }
+  }
+}
+
 function networkPolicy(mode: SandboxConfig['network']): NonNullable<ContainerRequest['network']> {
   return {
     egress: { default: mode === 'none' ? 'deny' : 'allow' },
@@ -61,13 +76,13 @@ function networkPolicy(mode: SandboxConfig['network']): NonNullable<ContainerReq
   };
 }
 
-function environment(root: string, network: SandboxConfig['network']) {
+function environment(root: string, network: SandboxConfig['network'], temp: string) {
   if (process.platform === 'linux') {
     return {
       PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
       SHELL: '/bin/sh',
       HOME: join(root, 'home'),
-      TMPDIR: '/tmp',
+      TMPDIR: temp,
       npm_config_cache: join(root, 'npm-cache'),
       npm_config_offline: network === 'none' ? 'true' : 'false',
       npm_config_update_notifier: 'false',
@@ -78,6 +93,8 @@ function environment(root: string, network: SandboxConfig['network']) {
   if (!systemRoot || !isAbsolute(systemRoot)) throw new Error('Windows SystemRoot is unavailable');
   const comSpec = process.env.ComSpec ?? join(systemRoot, 'System32', 'cmd.exe');
   if (!isAbsolute(comSpec)) throw new Error('Windows ComSpec must be absolute');
+  // LOCALAPPDATA must stay on the owned root: the backend anchors its TEMP rewrite on it, and the
+  // trusted bootstrap replaces the rewritten value with the shared directory for user code.
   return {
     SystemRoot: systemRoot,
     SystemDrive: process.env.SystemDrive ?? 'C:',
@@ -138,14 +155,19 @@ export async function createMxcCommandRunner(
         if (error instanceof Error && 'code' in error && error.code === 'ENOENT') continue;
         throw error;
       }
+      // Reject host /tmp and its ancestors only: a granted subdirectory is bound into the
+      // namespace-private /tmp, while shadowing the root would expose the whole host temp tree.
       if (contains(target, hostTemp)) {
         throw new Error(`Linux sandbox policy conflicts with private /tmp: ${path}`);
       }
     }
   }
   const reads = [...dependencyReads ?? await getSandboxDependencyReads()];
-  const plan = filesystemPlan ?? createFilesystemPlan(config, reads)!;
+  const temporaryBase = await realpath(tmpdir());
+  const execTemp = await ensureExecTempDirectory(join(temporaryBase, EXEC_TEMP_DIRECTORY_NAME));
+  const plan = filesystemPlan ?? createFilesystemPlan(config, reads, [], execTemp)!;
   requirePaths(plan, reads);
+  requireExecTemp(plan, execTemp);
 
   const readonlyKeys = new Set<string>();
   const readonlyRoots: string[] = [];
@@ -169,14 +191,13 @@ export async function createMxcCommandRunner(
     readwriteRoots.push(grant.root);
   }
 
-  const temporaryBase = await realpath(tmpdir());
   const canonicalHome = await realpath(agentHome);
   if (contains(canonicalHome, temporaryBase)) throw new Error('Sandbox temporary base must be outside Agent Home');
   if (config.network === 'outbound-and-loopback') {
     log.warn('Sandbox host loopback access is enabled; commands and dependencies can reach local services that may trust localhost. Host-loopback access is bidirectional.');
   }
   return options => runSandboxCommand(
-    sdk, config, plan, readonlyRoots, readwriteRoots, readwriteKeys, temporaryBase, canonicalHome, options,
+    sdk, config, plan, readonlyRoots, readwriteRoots, readwriteKeys, temporaryBase, execTemp, canonicalHome, options,
   );
 }
 
@@ -188,6 +209,7 @@ function runSandboxCommand(
   readwriteRoots: readonly string[],
   readwriteKeys: ReadonlySet<string>,
   temporaryBase: string,
+  execTemp: string,
   canonicalHome: string,
   options: RunCommandOptions,
 ) {
@@ -382,7 +404,7 @@ function runSandboxCommand(
         if (process.platform === 'linux') {
           await Promise.all([mkdir(join(root, 'home')), mkdir(join(root, 'npm-cache'))]);
         }
-        const envelope = JSON.stringify({ command: options.command, root, environment: userEnvironment });
+        const envelope = JSON.stringify({ command: options.command, root, temp: execTemp, environment: userEnvironment });
         if (Buffer.byteLength(envelope) > BOOTSTRAP_REQUEST_BYTES) throw new Error('Sandbox request exceeds 64 KiB');
         const linuxQuote = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
         const request: ContainerRequest = {
@@ -390,7 +412,7 @@ function runSandboxCommand(
             ? `"${process.execPath}" "${bootstrapPath}"`
             : `${linuxQuote(process.execPath)} ${linuxQuote(bootstrapPath)}`,
           workingDirectory: options.cwd,
-          environment: environment(root, config.network),
+          environment: environment(root, config.network, execTemp),
           inheritDefaultEnvironment: false,
           filesystem: {
             readonlyPaths: [...readonlyRoots],

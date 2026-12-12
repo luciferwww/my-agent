@@ -1,7 +1,7 @@
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { createFilesystemPlan } from './filesystem-plan.js';
+import { createFilesystemPlan, execTempGrantRoot } from './filesystem-plan.js';
 import { resolveSandboxConfig } from '../process/sandbox/config.js';
 
 const root = resolve('sandbox-plan-root');
@@ -36,6 +36,17 @@ describe('filesystem plan', () => {
       sources: ['configured-write'],
     });
     expect(plan.denied).toEqual([join(root, 'secret')]);
+  });
+
+  it('adds the shared exec temporary directory as one authored write grant', () => {
+    const execTemp = join(root, 'my-agent-tmp');
+    const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true }), [], [], execTemp)!;
+
+    expect(plan.grants).toEqual([{ root: execTemp, access: 'write', sources: ['exec-temp'] }]);
+    expect(execTempGrantRoot(plan)).toBe(execTemp);
+    // Disabled sandbox has no plan, so the shared directory can never arrive unaccompanied.
+    expect(createFilesystemPlan(undefined, [], [], execTemp)).toBeUndefined();
+    expect(execTempGrantRoot(createFilesystemPlan(resolveSandboxConfig({ enabled: true })))).toBeUndefined();
   });
 
   it('uses platform identity for grant deduplication', () => {

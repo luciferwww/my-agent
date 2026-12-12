@@ -8,6 +8,7 @@
 > Linux amendment: Owner accepted recorded delivery and manual scope on 2026-11-24; additional platforms/policies remain outside validation
 > Network amendment: Owner accepted three-state startup-only networking on 2026-11-24
 > Filesystem amendment: Owner accepted design and confirmed Windows manual verification on 2026-11-25; recorded automated scope retained
+> Temporary-directory amendment: Owner accepted [ADR-033](adr-033-exec-shared-temporary-directory.md) on 2026-12-13; the per-Exec private temporary directory is replaced by a shared owner-only host-visible one, while the private root and its other directories are unchanged.
 
 ## Context
 
@@ -41,9 +42,12 @@ original cwd and ordinary approval semantics remain unchanged.
   allow with SDK 1.1.0. No domain proxy or live network-policy update is added.
 - Keep Core independent of MXC. Runtime awaits Builtins initialization before
   publication; a private execution control owns start, termination and release.
-- A fixed trusted Node entry inside the sandbox prepares private TEMP and
+- A fixed trusted Node entry inside the sandbox prepares private HOME/appdata and
   launches unchanged cmd argv. Bootstrap environment is Host-only; user
   environment is applied only to the actual command after preparation.
+  [ADR-033](adr-033-exec-shared-temporary-directory.md) amends only the temporary
+  directory: user code receives the shared `exec-temp` directory instead of a
+  private one.
 - On Linux the entry launches unchanged `/bin/sh -c` without Windows profile
   preparation. A startup frame confirms the namespace Shell, while management
   uses the SDK host-root ID, never the child namespace PID. Path/environment

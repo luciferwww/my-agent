@@ -7,6 +7,7 @@
 > Network amendment: Three startup-only network modes accepted by owner on 2026-11-24; Linux host loopback remains unsupported
 > Authority: Opt-in Builtin Exec containment and private lifecycle contract
 > Filesystem amendment: Validated for recorded automated checks and owner-reported Windows manual verification on 2026-11-25; plan/bridge unification validated by automated checks on 2026-12-05 without new native Linux MXC revalidation
+> Temporary-directory amendment: The Exec shared temporary directory (`exec-temp` grant, shared `TEMP`/`TMP`/`TMPDIR`, owner-only directory, Linux `/tmp` subdirectory rule) is accepted by the owner on 2026-12-13 per [ADR-033](../decisions/adr-033-exec-shared-temporary-directory.md); implementation and recorded validation cover Windows and Linux checks.
 
 ## Scope and configuration
 
@@ -53,7 +54,8 @@ host-direct fallback. The accepted Linux extension selects bubblewrap through th
 same SDK and requires operator-provisioned tools; macOS remains unsupported.
 Linux paths and environment keys are case-sensitive. Reject configured mounts,
 including resolved aliases, that replace/expose the host `/tmp` or its parent,
-and denies that block required private temp.
+and denies that block required temp access. A configured path strictly below host
+`/tmp` is permitted: it is bound into the namespace-private `/tmp` view.
 
 The execution directory is the ordinary resolved `cwd`, not a grant. Explicit
 read/write/denied paths, necessary runtime/OS reads, owned private temporary data
@@ -61,9 +63,12 @@ and execution-volume metadata form the effective request. Host tools never
 receive that native baseline. The Exec projection emits plan read grants as
 read-only, plan write grants as read-write except where the same canonical root
 is also read-only, and the deny overlay unchanged; the private Exec root is
-always read-write. Follow native path/alias precedence; report baseline OS access
-rather than claiming configured lists are the entire filesystem. Do not
-implicitly write-enable Agent Home/cwd.
+always read-write. The shared temporary directory below is required in addition
+to the private Exec root: a deny rule or a read-only grant covering it fails the
+command before launch instead of falling back to a private directory. Follow
+native path/alias precedence; report baseline OS access rather than claiming
+configured lists are the entire filesystem. Do not implicitly write-enable Agent
+Home/cwd.
 
 `network` defaults to `none`. With Sandbox enabled:
 
@@ -102,16 +107,19 @@ does not remove confinement, and Tool-name deny stays final.
 ### Host file-tool policy
 
 With Sandbox enabled, Runtime builds one immutable `FilesystemPlan` from
-dependency reads plus configured read/write/deny and eligible Windows host
-`PATH` directories. The host file-tool
+dependency reads plus configured read/write/deny, eligible Windows host
+`PATH` directories, and one `exec-temp` write grant for the shared Exec
+temporary directory on Windows and Linux. The host file-tool
 `FilesystemPolicy` and `SandboxFsBridge` are derived from that plan, and the
 Exec adapter projects its MXC filesystem request from the same plan. Host
 tools perform admitted reads and writes through the bridge; an authored grant
 is not re-interpreted by a second allowlist. Explicit System32, Node,
 Bootstrap/manifest and selected Linux npm
 reads are dependency grants, not persisted user path lists. Native OS access
-and per-Exec TEMP remain backend runtime facts and are never added to the
-host-tool plan. Uncovered paths are denied. With Sandbox disabled, these tools
+and the per-Exec private root remain backend runtime facts and are never added
+to the host-tool plan; the shared temporary directory is the single native
+exception, authored in the plan so host tools and Exec consume one grant.
+Uncovered paths are denied. With Sandbox disabled, these tools
 and Exec use host permissions without a plan, policy, or bridge.
 
 On Windows, Runtime snapshots the host `PATH` when composing the Sandbox
@@ -126,7 +134,7 @@ Linux policy is unchanged.
 Directory rules cover descendants and new files; same canonical path uses
 deny > read > write, with most-specific child rules taking precedence.
 No new trusted-resource write-conflict refusal is introduced. Existing Exec
-required-deny checks and private TEMP ownership are unchanged.
+required-deny checks and private-root ownership are unchanged.
 Denied traversal subtrees are skipped; allowed children remain directly
 addressable. Reads/overwrites follow targets; link removal checks the link entry.
 A multiply-linked file is conservatively rejected for content operations because
@@ -138,8 +146,13 @@ races or provide OS-level containment.
 
 On Windows and Linux, root Chat Turns use `work/<sessionId>/files` as the default
 destination for deliverables and files that need to be kept in both Sandbox modes.
-For scratch files needed only within one `exec` call, the prompt recommends the
-command's own temporary directory instead. When tools are visible, the prompt
+Scratch files belong in the command's temporary directory, not in Session files.
+With Sandbox enabled that directory is the shared `exec-temp` grant, not a
+directory inside the private root: it survives the command and host file tools
+can read what a command wrote there, so a generated file can be handed over in a
+later call. The prompt reports its absolute path and keeps Session files as the
+deliverable destination. The framework does not clean it up and the prompt asks
+the model to remove what it created. When tools are visible, the prompt also
 reports the host system temp path if Sandbox is disabled or the existing
 filesystem policy allows writing there. It is the default for temporary files
 that do not need to be kept, even across multiple tool calls, but only for
@@ -201,15 +214,25 @@ creates one unique temp root outside Agent Home and grants the installed bootstr
 and its necessary package manifest read-only access. The bootstrap receives only Host-selected environment values,
 not ambient or caller Node startup hooks.
 
-One private stdin JSON envelope contains unchanged command, owned root and
-validated caller environment. Limit the UTF-8 envelope to 64 KiB and the initial
-stdout control frame to 4 KiB. Oversize/invalid inputs fail explicitly.
+One private stdin JSON envelope contains unchanged command, owned root, the shared
+temporary directory and validated caller environment. Limit the UTF-8 envelope to
+64 KiB and the initial stdout control frame to 4 KiB. Oversize/invalid inputs fail
+explicitly.
 
 Bind the root to a reserved Host-generated environment value; reject another root
 even when writable. Verify existing-parent and final realpaths before using
 directories; do not present lexical checks as a complete TOCTOU solution. Prepare
-Windows-rewritten directories and stable private home/appdata/tmp/cache within
-the owned root before user code. Set child TEMP/TMP/LOCALAPPDATA accordingly.
+Windows-rewritten directories and stable private home/appdata/cache within the
+owned root before user code. Set the child temporary directory to the shared
+directory instead of a path inside the owned root: require an absolute value,
+reject one equal to, inside, or an ancestor of the owned root, create it, and
+reject a realpath that overlaps the owned root. Create it owner-only: a path that
+is not a plain directory, is a symbolic link or reparse point, or is owned by
+another user fails instead of being trusted, and on POSIX its mode is restricted
+to the owner. The owned-root containment check
+continues to apply to every other prepared directory. Windows keeps
+`LOCALAPPDATA`/`USERPROFILE` on the root and sets `TEMP`/`TMP` to the shared
+directory; Linux sets `TMPDIR` to it instead of `/tmp`.
 
 Reserved path/bootstrap/offline/cache names cannot be overridden by caller env;
 Windows matching is case-insensitive and duplicate case variants fail. Permitted
@@ -224,11 +247,13 @@ concatenating setup commands or rewriting original paths/command text.
 The private stdin envelope is not interactive command input; the user Shell has
 stdin closed. Interactive-input support is not part of the Exec contract.
 
-The Linux entry uses `/bin/sh -c`, prepares mounted owned HOME/cache and uses the
-namespace's private `/tmp`, without ComSpec/LOCALAPPDATA or Windows directory
-rewriting. Root matching is case-sensitive. Bootstrap environment remains Host-
-only; caller Node/preload variables apply only after preparation to the actual
-Shell. Do not mount host HOME/Windows drives implicitly or auto-install tools.
+The Linux entry uses `/bin/sh -c`, prepares mounted owned HOME/cache and sets
+`TMPDIR` to the shared temporary directory, without ComSpec/LOCALAPPDATA or
+Windows directory rewriting. Root matching is case-sensitive. Everything else in
+the namespace-private `/tmp` is discarded with the command. Bootstrap environment
+remains Host- only; caller Node/preload variables apply only after preparation to
+the actual Shell. Do not mount host HOME/Windows drives implicitly or auto-install
+tools.
 
 ## Output and terminal semantics
 
@@ -247,7 +272,8 @@ from the existing managed-output history truncation marker.
 Use a single adapter command deadline with existing foreground default and
 explicit/no-timeout managed rules; do not let SDK and adapter independently
 settle results. Deadline/Abort/manual kill use the retained SDK control; native
-wait, stream closure and owned TEMP cleanup precede confirmed release. The
+wait, stream closure and owned-root cleanup precede confirmed release. The
+shared temporary directory is not removed. The
 Framework keeps its existing outer deadlines and terminal precedence.
 
 Cleanup failure retains its owner and diagnostic. Retry only supported control
@@ -259,7 +285,9 @@ retries or invented recovery of a failed native handle.
 No automatic project copy/rollback, resource-quota framework, Smart Approval,
 MCP/Extension isolation or OS confinement of host file tools. Writable data can be
 destroyed. Metadata visibility, tool compatibility and implicit OS access must
-be described honestly. Shared software file/search checks do not reproduce all
+be described honestly. Directory entry names outside grants remain observable
+even where content reads are denied; that is an observed native property, not a
+designed permission. Shared software file/search checks do not reproduce all
 OS access or eliminate concurrent path-replacement races. Policy/check errors
 propagate explicitly; dangling links encountered by listing are not silently
 treated as policy-denied entries.
@@ -269,7 +297,13 @@ without publication, caller-hook separation, startup frames, precise drain
 threshold/failure, original output/cwd, pending-start Abort, handoff, terminal and
 foreground retained cleanup, Session/shutdown and installed bootstrap/native
 assets. Real Windows tests verify allowed/denied content, metadata, aliases,
-network denial, private TEMP and process-tree termination.
+network denial, the private root and its cleanup, the shared temporary directory
+surviving a command, being readable by a later host tool and being owner-only,
+deny precedence for that directory, and process-tree termination. Real Linux tests verify the same
+shared-directory behavior through `TMPDIR` and confirm that the remainder of
+`/tmp` stays namespace-private. An ungranted path is refused with an access-denied
+error on Windows and is simply absent under the private `/tmp` view on Linux;
+diagnostics must not describe one behavior as the other.
 
 Network-mode checks cover native policy mapping, reserved npm environment
 variants, configuration projection/preservation and unavailable capabilities.

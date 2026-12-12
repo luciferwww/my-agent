@@ -5,6 +5,8 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContainerRequest, PlatformSupport } from '@microsoft/mxc-sdk/v1';
 import { bindDirectory } from '../../../../../platform/filesystem/directory-binding.js';
+import { createFilesystemPlan } from '../../common/filesystem-plan.js';
+import { resolveExecTempDirectory } from '../../common/exec-temp.js';
 import { createMxcCommandRunner } from './mxc-runner.js';
 import { resolveSandboxConfig } from './config.js';
 import { getSandboxDependencyReads } from './dependencies.js';
@@ -182,6 +184,58 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     expect(running.control.released).toBe(true);
   });
 
+  it('delivers the shared temporary directory through the trusted bootstrap', async () => {
+    const test = fixture();
+    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+    const shared = await resolveExecTempDirectory();
+    const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
+    await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+    const parsed: unknown = JSON.parse(test.envelope());
+    expect(parsed).toMatchObject({ temp: shared });
+    expect(test.request()?.filesystem?.readwritePaths).toContain(shared);
+    if (process.platform === 'linux') expect(test.request()?.environment?.TMPDIR).toBe(shared);
+    else expect(test.request()?.environment?.LOCALAPPDATA).toMatch(/my-agent-exec-/u);
+    test.native.standardOutput.write('{"type":"started","pid":123}\n');
+    await running.started;
+    test.finish();
+    expect((await running.completion).status).toBe('completed');
+  });
+
+  it('fails before launch when policy denies or does not authorize the shared temporary directory', async () => {
+    const shared = await resolveExecTempDirectory();
+    const denied = fixture();
+    await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true, deny: [shared] }),
+      process.cwd(), async () => denied.sdk)).rejects.toThrow('denied');
+    expect(denied.sdk.spawn).not.toHaveBeenCalled();
+    const unauthorized = fixture();
+    const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true }))!;
+    await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true }),
+      process.cwd(), async () => unauthorized.sdk, [], plan)).rejects.toThrow('not authorized');
+    expect(unauthorized.sdk.spawn).not.toHaveBeenCalled();
+    const readOnly = fixture();
+    await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true, read: [shared] }),
+      process.cwd(), async () => readOnly.sdk)).rejects.toThrow('read-only grant');
+    expect(readOnly.sdk.spawn).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform !== 'linux')('grants a subdirectory of host /tmp without shadowing the private view', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mxc-tmp-sub-'));
+    try {
+      const test = fixture();
+      const runner = await createMxcCommandRunner(
+        resolveSandboxConfig({ enabled: true, read: [directory] }), process.cwd(), async () => test.sdk);
+      const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
+      await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+      expect(test.request()?.filesystem?.readonlyPaths).toContain(directory);
+      test.native.standardOutput.write('{"type":"started","pid":123}\n');
+      await running.started;
+      test.finish();
+      expect((await running.completion).status).toBe('completed');
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it('keeps caller hooks out of bootstrap env and consumes only the first frame', async () => {
     const test = fixture();
     const reads = await getSandboxDependencyReads();
@@ -276,7 +330,9 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
         await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
         const writes = test.request()?.filesystem?.readwritePaths;
         temp = writes?.[0];
-        expect(writes?.slice(1)).toEqual([binding.path]);
+        expect(writes).toContain(await resolveExecTempDirectory());
+        expect(writes?.at(-1)).toBe(binding.path);
+        expect(writes).toHaveLength(3);
         expect(release).not.toHaveBeenCalled();
         test.native.standardOutput.write('{"type":"started","pid":123}\n');
         await running.started;

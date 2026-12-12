@@ -141,7 +141,7 @@ export class SystemPromptBuilder {
 
   private buildEnvironmentSection(lines: string[], params: SystemPromptBuildParams): void {
     const directory = params.sessionFilesDirectory;
-    if (!params.agentHome && directory === undefined && !params.hostTempDirectory) return;
+    if (!params.agentHome && directory === undefined && !params.hostTempDirectory && !params.execTempDirectory) return;
     lines.push('# Environment');
     if (params.agentHome) lines.push(`Agent Home: ${params.agentHome}`);
     if (directory === null) {
@@ -168,11 +168,19 @@ export class SystemPromptBuilder {
       );
     }
     if (params.toolNames?.includes('exec')) {
-      lines.push(
-        'For scratch files needed only within one exec call, use that command\'s temporary directory, not session files.',
-        'Resolve the path inside the same command: %TEMP% in Windows CMD, $env:TEMP in PowerShell, or ${TMPDIR:-/tmp} in a Linux shell. Do not substitute the host temp path.',
-        'Clean up scratch files you create, and do not rely on them being available in later calls.',
-      );
+      if (params.execTempDirectory) {
+        lines.push(
+          `Exec temporary directory (host-visible): ${params.execTempDirectory}`,
+          'For scratch files, write there instead of session files: %TEMP% and %TMP% in Windows CMD, $env:TEMP in PowerShell, or $TMPDIR in a Linux shell resolve to that directory.',
+          'Its contents survive the command and host file tools can read them. Deliverables still belong in session files. Remove the temporary files you created when they are no longer needed; the framework does not remove them.',
+        );
+      } else {
+        lines.push(
+          'For scratch files needed only within one exec call, use that command\'s temporary directory, not session files.',
+          'Resolve the path inside the same command: %TEMP% in Windows CMD, $env:TEMP in PowerShell, or ${TMPDIR:-/tmp} in a Linux shell. Do not substitute the host temp path.',
+          'Clean up scratch files you create, and do not rely on them being available in later calls.',
+        );
+      }
     }
     lines.push('');
   }

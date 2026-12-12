@@ -11,6 +11,9 @@ import { processTool } from '../process-tool.js';
 import { processRegistry } from '../process-registry.js';
 import { resolveSandboxConfig } from './config.js';
 import { createMxcCommandRunner } from './mxc-runner.js';
+import { resolveExecTempDirectory } from '../../common/exec-temp.js';
+import { createFilesystemPlan } from '../../common/filesystem-plan.js';
+import { createFilesystemPolicy } from '../../common/filesystem-policy.js';
 
 const supported = process.platform === 'win32' ? probe().tier === 'base-container'
   : process.platform === 'linux' && getPlatformSupport().availableMethods.includes('bubblewrap');
@@ -47,7 +50,7 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     if (root) await rm(root, { recursive: true, force: true });
   });
 
-  it('preserves original cwd and denies nested data while providing ready private TEMP', async () => {
+  it('preserves original cwd and denies nested data while providing a host-visible TEMP', async () => {
     await writeFile(join(work, 'check.cjs'), [
       'const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),assert=require("node:assert/strict");',
       'assert.equal(fs.readFileSync("allowed.txt","utf8"),"SYNTHETIC_ALLOWED");',
@@ -55,18 +58,58 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
       `assert.throws(()=>fs.readFileSync("private-alias/secret.txt"),{code:"${process.platform === 'win32' ? 'EPERM' : 'ENOENT'}"});`,
       'fs.writeFileSync("generated.txt","SYNTHETIC_GENERATED");',
       'const temporary=fs.mkdtempSync(path.join(os.tmpdir(),"node-data-"));',
+      'fs.writeFileSync(path.join(temporary,"shared.txt"),"SYNTHETIC_SHARED");',
       'console.log(JSON.stringify({cwd:process.cwd(),temporary}));',
     ].join('\n'));
     const result = await createExecTool(home, runner).execute({ command: 'node check.cjs', cwd: work }, context());
     expect(result.outcome).toBe('success');
     const output: unknown = JSON.parse(result.content.trim());
     if (typeof output !== 'object' || output === null || !('temporary' in output) || typeof output.temporary !== 'string') {
-      throw new Error('Missing private TEMP result');
+      throw new Error('Missing shared TEMP result');
     }
     expect(output).toHaveProperty('cwd', work);
-    await expect(stat(output.temporary)).rejects.toMatchObject({ code: 'ENOENT' });
+    // The command temp directory survives the command and the host can read what it wrote.
+    expect(await readFile(join(output.temporary, 'shared.txt'), 'utf8')).toBe('SYNTHETIC_SHARED');
+    // Host file tools consume the same plan, so the shared grant must authorize their access.
+    const policy = createFilesystemPolicy(createFilesystemPlan(
+      resolveSandboxConfig({ enabled: true }), [], [], await resolveExecTempDirectory(),
+    ))!;
+    await expect(policy.assert(join(output.temporary, 'shared.txt'), 'read')).resolves.toBeUndefined();
+    await expect(policy.assertWrite(join(output.temporary, 'delivered.txt'))).resolves.toBeUndefined();
+    await rm(output.temporary, { recursive: true, force: true });
     expect(await readFile(join(work, 'generated.txt'), 'utf8')).toBe('SYNTHETIC_GENERATED');
     expect(await readFile(join(work, 'private', 'secret.txt'), 'utf8')).toBe('SYNTHETIC_DENIED');
+  }, 10_000);
+
+  it('keeps temporary files outside the shared directory unavailable to the host', async () => {
+    const marker = join(tmpdir(), `mxc-private-marker-${process.pid}`);
+    await writeFile(join(work, 'private-tmp.cjs'), [
+      'const fs=require("node:fs"),os=require("node:os"),path=require("node:path");',
+      'fs.writeFileSync(path.join(os.tmpdir(),"visible.txt"),"SYNTHETIC_VISIBLE");',
+      'try{fs.writeFileSync(process.env.MARKER,"SYNTHETIC_ESCAPE");}catch(error){console.log(`BLOCKED:${error.code}`);}',
+      'console.log("DONE");',
+    ].join('\n'));
+    const result = await createExecTool(home, runner).execute({
+      command: 'node private-tmp.cjs', cwd: work, env: { MARKER: marker },
+    }, context());
+    expect(result.outcome).toBe('success');
+    expect(result.content).toContain('DONE');
+    await expect(stat(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(join(await resolveExecTempDirectory(), 'visible.txt'), 'utf8')).toBe('SYNTHETIC_VISIBLE');
+  }, 10_000);
+
+  it.skipIf(process.platform !== 'linux')('keeps the rest of /tmp namespace-private', async () => {
+    const escape = `/tmp/mxc-escape-${process.pid}-${Date.now()}`;
+    await writeFile(join(work, 'escape-tmp.cjs'), [
+      'const fs=require("node:fs");',
+      `fs.writeFileSync(${JSON.stringify(escape)},"SYNTHETIC_ESCAPE");`,
+      'console.log("DONE");',
+    ].join('\n'));
+    const result = await createExecTool(home, runner).execute({ command: 'node escape-tmp.cjs', cwd: work }, context());
+    expect(result.outcome).toBe('success');
+    expect(result.content).toContain('DONE');
+    // The command wrote into the namespace-private /tmp, so the host must still not see the file.
+    await expect(stat(escape)).rejects.toMatchObject({ code: 'ENOENT' });
   }, 10_000);
 
   it.skipIf(process.platform !== 'linux')('does not hand off a bwrap launch that cannot reach the cwd', async () => {

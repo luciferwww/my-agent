@@ -80,7 +80,7 @@ import { SessionPermissionRegistry } from './session/SessionPermissionRegistry.j
 import { PendingSessionRegistry } from './session/PendingSessionRegistry.js';
 import { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
 import { PUBLISH_IMAGE } from './session/publish-image.js';
-import { canGrantSessionFiles, withSessionFilesGrant } from '../builtins/tools/environment/common/filesystem-plan.js';
+import { canGrantSessionFiles, execTempGrantRoot, withSessionFilesGrant } from '../builtins/tools/environment/common/filesystem-plan.js';
 import { createFilesystemPolicy } from '../builtins/tools/environment/common/filesystem-policy.js';
 import type { ActiveParentTurn } from './subagent-orchestration.js';
 import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './policy/smart-approval.js';
@@ -1563,6 +1563,11 @@ export class RuntimeApp {
         const policy = createFilesystemPolicy(this.resources.filesystemPlan);
         if (!sandboxEnabled || await policy?.canWrite(directory)) hostTempDirectory = directory;
       }
+      // The plan is the only authority for the shared exec directory; report it only when authored.
+      const execTempDirectory = params.promptMode !== 'none'
+        && visibleToolDefinitions.some(({ name }) => name === 'exec')
+        ? execTempGrantRoot(this.resources.filesystemPlan)
+        : undefined;
       const systemPrompt = this.resources.systemPromptBuilder.build(
         buildSystemPromptParams({
           contextFiles: this.resources.contextFiles,
@@ -1571,6 +1576,7 @@ export class RuntimeApp {
           agentHome: this.resources.agentHome,
           sessionFilesDirectory: outputDirectory ?? null,
           hostTempDirectory,
+          execTempDirectory,
           availableSkills,
           // Tool policy is the public delegation enablement control.
           availableSubagents: visibleToolDefinitions.some(({ name }) => name === 'task')

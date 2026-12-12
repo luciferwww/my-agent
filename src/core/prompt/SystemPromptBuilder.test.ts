@@ -246,6 +246,20 @@ describe('SystemPromptBuilder', () => {
     expect(prompt).toContain('Resolve the path inside the same command: %TEMP% in Windows CMD, $env:TEMP in PowerShell, or ${TMPDIR:-/tmp} in a Linux shell.');
   });
 
+  it('reports the host-visible exec temporary directory when the plan authorizes one', () => {
+    const prompt = new SystemPromptBuilder().build({
+      agentHome: '/agent/home',
+      sessionFilesDirectory: '/agent/home/work/session/files',
+      toolNames: ['exec'],
+      execTempDirectory: '/system/temp/my-agent-tmp',
+    });
+    expect(prompt).toContain('Exec temporary directory (host-visible): /system/temp/my-agent-tmp');
+    expect(prompt).toContain('Its contents survive the command and host file tools can read them.');
+    expect(prompt).toContain('Deliverables still belong in session files.');
+    expect(prompt).not.toContain('Do not substitute the host temp path');
+    expect(prompt).not.toContain("do not rely on them being available in later calls");
+  });
+
   it('reports host temp for tools without assuming that they share the host filesystem', () => {
     const prompt = new SystemPromptBuilder().build({
       toolNames: ['export_data_to'],

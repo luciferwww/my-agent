@@ -23,6 +23,8 @@ const LINUX_RESERVED_ENVIRONMENT = new Set([
 export interface BootstrapRequest {
   command: string;
   root: string;
+  /** Host-visible shared temporary directory; it must survive the command. */
+  temp: string;
   environment: Record<string, string>;
 }
 
@@ -59,12 +61,18 @@ export function parseBootstrapRequest(text: string): BootstrapRequest {
   } catch {
     throw new Error('Invalid sandbox bootstrap JSON');
   }
-  if (!isRecord(value) || Object.keys(value).some(name => !['command', 'root', 'environment'].includes(name))
+  if (!isRecord(value) || Object.keys(value).some(name => !['command', 'root', 'temp', 'environment'].includes(name))
     || typeof value.command !== 'string' || !value.command.trim() || value.command.includes('\0')
-    || typeof value.root !== 'string' || !isAbsolute(value.root) || value.root.includes('\0')) {
+    || typeof value.root !== 'string' || !isAbsolute(value.root) || value.root.includes('\0')
+    || typeof value.temp !== 'string' || !isAbsolute(value.temp) || value.temp.includes('\0')) {
     throw new Error('Invalid sandbox bootstrap request');
   }
-  return { command: value.command, root: value.root, environment: validateCommandEnvironment(value.environment) };
+  return {
+    command: value.command,
+    root: value.root,
+    temp: value.temp,
+    environment: validateCommandEnvironment(value.environment),
+  };
 }
 
 function within(root: string, target: string): boolean {
@@ -99,8 +107,28 @@ export function prepareChildEnvironment(
     return path;
   }
   if (process.platform === 'win32') {
+    // The backend rewrites inherited TEMP/TMP under LOCALAPPDATA and creates none of it; those
+    // directories belong to the trusted bootstrap process, not to user code.
     for (const name of ['TEMP', 'TMP', 'LOCALAPPDATA']) prepare(bootstrapEnvironment[name]);
   }
+  // The shared directory is deliberately outside the owned root: it outlives the command and
+  // host file tools read what a command wrote there.
+  function prepareShared(path: string): string {
+    const target = resolve(path);
+    if (within(root, target)) throw new Error('Sandbox shared temporary path is inside the owned root');
+    let parent = target;
+    while (!existsSync(parent)) parent = dirname(parent);
+    if (within(root, realpathSync.native(parent))) {
+      throw new Error('Sandbox shared temporary path resolves inside the owned root');
+    }
+    mkdirSync(target, { recursive: true });
+    const canonical = realpathSync.native(target);
+    if (within(root, canonical) || within(canonical, root)) {
+      throw new Error('Sandbox shared temporary path overlaps the owned root');
+    }
+    return canonical;
+  }
+  const sharedTemp = prepareShared(request.temp);
   const inherited = Object.fromEntries(Object.entries(bootstrapEnvironment)
     .filter((entry): entry is [string, string] => typeof entry[1] === 'string'
       && (process.platform === 'win32'
@@ -108,12 +136,12 @@ export function prepareChildEnvironment(
         : entry[0] !== ROOT_VARIABLE)));
   const platformEnvironment: Record<string, string> = process.platform === 'win32'
     ? {
-        TEMP: prepare(join(root, 'tmp')),
-        TMP: prepare(join(root, 'tmp')),
+        TEMP: sharedTemp,
+        TMP: sharedTemp,
         LOCALAPPDATA: prepare(join(root, 'appdata')),
         USERPROFILE: prepare(join(root, 'home')),
       }
-    : { TMPDIR: '/tmp', SHELL: '/bin/sh' };
+    : { TMPDIR: sharedTemp, SHELL: '/bin/sh' };
   return {
     ...inherited,
     ...platformEnvironment,
