@@ -1,0 +1,317 @@
+# Sandbox Runtime Hot Toggle
+
+> Status: Proposed; Architecture Slice, revision 2. Awaiting owner acceptance of the item plan, [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) and the specification revisions before Delivery.
+> Type: Architecture Slice
+> Origin: [Sandbox Runtime Hot Toggle Spike](spike-results.md) (Completed 2026-12-14)
+> Owner: Project owner
+> Acceptance: Owner asked for this Slice plan on 2026-12-14. Delivery is not authorized.
+> Revision 2 (2026-12-14): independent review addressed. Each load-bearing claim now states how it is known, both High findings are closed with evidence rather than prose, and the items that remain unresolved are listed with the exact disposition instead of being folded into prose.
+
+## Evidence discipline
+
+Every claim below carries one of these tags. A claim without a tag is not a
+requirement of this Change.
+
+- `[V]` verified by inspection of the named site.
+- `[S]` verified by [Spike](spike-results.md) probe P1 to P5.
+- `[D]` a decision the owner has to confirm before Delivery.
+- `[O]` genuinely open; cannot be settled before Delivery, with the evidence
+  that will settle it named.
+
+## Problem
+
+`agents.sandbox` is startup-only `[V: docs/specifications/sandbox-execution.md:16-18,
+docs/architecture/configuration.md:72]`. Enabling or disabling it needs a Host
+restart, so an operator trying containment must stop the Runtime, and one who
+finds a broken mount rule cannot withdraw it without the same interruption.
+Other operator switches (`agents.<id>.enabled`, shared Tool deny, Skills, global
+execution policy) already publish to later Turns `[V: src/runtime/policy/,
+settings-manager.ts:263-305]`.
+
+The obstacle is not a flag. At bootstrap one `SandboxConfig`, one immutable
+`FilesystemPlan`, one native `CommandRunner`, the dependency reads and the shared
+Exec temporary directory are created and spread by value `[V:
+src/runtime/composition/runtime-builder.ts:376-388, :953-967,
+src/builtins/tools/environment/contribution.ts:36-47]`.
+
+The [Spike](spike-results.md) showed the layer is fully parameterized: one
+process ran a contained command, switched to host-direct, built a second
+contained runtime and kept the first usable `[S: P1, P4]`. The remaining work is
+publication semantics, not containment.
+
+## Decision shape
+
+One frozen `SandboxRuntime` value owns everything the Sandbox contributes at
+runtime: the normalized `SandboxConfig`, the `FilesystemPlan` (absent when
+disabled), the native `CommandRunner` (absent when disabled), the dependency
+reads and the shared Exec temporary directory.
+
+A holder publishes it with a generation number, the way `AgentPolicyState`
+publishes Agent policy. Consumers do not read the holder directly; a Root Turn
+captures the generation once and passes the captured value down:
+
+- A new Root Turn uses the current generation.
+- An admitted Turn, an issued Smart evaluation and a delivered approval keep the
+  generation they started with `[D: owner answer of 2026-12-14]`.
+- Child Turns inherit the generation captured by the parent Turn that spawned
+  them, not the current one. They are constructed during the parent Turn
+  `[V: src/runtime/composition/runtime-builder.ts:880-903]`, so this needs an
+  explicit thread-through rather than an implicit read; without it a Child would
+  be approved against the parent plan and executed against the new one.
+- The plan changes at the Turn boundary because the system prompt already
+  reported `hostTempDirectory` and the Exec temporary grant computed from it
+  `[S: P5; V: src/runtime/RuntimeApp.ts:1559-1578, src/runtime/prompt-factory.ts:33-34]`.
+
+Publication is a single switch after preparation succeeds. There is no partial
+publication and no fallback to host-direct execution `[S: P3]`.
+
+## Read points to convert
+
+This is the authoritative inventory. The first revision of this plan listed only
+some of them, which is why SHT-3 could not have held.
+
+| # | Consumer | Site | Today reads | After |
+| --- | --- | --- | --- | --- |
+| 1 | Bootstrap assembly | `runtime-builder.ts:376-388` | startup configuration | unchanged; publishes generation 0 |
+| 2 | Environment unit registration | `runtime-builder.ts:953-967`, `contribution.ts:36-47` | plan and runner captured by value | dynamic view, see SHT-3 and [D-2] |
+| 3 | Host file-tool access per call | `runtime-builder.ts:819-838` | `resources.filesystemPlan` | captured generation |
+| 4 | Child authorization evaluator facts | `runtime-builder.ts:889-890` | `appConfig.agents.sandbox` bootstrap snapshot | captured generation |
+| 5 | Child approval plan | `runtime-builder.ts:899` | `resources.filesystemPlan` | captured generation |
+| 6 | Approval filesystem precheck | `tool-authorization.ts:101-104` | `resolveFilesystemPlan()` | captured generation |
+| 7 | Permission-mode prerequisite | `RuntimeApp.ts:436` | `appConfig.agents.sandbox.enabled` bootstrap snapshot | published generation |
+| 8 | Turn sandbox facts | `RuntimeApp.ts:1481-1484` | bootstrap snapshot and plan | captured generation |
+| 9 | Prompt temporary directories | `RuntimeApp.ts:1559-1578` | plan | captured generation |
+| 10 | Turn tool access and Session files grant | `RuntimeApp.ts:1599-1615`, `:1527` | plan | captured generation |
+| 11 | Smart Reviewer constraints | `RuntimeApp.ts:1633` | `appConfig.agents.sandbox` bootstrap snapshot | captured generation |
+| 12 | `agents:sandbox` section baseline | `runtime-builder.ts:437` | startup configuration | last applied generation |
+
+Site 7 is not optional: it gates `createSession` and `setSessionPermissionMode`,
+so if it keeps reading the bootstrap snapshot, a hot enable leaves `smart`
+unselectable and a hot disable leaves selectable modes that every evaluation then
+blocks.
+
+## Review findings and their resolution
+
+| Finding | Resolution | Evidence |
+| --- | --- | --- |
+| Read-point inventory incomplete; SHT-3 acceptance unreachable | Sites 7 and 4/5 added; SHT-4 now owns the mode prerequisite and SHT-2 owns the evaluator facts | `[V]` table above |
+| A "preparing" state cannot exist: Settings serializes saves and has no push channel | Withdrawn. The apply is awaited inside the serialized save, exactly like the LLM section, and the existing `applicationState` vocabulary is reused | `[V]` `settings-manager.ts:263-305`, `:105`, `client/settings.ts:16-24` |
+| A failed enable can leave an unbootable configuration | Roll the saved file back, as the LLM section does, and report `fileState`/`rollback` | `[V]` `settings-manager.ts:307+` |
+| Enabling from a Sandbox-off start needs a Tool registration change; scope understated | Confirmed as a real, separable item sized from evidence: nine Tool factories branch on `bridge` presence or `policy` presence per call (`read-file`, `write-file`, `edit-file`, `apply-patch`, `list-dir`, `read-image`, `file-search`, `grep-search`, `exec`), so the off state cannot be represented by a facade | `[V]` grep of `bridge ?`/`policy?.` in `src/builtins/tools/environment/**`; see [D-2] |
+| Authoritative documents list wrong or missing | Corrected: `docs/architecture/configuration.md` and `docs/architecture/builtin-tools.md` added, the non-existent `docs/architecture/runtime-composition.md` removed | `[V]` `configuration.md:72,85-90`, `builtin-tools.md:127-131,162` |
+| Child Turn inheritance undefined | Defined above; Child Turns inherit the parent generation | `[V]` `runtime-builder.ts:880-903` |
+| Host-loopback warning has no channel after a hot enable | The sandbox apply returns `warnings`, the field the LLM apply already returns | `[V]` `settings-manager.ts:298-301` |
+| ADR overstated "only operator-facing switch" and misattributed the startup-only fact | ADR-037 corrected: memory and Extension enablement also restart; the startup-only fact comes from ADR-028 and the Sandbox specification, not ADR-031 | `[V]` `runtime.md:266-274`, `specifications/sandbox-execution.md:16-18` |
+| Mode downgrade has no enumeration; status type would need widening | `SessionPermissionRegistry` gains `entries()` over a source that already exists; no shared type change is needed once the LLM-shaped apply is reused | `[V]` `SessionPermissionRegistry.ts:6-63`, `SessionCoordinator.ts:55,80` |
+
+## Non-goals
+
+- No change to MXC, bubblewrap, Node, Host capability detection or the containment
+  rules themselves `[S: P2, P3]`.
+- No Session, Approval or Channel protocol change.
+- No change to `agents:memory`, Extension or LLM enablement, which keep their own
+  restart semantics `[V: runtime.md:266-274]`.
+- No mid-Turn system prompt rewrite and no re-admission of running Turns.
+- No new UI surface; only status wording and control state in the existing
+  `agents:sandbox` section.
+
+## Readiness before Delivery
+
+| Requirement | State |
+| --- | --- |
+| Spikes for remaining unknowns | [Complete](spike-results.md): repeatable creation, containment, explicit failure, prompt-fact timing, and twenty-toggle accumulation on both hosts (P6 addendum) |
+| Plan Items with acceptance criteria | SHT-1 to SHT-7 below |
+| Non-goals and boundaries | Above |
+| Accepted ADR | [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) - Proposed, needs owner acceptance |
+| Accepted Specification revisions | [Sandbox Execution](../../../specifications/sandbox-execution.md), [Runtime Composition](../../../specifications/runtime-composition.md), [Approval Lifecycle](../../../specifications/approval-lifecycle.md) - not drafted; revision text follows ADR-037 acceptance |
+| Current Architecture updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md` |
+| Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
+| Compatibility and removal | The startup-difference `restartRequired` marker for `agents:sandbox` is removed once the applied path exists; no compatibility flag is kept |
+| Owner decisions | D-1, D-2, D-3 below, all decided 2026-12-14 |
+| Focused tests identified | Listed per item |
+
+## Plan items
+
+| Item | State | Gate |
+| --- | --- | --- |
+| SHT-1: Publish the `SandboxRuntime` generation and capture it per Root Turn | Not Started | Foundation. No behavior change while nothing reconfigures it. |
+| SHT-2: Convert every consumer in the read-point table | Not Started | Correctness of the switch. |
+| SHT-3: Make the Environment unit read its view per call | Not Started | Only needed for an enable from a Sandbox-off start; see [D-2]. |
+| SHT-4: Apply `agents:sandbox` saves without a restart | Not Started | Delivery of the owner-visible outcome. |
+| SHT-5: Revert live `smart`/`allow_all` Sessions on disable | Not Started | Correctness of the mode prerequisite. |
+| SHT-6: Replace the restart marker with applied status in Settings | Not Started | Honest client reporting. |
+| SHT-7: Validate on both Hosts without a restart | Not Started | Acceptance evidence. |
+
+### SHT-1: Publish the `SandboxRuntime` generation
+
+Introduce the frozen runtime value and a holder with the publication and capture
+discipline of `AgentPolicyState`. Bootstrap publishes generation 0 from the
+startup configuration, so a Runtime that never reconfigures behaves identically
+`[V: runtime-builder.ts:376-388]`.
+
+Acceptance: no observable behavior change; the existing Sandbox suites pass
+unchanged; one focused test shows a published replacement reaching the next Root
+Turn.
+
+### SHT-2: Convert every consumer
+
+Convert sites 3 to 12 of the read-point table to the captured generation. Site 7
+must read the published generation; sites 4 and 5 must read the parent Turn's
+capture, not the current publication.
+
+Acceptance: a table-driven test per converted site proving it observes the
+captured generation; one test proving a published switch is invisible to an
+admitted Turn and visible to the next; one test proving a Child Turn spawned by an
+admitted Turn keeps the parent generation.
+
+### SHT-3: Make the Environment unit read its view per call
+
+Only an enable from a Sandbox-off start needs this; a Runtime that starts
+contained can publish a new plan while the unit keeps its registration `[D-2]`.
+
+The nine Tool factories branch on `bridge`/`policy` presence inside their
+execution path `[V]`, so a delegating facade cannot represent "no bridge". The
+change is therefore signature level: each factory accepts a `() => view` accessor
+and resolves it per call.
+
+Acceptance: registered-once unit observes a newly published view on the next
+call; the host-direct path stays free of policy and bridge work; existing Tool
+suites pass unchanged.
+
+### SHT-4: Apply `agents:sandbox` saves without a restart
+
+Mirror the LLM section, which is the existing specification for this shape
+`[V: settings-manager.ts:263-305]`:
+
+- Validate the saved value, then prepare the candidate runtime off the current
+  publication: dependency reads, the shared Exec temporary directory, the plan,
+  then the runner with its Host capability probe. This costs about 0.12 s on
+  Windows and about 0.85 s on Linux at first activation `[S: P1]`, inside a
+  60 s client request budget `[V: client/settings.ts:16-24]`.
+- Publish only when every step succeeds; return `warnings` for the host-loopback
+  risk.
+- On failure before publication, restore the previous file and report
+  `fileState`/`rollback`/`applicationFailure`, exactly as the LLM path does.
+- On failure after publication is confirmed, do not pretend the file is the
+  problem; report the confirmed status.
+- Reverting the saved value to the applied one clears the pending state without
+  another publication.
+
+Acceptance: focused tests for enable, disable, revert, pre-publication failure
+with file rollback, and concurrent saves; a result that distinguishes applied,
+failed and already-equal; no path that degrades to host-direct execution after a
+failed enable.
+
+### SHT-5: Revert `smart`/`allow_all` on disable
+
+Add `entries()` to `SessionPermissionRegistry` `[V: SessionPermissionRegistry.ts:6-63]`.
+On a successful disable, revert every live Session in those modes to `manual`
+before publication, then let the existing `session_permission_mode_changed`
+broadcast inform clients. Issued Smart evaluations and pending approvals are left
+untouched and keep the generation they captured `[V:
+docs/specifications/approval-lifecycle.md:122-125]`.
+
+Acceptance: focused tests for both modes, for a Session created between prepare
+and publish, and for an approval delivered before the revert; no window where a
+Session reports a mode the published runtime cannot satisfy.
+
+### SHT-6: Replace the restart marker with applied status
+
+The `agents:sandbox` section compares saved values with the last applied
+generation instead of the startup baseline `[V: runtime-builder.ts:437,
+section-views.ts:30-34]`, and reports the apply outcome. Client wording loses
+"requires a service restart" for Sandbox. `agents:memory` and Extension sections
+keep their restart semantics.
+
+Acceptance: section-view tests for applied, failed and reverted states, plus a
+client test for the statuses the existing `applicationStatus` vocabulary already
+carries.
+
+### SHT-7: Validate on both Hosts without a restart
+
+- Focused and Contract tests for SHT-1 to SHT-6.
+- Native integration on Windows MXC BaseContainer and WSL bubblewrap: enable and
+  disable without restarting the process, with one configured `deny` path and one
+  granted write path proving the effective policy changed.
+- Two live Turns per Host: start with Sandbox off, enable from Settings while the
+  Runtime runs, run a contained command in a new Turn, disable, run a host-direct
+  command in another new Turn. Record the native backend actually used.
+- One failure Turn: request an enable the Host cannot satisfy, confirm the
+  Runtime keeps the previous policy, reports it and restores the file.
+- One accumulation Turn: twenty enable/disable cycles inside a live Runtime, which
+  repeats P6 with Sessions, Settings and channels attached.
+
+Acceptance: recorded results in this Change plus Current Architecture updates for
+`builtin-tools`, `configuration` and `runtime`.
+
+## Owner decisions
+
+- **D-1: Apply timing is the Turn boundary.** Confirmed by the owner on
+  2026-12-14 and by `[S: P5]`. Consequence: a switch never affects the Turn that
+  is running, including its Child Turns.
+- **D-2: Scope of an enable from a Sandbox-off start.** Decided on 2026-12-14:
+  included. SHT-3 changes nine Tool factory signatures so the off state can become
+  contained without re-registration. The deferred alternative - shipping only
+  contained-start to disable and contained to contained, with "off to on needs a
+  restart" - is not taken.
+- **D-3: Client notice.** Decided on 2026-12-14: `warnings` only, reusing the LLM
+  section's field. No separate "containment changes at the next Turn" notice is
+  added.
+
+## Open questions
+
+- **Q1: Save-path latency.** Closed. Worst case is the Linux first activation,
+  about 0.85 s `[S: P1]`, inside a 60 s client request budget `[V]`. The LLM
+  section already blocks its save on a runtime apply `[V]`.
+- **Q2: Accumulation across repeated toggles.** Closed for what can be observed.
+  `CommandRunner` is still a bare function with no disposal contract `[V:
+  src/builtins/tools/environment/process/exec-types.ts:173]`, so no publication
+  releases anything explicitly. Twenty successive publications on both hosts kept
+  creation time flat (Windows 3.9 ms then 3.5 ms, Linux 28.7 ms then 28.2 ms) with
+  a zero per-cycle RSS delta and a usable first runner at cycle twenty `[S: P6]`.
+  Node exposes no handle count, so "no leaked container handles" stays unproven;
+  it is not assumed either. SHT-7 repeats the measurement inside a live Runtime,
+  and a runner lifecycle seam becomes a follow-up item only if that shows growth.
+- **Q2b: The 0.85 s first activation is a process-level cost.** Closed: the same
+  construction costs about 29 ms per cycle once the SDK is loaded `[S: P6]`, so
+  only the first publication in a process pays the probe and load cost.
+- **Q3: Windows first activation under a live Turn.** Measured only in a
+  dedicated probe process `[S: P1]`. SHT-7 measures it inside a running Runtime;
+  if the probe blocks the Turn loop, prepare moves off the event loop.
+- **Q4: `network` and path edits while enabled re-run the capability probe.**
+  Decided as "reconfiguration of the same reference" `[D: owner answer of
+  2026-12-14]`, but the cost under load is unmeasured for the same reason as Q3.
+
+## Risks
+
+- **Host capability drift.** A Host can satisfy the probe at one moment and fail
+  at launch. Launch failures stay launch failures; this Slice does not retry or
+  fall back `[S: P3]`.
+- **Two runtimes alive at once.** An admitted Turn keeps its generation, so a
+  disable does not abort running commands, and a running command never loses
+  containment `[S: P4]`.
+- **Linux loopback mode.** `outbound-and-loopback` is rejected at creation on
+  Linux `[S: P2]`. A hot enable that requests it fails before publication and
+  must report that failure rather than publish a weaker network mode.
+- **Memory and Extensions.** Untouched. The same reference pattern may be reused
+  later, out of scope here.
+
+## Related contracts
+
+- [Sandbox Execution](../../../specifications/sandbox-execution.md) - from
+  startup-only facts to a published runtime with a Turn-boundary switch.
+- [Runtime Composition](../../../specifications/runtime-composition.md) - one
+  internal reconfiguration entry beside `applyLlmConfiguration`, without
+  pretending to be a public Extension hot-load API.
+- [Approval Lifecycle](../../../specifications/approval-lifecycle.md) - the mode
+  prerequisite and what happens to pending entries on disable.
+- [Configuration](../../../architecture/configuration.md) and
+  [Built-in Tools](../../../architecture/builtin-tools.md) - the two Current
+  Architecture pages that still say startup-only.
+- [ADR-028](../../../decisions/adr-028-mxc-windows-exec.md) and
+  [ADR-031](../../../decisions/adr-031-shared-sandbox-filesystem-plan.md),
+  [ADR-033](../../../decisions/adr-033-exec-shared-temporary-directory.md),
+  [ADR-035](../../../decisions/adr-035-host-path-parity.md),
+  [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) - the plan,
+  temporary directory, PATH derivation and Session grant rules this reuses
+  unchanged.

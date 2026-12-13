@@ -95,3 +95,43 @@ Proceed with an Architecture Slice using the reference-swap design:
   [approval-lifecycle.md](../../../specifications/approval-lifecycle.md) (mode
   revert and pending-entry behaviour), plus review of ADR-031, ADR-033, ADR-035
   and ADR-036.
+
+## Addendum: repeated-toggle accumulation probe (P6)
+
+The plan's revision 2 identified one question the first run left open: a
+`CommandRunner` is a bare function with no disposal contract, so every
+publication creates a new runner and an obsolete generation stays alive while an
+admitted Turn uses it. Two runtimes coexisting was proven; growth over many
+toggles was not.
+
+A second temporary probe (not committed) published twenty successive runners in
+one process, each forced to run one contained command, and read creation time and
+process RSS per cycle. The first runner was reused after the twentieth
+publication.
+
+| Observation | Windows (MXC BaseContainer) | WSL Ubuntu 24.04 (bubblewrap) |
+| --- | --- | --- |
+| Runner creation, mean of cycles 1–10 | 3.9 ms | 28.7 ms |
+| Runner creation, mean of cycles 11–20 | 3.5 ms | 28.2 ms |
+| Per-cycle RSS delta | 0 MB | 0 MB |
+| Retained RSS after 20 cycles | 88 MB | 101 MB |
+| Contained command outcome, all 20 cycles | Success | Success |
+| First runner still usable at cycle 20 | Success | Success |
+
+Reading:
+
+1. **No observable accumulation over twenty toggles.** Creation time is flat
+   between the first and second ten cycles on both hosts, and the per-cycle RSS
+   delta is zero. This does not prove that container handles are released, because
+   Node exposes no handle count here; it bounds the risk to "unobservable in
+   twenty cycles".
+2. **The 0.85 s first activation is a process-level cost, not a per-toggle cost.**
+   The same runner construction that took 854–872 ms at first use in the earlier
+   run took about 29 ms per cycle here, once the SDK was already loaded in the
+   process. A publication therefore costs the probe plus nearly nothing on every
+   toggle after the first.
+3. **Consequence for finding 2 above.** Its inference that Linux "needs a visible
+   pending state" is superseded: the worst case is a single 0.85 s first
+   activation inside a Settings save that already blocks on a runtime apply, and
+   the client request budget is 60 s. The plan's revision 2 applies inline with no
+   new state.
