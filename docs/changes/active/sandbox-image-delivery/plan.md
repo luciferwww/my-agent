@@ -84,7 +84,7 @@ in the ADR for this gate.
 After both gates pass, run one real Windows prompt through Sandbox-on generation,
 Session storage, publication, and browser preview/download. Pillow availability is
 not yet verified and belongs to this step. The Linux acceptance Turn belonged to
-SID-4 and ran on 2026-12-13 after [Host PATH Parity](../host-path-parity/plan.md),
+SID-4 and ran on 2026-12-13 after [Host PATH Parity](../../archive/host-path-parity/plan.md),
 because a realistic acceptance command depends on that parity; it is recorded
 [below](#live-linux-acceptance-turn-sid-4) with the CLI channel instead of a browser.
 
@@ -120,7 +120,7 @@ delivery is in progress; SID-2 is not ready.
 | SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
 | SID-2: Deliver the `exec` Session grant boundary | Not Started | Gate B. Needs an Accepted ADR covering Home provisioning, the production lease and the Linux decision. |
 | SID-3: End-to-end acceptance | Not Started | Depends on SID-1 and SID-2. One real Windows Sandbox-on Turn from generation through browser preview/download. Linux acceptance belongs to SID-4. |
-| SID-4: Publish an image on Linux | Completed | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). The live Linux acceptance Turn completed on 2026-12-13 and is recorded [below](#live-linux-acceptance-turn-sid-4); the Linux `PATH` parity it depends on moved to [Host PATH Parity](../host-path-parity/plan.md). |
+| SID-4: Publish an image on Linux | Completed | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). The live Linux acceptance Turn completed on 2026-12-13 and is recorded [below](#live-linux-acceptance-turn-sid-4); the Linux `PATH` parity it depends on moved to [Host PATH Parity](../../archive/host-path-parity/plan.md). |
 
 ## Recorded checks (SID-4 delivery)
 
@@ -138,7 +138,7 @@ are each run's output.
 
 The Linux failure in that table was a test-scenario defect, not a product defect: the case
 configured the host temp root, which Linux rejects. It was fixed with [Host PATH
-Parity](../host-path-parity/plan.md#recorded-checks-hpp-1-delivery), whose three-directory run
+Parity](../../archive/host-path-parity/plan.md#recorded-checks-hpp-1-delivery), whose three-directory run
 now has no failing case on either Host.
 
 Live browser acceptance of the sandboxed path remains unverified on both Hosts.

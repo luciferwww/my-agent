@@ -77,7 +77,7 @@ No statement; the value was a per-Host implementation detail.
 ## Validation for this revision
 
 Executed during HPP-1; the results are recorded in
-[the plan](../plan.md#recorded-checks-hpp-1-delivery), and the Linux cases below
+[the plan](plan.md#recorded-checks-hpp-1-delivery), and the Linux cases below
 are the contract they cover.
 
 - New Linux cases: the child `PATH` equals the Node directory plus the host

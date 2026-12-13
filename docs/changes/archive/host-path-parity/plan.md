@@ -1,8 +1,8 @@
 # Host PATH Parity
 
-> Status: Accepted; HPP-1 completed on 2026-12-13
+> Status: Accepted; HPP-1 completed on 2026-12-13 and the Change archived the same day
 > Type: Architecture Slice
-> Origin: the owner's principle of 2026-12-13 that Sandbox is a Tool-level boundary and the environment inside a Tool call must stay consistent with the environment outside it, at least for `PATH`. The item was carried by [Sandbox Image Delivery](../sandbox-image-delivery/plan.md) item SID-4 and is split out here because it changes the Exec environment and grant derivation rather than image publication.
+> Origin: the owner's principle of 2026-12-13 that Sandbox is a Tool-level boundary and the environment inside a Tool call must stay consistent with the environment outside it, at least for `PATH`. The item was carried by [Sandbox Image Delivery](../../active/sandbox-image-delivery/plan.md) item SID-4 and is split out here because it changes the Exec environment and grant derivation rather than image publication.
 > Owner: Project owner
 > Acceptance: The owner accepted this Change, [ADR-035](../../../decisions/adr-035-host-path-parity.md) and the specification revision on 2026-12-13 and authorized HPP-1.
 
@@ -19,7 +19,7 @@ is not reachable by name inside it on Linux — `/usr/local/sbin`, `/opt/*/bin`
 and locally installed toolchains, for example — even when a rule already grants
 read access to the directory, because a read grant never enters `PATH`. That
 also makes a realistic Linux acceptance command for
-[Sandbox Image Delivery](../sandbox-image-delivery/plan.md) unrepresentative of
+[Sandbox Image Delivery](../../active/sandbox-image-delivery/plan.md) unrepresentative of
 the host environment.
 
 ## Non-goals
@@ -33,7 +33,7 @@ the host environment.
   entry override a configured `deny`.
 - Adding a launch-time validation step or a new error classification.
 - Granting `exec` write access to Session files; that stays Gate B in
-  [Sandbox Image Delivery](../sandbox-image-delivery/plan.md).
+  [Sandbox Image Delivery](../../active/sandbox-image-delivery/plan.md).
 - Covering macOS or any Host beyond the accepted Windows/Linux scope.
 
 ## Acceptance criteria
@@ -69,7 +69,7 @@ the host environment.
 | Compatibility and removal conditions | No configuration, persisted state or caller change; rollback restores the fixed Linux list and the Windows-only call site |
 | Accepted ADR | Yes; [ADR-035](../../../decisions/adr-035-host-path-parity.md) accepted 2026-12-13 |
 | Accepted Specification revision | Yes; [revision](specification.md) accepted 2026-12-13 |
-| Spikes for remaining unknowns | Covered; [spike results](../../archive/exec-shared-temp/spike-results.md) R11 shows an ungranted executable directory failing name resolution inside `bubblewrap`, and R12b/R13 cover a granted temporary directory. Only the shared derivation's Linux behavior remains, and HPP-1 validation lists it |
+| Spikes for remaining unknowns | Covered; [spike results](../exec-shared-temp/spike-results.md) R11 shows an ungranted executable directory failing name resolution inside `bubblewrap`, and R12b/R13 cover a granted temporary directory. Only the shared derivation's Linux behavior remains, and HPP-1 validation lists it |
 | Named deployment layout for the first release | Not applicable |
 
 Recorded context already available for this decision:
@@ -77,7 +77,7 @@ Recorded context already available for this decision:
 - Windows derivation and its exclusions:
   `src/builtins/tools/environment/process/sandbox/dependencies.test.ts`.
 - Real `bubblewrap` behavior for private `/tmp` and the shared temporary
-  directory: [exec-shared-temp spike results](../../archive/exec-shared-temp/spike-results.md).
+  directory: [exec-shared-temp spike results](../exec-shared-temp/spike-results.md).
 
 ## Plan items
 
@@ -127,6 +127,6 @@ planned.
 - [Sandbox Execution](../../../specifications/sandbox-execution.md)
 - [ADR-031 Shared Sandbox Filesystem Plan](../../../decisions/adr-031-shared-sandbox-filesystem-plan.md)
 - [ADR-035 Host PATH Parity](../../../decisions/adr-035-host-path-parity.md)
-- [Sandbox Image Delivery](../sandbox-image-delivery/plan.md)
+- [Sandbox Image Delivery](../../active/sandbox-image-delivery/plan.md)
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).

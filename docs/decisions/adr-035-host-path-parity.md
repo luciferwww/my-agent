@@ -4,7 +4,7 @@
 > Decision date: 2026-12-13
 > Owner: Project owner
 > Acceptance: The owner accepted this decision and its specification revision on 2026-12-13 and authorized HPP-1. Validation below runs during that item, so acceptance is design acceptance and does not claim those checks were executed.
-> Related Plan: [Host PATH Parity](../changes/active/host-path-parity/plan.md)
+> Related Plan: [Host PATH Parity](../changes/archive/host-path-parity/plan.md)
 > Specifications: [Sandbox Execution](../specifications/sandbox-execution.md)
 > Supersedes: none. Amends the `PATH` clauses of [Sandbox Execution](../specifications/sandbox-execution.md); it does not change the structure ADR-031 gives the plan.
 
@@ -151,7 +151,7 @@ Tool-level boundary should not do.
 ## Validation
 
 Executed during HPP-1 and recorded in the plan's
-[Recorded checks](../changes/active/host-path-parity/plan.md#recorded-checks-hpp-1-delivery).
+[Recorded checks](../changes/archive/host-path-parity/plan.md#recorded-checks-hpp-1-delivery).
 The owner's acceptance was design acceptance and did not wait for them.
 
 - New Linux cases: the child `PATH` equals the Node directory plus the Host
