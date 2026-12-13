@@ -67,13 +67,17 @@ Two constraints frame the decision:
    before publication restore the previous file and report the failure. There is
    no intermediate "preparing" state, no new status vocabulary and no fallback to
    host-direct execution.
-4. Disabling the Sandbox reverts live `smart` and `allow_all` Sessions to
-   `manual` before publication, because those modes require the published Sandbox.
-   Sessions are enumerated from the permission registry, not inferred. Because a
-   mode selection is not serialized with a Settings save, the switch also sweeps
-   once after publication; a single ordering cannot close the gap. Whether a later
-   enable restores a reverted mode is left open (Plan item D-4); this ADR does not
-   decide it, and implementing either branch needs that decision first.
+4. Permission modes are declared, and the effective value is derived from the
+   published generation: `effective = published.enabled ? declared : manual`.
+   Every reader and every emitted state carries the effective value, so
+   `SessionPermissionState` does not change and no consumer needs the capability.
+   A disable therefore writes no Session state, which removes the revert ordering
+   and the revert-to-publish gap; an enable makes a previously declared mode
+   effective again. The registry holds the capability fact, caches the derived
+   value so object identity does not churn under the approval fingerprints, and
+   emits on a capability change. `allow_all` settlement moves to the registry
+   change path so a capability-driven transition settles pending human requests
+   the same way a user selection does.
 5. Enabling from a Sandbox-off start is in scope: the Environment unit resolves
    its policy and bridge per call, so a registration made while Sandbox was off
    can execute contained later without re-registration. The existing per-call

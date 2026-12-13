@@ -65,6 +65,32 @@ captures the generation once and passes the captured value down:
 Publication is a single switch after preparation succeeds. There is no partial
 publication and no fallback to host-direct execution `[S: P3]`.
 
+### Permission modes are declared, the effective value is derived
+
+`SessionPermissionRegistry` keeps the mode a Session declared and derives the
+effective one from the published generation:
+
+```
+effective = publishedSandbox.enabled ? declared : 'manual'
+```
+
+Every reader and every emitted `SessionPermissionState` carries the effective
+value `[V: SessionPermissionState at src/core/approval/types.ts:37; readers at
+RuntimeApp.ts:406,1597,1626,1660]`, so no consumer needs the capability and
+`SessionPermissionState` does not change. Two things follow:
+
+- A disable writes no Session state at all. There is no revert step, no ordering
+  against publication and therefore no gap in which a new `smart` selection could
+  survive the switch, which is the race the previous revision of this plan had.
+- An enable needs no restore step either: the declared value is still there, and
+  the switch makes it effective again.
+
+The cost is not a ternary at each read site. It is three concrete things, all
+named in SHT-5: the registry needs the capability fact, it must cache the derived
+value so that object identity does not churn under the approval fingerprints
+`[V: src/runtime/policy/smart-approval.ts:54-90]`, and it must emit on a capability
+change or clients keep showing the old mode.
+
 ## Read points to convert
 
 This is the authoritative inventory. The first revision of this plan listed only
@@ -130,7 +156,7 @@ blocks.
 | Current Architecture and specification updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md`, `docs/specifications/configuration.md` |
 | Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
 | Compatibility and removal | The startup-difference `restartRequired` marker for `agents:sandbox` is removed once the applied path exists; no compatibility flag is kept |
-| Owner decisions | D-1, D-2, D-3 decided 2026-12-14; **D-4 open, blocks Delivery** |
+| Owner decisions | D-1, D-2, D-3 decided 2026-12-14; **D-4 open, blocks Delivery** (leading option is the derived model) |
 | Focused tests identified | Listed per item |
 
 ## Plan items
@@ -141,7 +167,7 @@ blocks.
 | SHT-2: Convert every consumer in the read-point table | Not Started | Correctness of the switch. |
 | SHT-3: Make the Environment unit read its view per call | Not Started | Only needed for an enable from a Sandbox-off start; see [D-2]. |
 | SHT-4: Apply `agents:sandbox` saves without a restart | Not Started | Delivery of the owner-visible outcome. |
-| SHT-5: Revert live `smart`/`allow_all` Sessions on disable | Not Started | Correctness of the mode prerequisite. |
+| SHT-5: Derive the effective mode from the published generation | Not Started | Correctness of the mode prerequisite; replaces the earlier revert-and-sweep design. |
 | SHT-6: Replace the restart marker with applied status in Settings | Not Started | Honest client reporting. |
 | SHT-7: Validate on both Hosts without a restart | Not Started | Acceptance evidence. |
 
@@ -220,30 +246,42 @@ with file rollback, and concurrent saves; a result that distinguishes applied,
 failed and already-equal; no path that degrades to host-direct execution after a
 failed enable.
 
-### SHT-5: Revert `smart`/`allow_all` on disable
+### SHT-5: Derive the effective mode from the published generation
 
-Add `entries()` to `SessionPermissionRegistry` `[V: SessionPermissionRegistry.ts:6-63]`.
-Mode selection and Settings saves are independent entry points
-`[V: RuntimeApp.ts:409-441]`, which is why one ordering is not enough:
+`SessionPermissionRegistry` keeps the declared mode and derives the effective one
+(Section "Permission modes are declared"). Add `entries()` so a capability change
+can visit every live Session `[V: SessionPermissionRegistry.ts:6-63]`. Three
+mechanisms, no revert and no sweep:
 
-- Revert before publication, so the published runtime never coexists with a mode
-  it cannot satisfy.
-- Publish.
-- Sweep again, because a selection can land in the gap while the prerequisite
-  still reads the old generation `[V: RuntimeApp.ts:434-438]`.
+- Inject the capability fact at construction
+  `[V: RuntimeApp.ts:173]`. A field initializer that closes over `() =>
+  published.enabled` is enough, provided nothing reads it during construction.
+- Recompute lazily and cache. `get` is called on every evaluation
+  `[V: RuntimeApp.ts:406,1597,1626,1660]`, and the frozen state participates in
+  automatic-approval fingerprints, so a fresh object per call would churn them. A
+  Session emits a new state only when its effective value actually changes.
+- On publication, recompute for every entry and emit the changed ones, because a
+  capability change is not otherwise observable to clients. Emitting is what
+  makes the enable visible; without it the panel keeps showing `manual`.
 
-The sweep is idempotent and cheap. Issued Smart evaluations and pending approvals
-are left untouched and keep the generation they captured `[V:
-docs/specifications/approval-lifecycle.md:122-125]`.
+`allow_all` settlement must move to the change path: today it is inline in
+`setSessionPermissionMode` `[V: RuntimeApp.ts:409-441]`, so a capability-driven
+transition into `allow_all` would otherwise arrive without the
+`authorizeSession()` call that settles pending human requests. Subscribing once to
+the registry change stream covers both the user-driven and the capability-driven
+transition.
 
-Whether a later enable restores the reverted modes is `[D-4]` and is still
-open. The wording above describes the no-restore branch and is provisional; the
-restore branch adds the suspension state described under D-4.
+Issued Smart evaluations and pending approvals keep the generation they captured
+`[V: docs/specifications/approval-lifecycle.md:122-125]`. A mode selected while
+the Sandbox is disabled cannot happen: the prerequisite rejects it
+`[V: RuntimeApp.ts:434-438]`, so `declared` only ever holds a mode the user could
+select at the time.
 
-Acceptance: focused tests for both modes, for a Session created between prepare
-and publish, and for a mode selection made between the revert and the publish that
-ends in `manual`; no window where a Session reports a mode the published runtime
-cannot satisfy.
+Acceptance: declared `smart` then disable reads `manual` and emits once; enable
+reads `smart` again and emits once; an explicit `manual` while disabled stays
+`manual` after an enable; `get` returns the same object while nothing changes;
+`allow_all` arriving through an enable settles pending human requests; no state is
+written on disable.
 ### SHT-6: Replace the restart marker with applied status
 
 The `agents:sandbox` section compares saved values with the last applied
@@ -292,23 +330,23 @@ Acceptance: recorded results in this Change plus Current Architecture updates fo
 - **D-3: Client notice.** Decided on 2026-12-14: `warnings` only, reusing the LLM
   section's field. No separate "containment changes at the next Turn" notice is
   added.
-- **D-4: Whether re-enabling restores the modes a disable reverted.** **Open, not
-  decided** (2026-12-14: deferred). Three options, all viable:
-  - *No restore.* Sessions stay `manual`; needs nothing beyond the enumeration
-    SHT-5 already requires.
-  - *Internal `suspendedMode`.* `SessionPermissionRegistry` remembers the mode a
-    disable suspended, about 45-60 production lines over two files plus tests. A
-    mode is a Session property and the Sandbox is only the capability that
-    suspends it, so capability loss pauses and capability return resumes. An
-    explicit user selection clears the suspension, and the restore goes through
-    `set()` so the existing broadcast and the `allow_all` settlement hook still
-    apply. Not exposed in `SessionPermissionState`.
+- **D-4: Whether a disable forgets the declared mode.** Open, and smaller than
+  before the owner's proposal of 2026-12-14. With the derived model the declared
+  value survives by construction, so "restore on enable" is not a feature to add
+  but the absence of a step:
+  - *Derived, declared survives* (leading option). A disable writes nothing; an
+    enable makes the declared mode effective again. Cost: the registry needs the
+    capability fact, a cached derived value and an emit on change, about 40-50
+    production lines over two files plus tests, and it deletes the revert/sweep
+    ordering entirely.
+  - *Declared is cleared on disable.* Now the explicit branch: it needs a write to
+    `manual` for every affected Session, which is more code than the derived
+    default, and it loses the user's earlier choice across a temporary disable.
   - *Protocol `requestedMode` plus a client notice.* Rejected unless the owner
     asks: it changes a shared type and contradicts D-3.
-  SHT-5 describes the no-restore branch and marks it provisional. Delivery cannot
-  start until this is decided, because the two branches differ in observable
-  behavior.
-
+  A residual display question in every option: while the Sandbox is disabled the
+  panel shows `manual` even though the declared mode is `smart`, because the
+  protocol carries only the effective value.
 ## Open questions
 
 - **Q1: Save-path latency.** Closed. Worst case is the Linux first activation,
