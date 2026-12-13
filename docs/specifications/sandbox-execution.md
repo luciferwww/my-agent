@@ -9,7 +9,7 @@
 > Filesystem amendment: Validated for recorded automated checks and owner-reported Windows manual verification on 2026-11-25; plan/bridge unification validated by automated checks on 2026-12-05 without new native Linux MXC revalidation
 > Temporary-directory amendment: The Exec shared temporary directory (`exec-temp` grant, shared `TEMP`/`TMP`/`TMPDIR`, owner-only directory, Linux `/tmp` subdirectory rule) is accepted by the owner on 2026-12-13 per [ADR-033](../decisions/adr-033-exec-shared-temporary-directory.md); implementation and recorded validation cover Windows and Linux checks.
 > Host `PATH` amendment: Approved by the owner on 2026-12-13 per [ADR-035](../decisions/adr-035-host-path-parity.md) and implemented the same day; recorded validation covers the Linux derivation, the Linux child value and a real `bubblewrap` name resolution, with the Windows derivation unchanged and its existing assertions retained.
-> Session-files amendment: Approved by the owner on 2026-12-13 per [ADR-036](../decisions/adr-036-exec-session-files-write.md); Sandboxed `exec` receives the owning Session's `work/<sessionId>/files` as one additive per-run write root, validated at grant time and withheld when validation fails. Implementation and its live Turns are recorded by the Change that introduced it.
+> Session-files amendment: Approved by the owner on 2026-12-13 per [ADR-036](../decisions/adr-036-exec-session-files-write.md); Sandboxed `exec` receives the owning Session's `work/<sessionId>/files` as one additive per-run write root, validated at grant time and withheld when validation fails. Implementation and its live Turns remain with the Change that introduced it.
 
 ## Scope and configuration
 
@@ -113,14 +113,17 @@ dependency reads plus configured read/write/deny, eligible host `PATH`
 directories, and one `exec-temp` write grant for the shared Exec
 temporary directory on Windows and Linux. The host file-tool
 `FilesystemPolicy` and `SandboxFsBridge` are derived from that plan, and the
-Exec adapter projects its MXC filesystem request from the same plan. Host
-tools perform admitted reads and writes through the bridge; an authored grant
-is not re-interpreted by a second allowlist. Explicit System32, Node,
+Exec adapter projects its MXC filesystem request from the same plan, plus at
+most one per-run Session files root that is checked against the plan before it
+is projected. Host tools perform admitted reads and writes through the bridge; an
+authored grant is not re-interpreted by a second allowlist. Explicit System32, Node,
 Bootstrap/manifest and selected Linux npm
 reads are dependency grants, not persisted user path lists. Native OS access
 and the per-Exec private root remain backend runtime facts and are never added
 to the host-tool plan; the shared temporary directory is the single native
-exception, authored in the plan so host tools and Exec consume one grant.
+exception, authored in the plan so host tools and Exec consume one grant, and the
+per-run Session files root is the single per-run exception, projected for that
+launch only.
 Uncovered paths are denied. With Sandbox disabled, these tools
 and Exec use host permissions without a plan, policy, or bridge.
 
@@ -178,7 +181,7 @@ call, Runtime resolves the effective plan from the trusted Turn; the file-tool
 contribution and bridge consume that plan. Dynamic Approval checks declared read
 and write operations against the same effective policy regardless of tool origin,
 before asking for consent. Approval does not replace enforcement by the I/O
-backend. The grant does not override configured read-only or denied paths,
+backend. The grant does not override configured read-only or denied paths and
 does not apply to delegated Turns. When Sandbox is enabled, `exec` for a
 root Chat Turn also receives that Session's `work/<sessionId>/files` as one
 additive write root for that run. Runtime resolves the root from Agent Home,

@@ -1,6 +1,6 @@
 # Sandbox Image Delivery
 
-> Status: Accepted; SID-1, SID-3 and SID-4 completed, SID-2 in design (ADR-036 Proposed)
+> Status: Accepted; SID-1, SID-3 and SID-4 completed, SID-2 in delivery (ADR-036 Accepted)
 > Type: Architecture Slice
 > Origin: remaining gates recorded by [Session Work Files](../../archive/session-work-files/plan.md)
 > Owner: Project owner
@@ -65,9 +65,10 @@ This is the gate that needs the most design work. The proposed boundary is:
   rule's source, so a link at the root would become the grant.
 - Apply the rule for that launch only. No handle, no lease, nothing recorded on
   the directory.
-- Withhold the grant on a validation failure or a conflicting deny or read-only
-  rule, keep running under baseline policy, and report it. Never fall back to a
-  host write, and never widen to `work`.
+- Withhold the grant when validation fails, keep running under baseline policy,
+  and report it. Configured deny needs no special handling: the grant only adds a
+  writable root and deny keeps its precedence. Never fall back to a host write,
+  and never widen to `work`.
 
 Recorded evidence and the remaining gaps (fixture leases, handle-relative
 acquisition, Miniconda startup, fixed write helper) stay in the [Session Work

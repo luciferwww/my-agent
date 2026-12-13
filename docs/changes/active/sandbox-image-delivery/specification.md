@@ -7,7 +7,7 @@
 > Related Plan: [plan.md](plan.md), items SID-1, SID-2, SID-3 and SID-4
 > Revision 2: Linux availability, accepted by the owner on 2026-12-13 and applied to the authority document on 2026-12-13 during the SID-4 delivery.
 > Revision 3: validation scope after the two live Turns, accepted by the owner and applied to the authority document on 2026-12-13 during the SID-3 delivery.
-> Revision 4: the Session files write grant for Sandboxed `exec`, accepted by the owner on 2026-12-13 and applied to the authority document on 2026-12-13 per [ADR-036](../../../decisions/adr-036-exec-session-files-write.md).
+> Revision 4: the Session files write grant for Sandboxed `exec` and the Exec projection sentence that carries it, accepted by the owner on 2026-12-13 and applied to the authority document on 2026-12-13 per [ADR-036](../../../decisions/adr-036-exec-session-files-write.md).
 
 ## 1. `attachments-support.md` — Published image Artifacts, availability
 
@@ -113,10 +113,21 @@
 
 > The grant does not override configured read-only or denied paths and does not apply to delegated Turns. When Sandbox is enabled, `exec` for a root Chat Turn also receives that Session's `work/<sessionId>/files` as one additive write root for that run. Runtime resolves the root from Agent Home, requires that exact shape, and rejects a link, junction or other reparse point at any component. The rule applies for the launch only: nothing is recorded on the directory, and no handle or lease is held. If the root fails validation the grant is not applied, the command still runs under baseline policy, and the result reports that Session files were unavailable.
 
+## 7. `sandbox-execution.md` — Exec projection boundary (revision 4)
+
+### Previous
+
+> ...the Exec adapter projects its MXC filesystem request from the same plan. ... the shared temporary directory is the single native exception, authored in the plan so host tools and Exec consume one grant.
+
+### Proposed
+
+> ...the Exec adapter projects its MXC filesystem request from the same plan, plus at most one per-run Session files root that is checked against the plan before it is projected. ... the shared temporary directory is the single native exception, authored in the plan so host tools and Exec consume one grant, and the per-run Session files root is the single per-run exception, projected for that launch only.
+
 ## Validation for revision 4
 
 - The backend behaviour measured for [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) on 2026-12-13: writes inside the granted directory, denial above it, no rename of the granted directory or its parent from inside the sandbox, no residue after the run, and neither Host handing the grant to a replacement directory.
 - Acceptance is design acceptance. The owner accepted the revision and it was applied to the authority document on 2026-12-13 before implementation.
+- The Exec projection sentence changed with it, because [ADR-031](../../../decisions/adr-031-shared-sandbox-filesystem-plan.md) made the plan the only authored model; [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) records that amendment in its own front matter.
 - The live Turns that qualify the delivered grant remain with [the plan](plan.md), item SID-2, and do not gate this revision.
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).

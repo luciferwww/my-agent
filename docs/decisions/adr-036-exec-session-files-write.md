@@ -6,6 +6,7 @@
 > Acceptance: Accepted by the owner on 2026-12-13. Contract revision 4 of [Sandbox Execution](../specifications/sandbox-execution.md) records the grant in the authority document.
 > Related Plan: [Sandbox Image Delivery](../changes/active/sandbox-image-delivery/plan.md), item SID-2
 > Specifications: [Sandbox Execution](../specifications/sandbox-execution.md), [Tools and Hooks](../specifications/tools-and-hooks.md)
+> Supersedes: none; amends the Exec projection boundary in [ADR-031](adr-031-shared-sandbox-filesystem-plan.md) by allowing one validated per-run Session files root outside the plan
 
 ## Context
 
@@ -78,7 +79,8 @@ container mount on Linux, and a Low Mandatory Level on Windows.
    baseline policy and the run result says Session files were unavailable.
    Configured policy needs no special treatment, because the grant only adds a
    writable root and deny keeps its existing precedence — an ancestor deny or a
-   deny on a path inside the directory both keep denying, as measured.
+   deny on a path inside the directory both keep denying, the latter measured on
+   Windows.
 
 5. **One per-run input.** The runner is composed once with an immutable base
    plan, so the Session supplies a validated Session files root on the run
