@@ -154,7 +154,12 @@ runtime/npm-library reads cover necessary installed tool paths without exposing
 all user data. Windows Shell PID presentation and bootstrap behavior are unchanged.
 
 Content access follows the configured/native effective policy; cwd is not a
-grant. Startup-only `network` is `none` (default), `outbound`, or
+grant. With Sandbox enabled, `exec` for a root Chat Turn also receives the owning
+Session's `work/<sessionId>/files` as one additive write root for that launch:
+Runtime resolves it from Agent Home, rejects a link or reparse point on any
+component, and withholds it when it is absent or restricted, leaving the command
+on baseline policy. The directory is not recorded on disk and no handle is held.
+Delegated Turns do not receive it. Startup-only `network` is `none` (default), `outbound`, or
 `outbound-and-loopback`. General ingress stays denied; the third mode enables
 bidirectional host loopback with a startup risk warning on supported Windows
 hosts. Linux rejects that mode and requires MXC's additional private-network
