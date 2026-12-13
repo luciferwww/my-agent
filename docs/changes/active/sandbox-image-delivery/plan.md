@@ -168,6 +168,34 @@ Session directory was the per-run grant.
 | Approval | Both calls took Manual Exec approval and were allowed | Same |
 | Not exercised | A live Turn that hits the withheld path; the unit and integration cases above cover it | Same |
 
+### Live operator checks on a running instance (SID-2)
+
+Run on 2026-12-13 on Windows against a running agent instance whose
+`agents.sandbox.write` did not cover `work`, with Agent Home
+`test-agent-home` and the Session directory
+`work/4ceec666-579e-42f1-8a90-a460054a3bc2/files`. An operator drove the
+prompts and returned the tool results.
+
+| Probe | Expected | Observed |
+| --- | --- | --- |
+| Write and read back a file with `cwd` at Session files | Both succeed, host file matches | `p1.txt` written and read back as `p1-ok` |
+| Write to the parent `work/<sessionId>` | Denied | `EPERM` (`errno -4088`) |
+| Write to the Agent Home root | Denied while the root stays listable | `EPERM`; `readdir` of the root succeeded |
+| Create and write into another Session directory | Denied | `EPERM` on `mkdir` |
+| Create a subdirectory named by configured deny under Session files | Denied | `EPERM` on `mkdir`; the same command succeeds once that deny rule is absent |
+| Delegated Turn through `task` writes into Session files | Denied | `EPERM` on `open`; the root Turn succeeded on the same directory |
+| Host `read_file` reads what `exec` wrote | Same bytes | `p6-ok` from the same absolute path |
+
+Two conclusions the probes settled: the writable surface is exactly the
+Session files directory and not a flat file list, and a denied path under the
+grant fails at creation, which is configured deny behaving as specified rather
+than a narrower grant.
+
+A first probe that wrote to `%USERPROFILE%` proved nothing: `exec` redirects
+`USERPROFILE` and `HOME` to the per-run private root, so the write never reached
+the Agent Home. The probe is recorded here because the same redirection explains
+why environment-based checks cannot measure the grant.
+
 ## Recorded checks (SID-4 delivery)
 
 Run on 2026-12-13 while delivering the SID-4 implementation commit; the Linux
