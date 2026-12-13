@@ -96,6 +96,7 @@ The counts are each run's output.
 | `npm run lint` (all workspaces) on Linux | Passed: `tsc --noEmit`, then the `copilot-provider` and `websocket-channel` workspace checks including `vue-tsc` |
 | `npm run lint` (all workspaces) on Windows | Passed |
 | `npm run build` on Windows | Passed: 62 WebSocket Client assets verified and `Host build audit passed (452 files)` |
+| `npm run build` on Linux | Passed with the same two audit results after adding the two platform packages that a Windows-created `node_modules` lacks (`@rolldown/binding-linux-x64-gnu`, `lightningcss-linux-x64-gnu`). The failure without them is a local dependency-install gap, not a build defect |
 | `npx tsc -p tsconfig.host.json --noEmit` on Linux | Passed |
 | The two sandbox unit files on Windows | 16 passed, 8 skipped (24): the Windows derivation case passes unchanged, and the Linux-only cases skip |
 | The two sandbox unit files on Linux | 19 passed, 5 skipped (24): the new Linux derivation, relocated-`TMPDIR` and Linux child-`PATH` cases pass. Removing the Linux `/tmp` term makes the relocated-`TMPDIR` case fail, so it covers that term |
