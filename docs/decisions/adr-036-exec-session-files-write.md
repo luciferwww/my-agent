@@ -37,7 +37,7 @@ and no lease:
 | Write through a link inside the granted directory that points outside it | n/a | Denied |
 | Link **at** the granted directory | n/a | Followed: the grant applies to the resolved target |
 | Host renames the granted directory mid-run and creates a replacement | Original directory kept receiving writes; the replacement got none | The replacement was invisible inside the sandbox; the granted path still reached the original directory |
-| Configured deny inside the granted directory | Denied; the rest of the directory stayed writable | Not tested |
+| Configured deny on a path inside the granted directory | Denied; the rest of the directory stayed writable | Not tested |
 | Anything left on the directory after the run | Nothing; a later run without the rule was denied | Nothing; a later run without the rule was denied |
 
 Two consequences follow. Blocking rename from the host side is unnecessary: the
@@ -73,13 +73,12 @@ container mount on Linux, and a Low Mandatory Level on Windows.
    keeps the rule only while it runs. The `NativeSessionFilesLease` option and
    its runner hook are removed rather than left unused.
 
-4. **Withheld, not fatal, and never an override.** The grant adds a root; it
-   never overrides configured policy. A configured deny or read-only rule above
-   the Session files directory withholds the grant entirely — the existing
-   Session-files check already refuses an ancestor restriction. A configured deny
-   inside the directory keeps the grant but still wins at that path, as measured.
-   A withheld grant leaves the command running under baseline policy, falls back
-   to nothing, and reports that Session files were unavailable.
+4. **Withheld only on validation failure, and never an override.** If the root
+   fails validation the grant is not applied: the command still runs under
+   baseline policy and the run result says Session files were unavailable.
+   Configured policy needs no special treatment, because the grant only adds a
+   writable root and deny keeps its existing precedence — an ancestor deny or a
+   deny on a path inside the directory both keep denying, as measured.
 
 5. **One per-run input.** The runner is composed once with an immutable base
    plan, so the Session supplies a validated Session files root on the run
@@ -120,9 +119,8 @@ comparable agents accept.
 
 - A live Turn on each Host whose `exec` writes into the owning Session `files`,
   with the file then published and previewed.
-- Sibling Session, Fork and Agent Home root unchanged; a deny above the Session
-  files directory withholds the grant, a deny inside it still wins, and both are
-  reported while the command keeps running.
+- Sibling Session, Fork and Agent Home root unchanged, and an explicit deny still
+  denies while the command keeps running.
 - A link or reparse point at any component of the granted path leaves no grant.
 - Two concurrent Sessions write only their own `files`.
 - A later run without the rule is denied, on both Hosts.
