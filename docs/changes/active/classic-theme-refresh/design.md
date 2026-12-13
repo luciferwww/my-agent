@@ -2,7 +2,10 @@
 
 > Status: Proposed design; not approved for Delivery
 > Date: 2026-12-07
-> Revision: 04 — direct singleton Tools; groups only for multiple sibling calls
+> Revision: 07 — switch the accent from deep green to blue and split success from action
+> Revised from: 06 — add the Strata dark reference in §3.4; delivery scope unchanged
+> Revised from: 05 — add the Strata reference comparison in §3.3; visual decisions unchanged
+> Revised from: 04 — direct singleton Tools; groups only for multiple sibling calls
 > Classification: Documentation now; bounded Client presentation change after design approval
 > Preview: [Static visual prototype](mockup.html)
 
@@ -72,7 +75,7 @@ Module Spec 或 Spike。本 Change 用一份设计记录范围、步骤与验收
 - 聊天正文和输入区使用同一浅灰底面；白色用于标题栏与必要浮层。
   新近景截图的本地像素统计显示，正文/输入区主色均为 `#F9FAFB`，
   标题栏主色为 `#FFFFFF`。其余色值为设计选择，不冒充精确取样。
-- 绿色只用于主要操作、选中态与必要状态，不再把用户长消息铺成深绿。
+- 蓝色只用于主要操作、选中态与焦点；绿色只表示成功，二者不再共用一个色相。
 - 保留现有双栏骨架、桌面最大宽度与移动侧栏断点，不做三栏或全屏工作台。
 - 聊天正文和输入区中心线对齐；宽屏阅读列目标最大约 `860px`，
   窄屏随容器收缩，不用固定最小宽度撑开页面。
@@ -96,15 +99,17 @@ Module Spec 或 Spike。本 Change 用一份设计记录范围、步骤与验收
 | `--border-strong` | `#CBD5E1` | 强调分隔 |
 | `--text` | `#3F4248` | 正文与文件名 |
 | `--muted` | `#6B7078` | 时间、说明、过程标题 |
-| `--accent` | `#0B7A58` | 主按钮、链接、焦点 |
-| `--accent-strong` | `#086445` | 主按钮 hover |
-| `--accent-2` | `#E9F7F1` | 选中背景 |
+| `--accent` | `#2B6CC4` | 主按钮、链接、焦点 |
+| `--accent-strong` | `#22579F` | 主按钮 hover |
+| `--accent-2` | `#EAF1FC` | 选中背景 |
 | `--success` | `#177245` | 已成功的单个 Tool 状态 |
+| `--success-soft` | `#E9F7F1` | 成功状态的浅底 |
 | `--danger` | `#B42318` | 失败、拒绝 |
 | `--warning` (local presentation addition) | `#945500` | 审批、中止、steered 标记 |
 
-明亮薄荷绿可作为非文字装饰，但白字主按钮使用较深的 `--accent`，
-空输入时 Send 使用真实禁用状态的灰色样式，不仍显示为绿色主操作。
+白字主按钮使用 `--accent`（白字约 `5.2:1`），空输入时 Send 使用真实的禁用灰，
+不仍显示为主操作色。成功态独立使用 `--success` / `--success-soft`，
+不再借用主色浅底，避免"可点击"和"已完成"读成同一个信号。
 
 正文和状态小字要求对比度 `4.5:1`，键盘焦点要求 `3:1`。
 薄描边不是已通过完整控件可访问性审计的声明；不为所有次级操作套深色边框。
@@ -144,6 +149,119 @@ UI 和正文共用本地无衬线回退，避免中英文来自风格冲突过�
 
 中文验收样例必须包含长段落、中文标点、`WebSocket`、`IPv6`、
 Windows 路径和中文代码注释。仅验证英文 Lorem ipsum 不算通过。
+
+### 3.3 Reference comparison: Strata
+
+> 本节记录参考来源与主动偏离，不改变 §3.1、§3.2 的选择，也不构成像素级复刻要求。
+> 对照基于 2026-12-13 的 Strata `main` 分支：`app/host/src/styles/kit/tokens.css`
+> 与 `app/host/src/styles/app.css`。
+
+Strata 的 token 文件自述 "Derived from the Gainsty design system"；其浅灰基底
+与绿色属于 Tailwind gray-50 / emerald 语系。my-agent 只借鉴连续阅读面、排版
+呼吸感和轻量执行列表，不复刻其产品布局、组件实现或字体。
+
+| Role | Strata | Proposed | 关系 |
+|---|---|---|---|
+| 阅读底面 | `#f9fafb` | `#F9FAFB` | 完全一致 |
+| 面板/标题栏 | `#ffffff` | `#FFFFFF` | 完全一致 |
+| 次级面 | `#f7f7f7` | `#F3F4F6` / `#F4F6F8` | 近似 |
+| 描边 | `#dee5ee` | `#E1E7EF` | 近似 |
+| 正文 | `#221e1f` | `#3F4248` | 主动变浅 |
+| 次要文字 | `#6f6f6f` | `#6B7078` | 近似 |
+| 主色 | `#10b981` | `#2B6CC4` | 改用蓝色，见下方偏离说明 |
+| 主色 hover | `#0c8a60` | `#22579F` | 随主色加深 |
+| 主色浅底 | `#ecfdf5` | `#EAF1FC` | 蓝调浅底，不再是薄荷绿 |
+| 危险色 | `#e0283f` | `#B42318` | 主动加深 |
+| 警告色 | `#8a5a00`（derived） | `#945500` | 近似 |
+| 圆角 | 8 / 14 / 20 / 24 / pill | 8px 基础；气泡 12px；输入区 22px | 同节奏，取值不同 |
+| 字体 | 自托管 GT Walsheim Pro | Segoe UI / 苹方 / 雅黑 / Noto 回退 | 主动不使用 |
+
+刻意对齐：
+
+- 聊天正文与输入区共用的连续浅灰底面，以及白色标题栏/浮层。
+- 轻描边、小圆角、弱阴影，不用厚重卡片分层。
+- 工具行无外框、无铺底、状态紧跟标题。
+
+刻意偏离的原因：
+
+| 偏离 | 原因 |
+|---|---|
+| 主色由绿改蓝 `#2B6CC4` | Strata 的 `#10B981` 作为白底文字约 `2.5:1`，达不到 `4.5:1`；而加深成深绿后又会和"成功"共用同一色相。改用蓝色把"可执行动作"与"已完成"拆开，绿色只留给成功态 |
+| `#221E1F` → `#3F4248` | 降低长时间阅读的硬对比，同时保留文本对比度余量 |
+| 不引入自托管字体 | GT Walsheim Pro 为商业字体，需要授权；本 Change 不下载字体、不引入 CDN，中文回退到系统 CJK 字体 |
+| 圆角取值不同 | 沿用现有气泡与输入区骨架，不引入 Strata 的整套半径刻度 |
+| 无右侧面板、Workspaces、Tasks、dark classic | 本 Change 只重刷 Classic；不改变双栏骨架、导航和主题选择 |
+
+风险与约束：
+
+1. **字形差异**：参考图的观感很大程度来自 GT Walsheim Pro 的几何字形。
+   系统字体只能做到方向一致，不承诺字形一致。若未来追求字形对齐，需先确认
+   字体授权、打包方式与中文回退，再重新走设计确认。
+2. **资产与许可**：不复制 Strata 的字体文件、CSS 或 React 组件；只记录可
+   独立推导的 token 值，避免把第三方设计系统资产带入仓库。
+3. **验收口径**：不把 Strata 截图作为像素基线。验收以 §3.1、§3.2 和第 4 节的
+   token、排版与展示规则为准；只要求中英文混排可读、层级与行距一致。
+4. **暗色范围**：Strata 有完整 dark token；本 Change 不新增 Classic dark，
+   也不改变现有主题 ID、默认值和 `my-agent.theme`。如需要，另立 Change。
+
+### 3.4 Dark reference: Strata (reference only, not in delivery scope)
+
+> 状态：参考记录，未批准实现，不改变 §5 的边界、§6 的验收或本 Change 的
+> Non-goals。若决定实现暗色，必须先选择下面的外观模型并另立 Change，
+> 或由 owner 明确扩大本 Change 范围。静态稿 [mockup.html](mockup.html)
+> 已加入 Light / Dark 切换，只用于评审参考。
+
+Strata 的暗色不是把浅色反相，而是重新给一组低彩度面 + 高亮绿；
+本 Change 采用其面层与文字取值，但主色跟浅色一样改为蓝色：
+
+| Role | Strata dark | Proposed candidate | 说明 |
+|---|---|---|---|
+| 阅读底面 | `#0e1113` | `#0E1113` | 与浅色 `#F9FAFB` 对应的连续底面 |
+| 面板/标题栏 | `#161a1d` | `#161A1D` | 白色 chrome 的暗色对应 |
+| 次级面 | `#1d2226` | `#1D2226` | 用户气泡、次级控件 |
+| 详情面 | `#22272c` | `#22272C` | 代码/详情背景 |
+| 描边 | `#2a3036` | `#2A3036` | 轻分隔 |
+| 强调描边 | —（未单独定义） | `#3A424A` | 需按焦点/边界场景重新验证 |
+| 正文 | `#eef1f3` | `#EEF1F3` | 避免纯白刺眼 |
+| 次要文字 | `#8e979f` | `#8E979F` | 约 `6:1` on `#161A1D` |
+| 主色 | `#34d399` | `#6AA8E6` | 暗底上约 `7.5:1`；主按钮使用它 |
+| 主色 hover | `#4ade80` | `#8CC0F0` | — |
+| 主色浅底 | `rgba(52,211,153,.12)` | `rgba(106,168,230,.14)` | 选中/Running 底 |
+| 主色上的文字 | `#052e20` | 新增 `--on-accent: #08182B` | 亮蓝底上用深色字，不用白字 |
+| 成功色 | 同上（未拆） | 新增 `--success: #34D399` / `--success-soft` | 成功与主操作拆成两个色相 |
+| 危险 | `#ff5a6e` | `#FF5A6E` | 约 `6:1` on `#161A1D` |
+| 警告 | `#f5b53d` | `#F5B53D` | — |
+| 焦点 | `#7b93ff` | `#7B93FF` | 与蓝色主色同为冷色，需按焦点场景重新检查可分辨度 |
+| 代码块 | `#0a0c0e` / `#e6e9ec` | 同值 | 两种外观下代码块都保持深底 |
+
+需要保留的暗色特征：
+
+- 面与面之间只靠 `1–2` 级明度差和细描边分层，不靠阴影与卡片。
+- 主色在暗色下可以变亮；浅色下的 `#2B6CC4` 不应直接复用到暗色。
+- 错误、警告、审批、中止继续用文字 + 颜色双编码，不依赖颜色单独表达。
+- 图片、KaTeX、代码块、附件预览需要在暗底下重新检查边框与背景。
+
+外观模型必须先选一个，不能直接加第三套 `data-theme` 值了事：
+
+| 选项 | 做法 | 优点 | 代价 |
+|---|---|---|---|
+| A. 外观轴（推荐） | `<html data-theme="classic" data-appearance="light\|dark\|system">`，新增 `my-agent.appearance` | 与主题正交；可跟随系统；以后 Botanical 也能复用 | 需要改 `theme.ts`、Settings、初始化与测试；需定义 Botanical 暗色或明确只让 Classic 支持 |
+| B. 第三主题 ID | `ThemeId = 'classic' \| 'botanical' \| 'classic-dark'` | 改动最小 | 主题与外观耦合；以后会出现 `botanical-dark`；无法跟随系统 |
+| C. CSS `light-dark()` | 用 `color-scheme` + `light-dark()` 写 token | 无需 JS 切换 | 现有覆盖式 CSS 难迁移；WebView 兼容性需验证 |
+
+若选 A，实现前必须确认：
+
+1. **首屏无闪烁**：当前主题在 [main.ts](../../../../extensions/websocket-channel/client/src/main.ts)
+   挂载前应用，暗色还需要在样式加载前决定，或在 `index.html` 加一段
+   只读 localStorage 的内联脚本；不得引入 CDN。
+2. **系统跟随**：`system` 使用 `prefers-color-scheme`，用户显式选择优先；
+   切换系统外观不重连、不清除会话。
+3. **持久化**：新增键与现有 `my-agent.theme` 分离；无偏好、无效偏好回退
+   `system`，不迁移或重写旧主题偏好。
+4. **选择界面**：Settings 的 Theme 选择旁增加 Light / Dark / System，
+   不改变现有 Classic / Botanical 选项语义。
+5. **验收**：正文与状态文字 `4.5:1`、焦点 `3:1`；中文混排、代码块、
+   审批、附件、KaTeX 在暗底下均需实机检查；不把 Strata 截图当像素基线。
 
 ## 4. Chat-flow presentation
 
@@ -216,7 +334,7 @@ Assistant 正文、列表、代码、表格按原顺序继续，没有包住整�
 - 继续复用已有工具标题投影；文件名可用轻量行内代码样式，
   但不为拆标题引入客户端参数猜测、第二套标题规则或协议字段。
 - 状态映射保持已有值与文案：
-  `requested` 中性；`running` 绿色文字；
+  `requested` 中性；`running` 主色（蓝）文字；
   `success` 成功绿；`error` / `denied` 红；
   `approval` / `approval_unavailable` / `aborted` 琥珀；
   未知值中性且继续显示原有未知状态文本，不伪装成成功。
@@ -249,7 +367,10 @@ Assistant 正文、列表、代码、表格按原顺序继续，没有包住整�
 ### 4.4 Approval, errors and interruption
 
 - 待审批 deck 继续替代输入表单，不和一个可发送的输入框同时出现。
-- 审批为浅琥珀底 + 深琥珀标题；命令、目标、来源、原因和 Details 保留。
+- 审批 deck 用中性面板底色，琥珀只保留为 3px 左侧轨道；
+  标题与 `n / m` 计数同为中性色，命令、目标、来源、原因和 Details 保留。
+  大面积琥珀底色会和冷灰主色冲突，在暗色下更会变成浑浊的橄榄色；
+  琥珀标题则让"注意"落在文字层级上，与轨道重复，因此两者都不采用。
   Allow、Deny、Stop 的文字与原有顺序、权限及断线禁用逻辑不变。
 - Tool 失败/拒绝为红色，`Aborted` 为琥珀色，不用“绿色 = 所有终态”。
 - 断线 banner、History 错误/重试、steered/continued 和来源不可用状态继续可见。
@@ -262,7 +383,7 @@ Assistant 正文、列表、代码、表格按原顺序继续，没有包住整�
 - 保留 Message 可访问标签、现有键盘语义、附件入口、Reset、Send/Steer/Stop。
   模型与推理选择仍在输入区底部，权限仍在侧栏。
 - 窄屏控件自然换行，保留页面现有 `980px` / `640px` 响应边界。
-- focus-visible 使用明确的绿色轮廓；运行状态文字不随动画闪烁。
+- focus-visible 使用明确的主色轮廓；运行状态文字不随动画闪烁。
   遵从 `prefers-reduced-motion`，不为流式正文增加打字机或逐段入场动画。
 
 ## 5. Technical change boundary
@@ -295,7 +416,7 @@ Assistant 正文、列表、代码、表格按原顺序继续，没有包住整�
 
 ### Acceptance matrix
 
-- [ ] Classic 首屏无暖色渐变；白灰基底和绿色操作色与静态稿方向一致。
+- [ ] Classic 首屏无暖色渐变；白灰基底与蓝色操作色和静态稿方向一致。
 - [ ] 中文长回答、混排、路径及中文注释可读；不依赖在线字体。
 - [ ] `1440px`、`1024px`、`390px` 和 `200%` zoom 下，正文/审批/输入区不导致页面横向溢出。
 - [ ] 正文与输入区对齐；长代码、表格和深层 Child 不撑开主列。

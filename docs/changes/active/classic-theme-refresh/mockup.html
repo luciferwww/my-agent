@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>my-agent · Classic design 04</title>
+  <title>my-agent · Classic design 04 · Light + Dark</title>
   <style>
     :root {
       color-scheme: light;
@@ -16,19 +16,55 @@
       --border-strong: #cbd5e1;
       --text: #3f4248;
       --muted: #6b7078;
-      --accent: #0b7a58;
-      --accent-strong: #086445;
-      --accent-soft: #e9f7f1;
+      --accent: #2b6cc4;
+      --accent-strong: #22579f;
+      --accent-soft: #eaf1fc;
       --success: #177245;
+      --success-soft: #e9f7f1;
       --danger: #b42318;
       --danger-soft: #fff4f2;
       --warning: #945500;
       --warning-soft: #fffaeb;
+      --warning-border: #d6bc8e;
+      --on-accent: #fff;
+      --inline-code-bg: #eef1f4;
+      --code-bg: var(--surface-soft);
+      --code-ink: var(--text);
+      --scrollbar: #cbd0d7;
+      --composer-shadow: 0 5px 10px rgb(31 41 55 / 7%), 0 1px 3px rgb(31 41 55 / 4%);
       --font-ui: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
       --mono: "Cascadia Code", "Cascadia Mono", "SFMono-Regular", Consolas, "Noto Sans Mono CJK SC", "Microsoft YaHei UI", "PingFang SC", monospace;
       font: 14px/1.6 var(--font-ui);
       color: var(--text);
       background: var(--bg);
+    }
+    /* Dark reference (design.md §3.4). Reference values, not a delivery scope. */
+    html:has(#appearance-dark:checked) {
+      color-scheme: dark;
+      --bg: #0e1113;
+      --panel: #161a1d;
+      --surface: #1d2226;
+      --surface-soft: #22272c;
+      --border: #2a3036;
+      --border-strong: #3a424a;
+      --text: #eef1f3;
+      --muted: #8e979f;
+      --accent: #6aa8e6;
+      --accent-strong: #8cc0f0;
+      --accent-soft: rgba(106, 168, 230, .14);
+      --success: #34d399;
+      --success-soft: rgba(52, 211, 153, .12);
+      --danger: #ff5a6e;
+      --danger-soft: rgba(255, 90, 110, .12);
+      --warning: #f5b53d;
+      --warning-soft: rgba(245, 181, 61, .12);
+      --warning-border: rgba(245, 181, 61, .35);
+      --on-accent: #08182b;
+      --inline-code-bg: #22272c;
+      --code-bg: #0a0c0e;
+      --code-ink: #e6e9ec;
+      --scrollbar: #3a424a;
+      --composer-shadow: 0 8px 22px rgb(0 0 0 / 45%), 0 1px 3px rgb(0 0 0 / 35%);
     }
     * { box-sizing: border-box; }
     body { margin: 0; height: 100dvh; display: flex; flex-direction: column; }
@@ -45,8 +81,10 @@
     }
     .design-name { font-weight: 600; }
     .design-note { margin-left: 12px; color: var(--muted); font-size: 12px; }
+    .bar-controls { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
     .scene-controls { display: flex; gap: 12px; flex-wrap: wrap; }
     .scene-controls label { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
+    .bar-controls .divider { width: 1px; height: 18px; background: var(--border); }
     input[type="radio"] { accent-color: var(--accent); }
     .workspace { flex: 1; min-height: 0; display: flex; width: min(768px, 100%); margin: 0 auto; }
     .subtle { color: var(--muted); }
@@ -55,11 +93,11 @@
     .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
     .chat-shell { flex: 1; min-height: 0; background: var(--bg); border-inline: 1px solid var(--border); overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
     .chat-header { flex: none; min-height: 64px; padding: 16px 28px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 20px; background: var(--panel); }
-    .chat-header h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 1.5; font-weight: 650; color: #24262b; }
+    .chat-header h1 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 1.5; font-weight: 650; color: var(--text); }
     .chat-header small { font-size: 12px; color: var(--muted); white-space: nowrap; }
     .conversation {
       flex: 1; min-height: 0; overflow: auto;
-      padding: 40px 36px 24px; scrollbar-width: thin; scrollbar-color: #cbd0d7 transparent;
+      padding: 40px 36px 24px; scrollbar-width: thin; scrollbar-color: var(--scrollbar) transparent;
     }
     .message { min-width: 0; }
     .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; margin-bottom: 10px; }
@@ -75,7 +113,7 @@
     .prose li + li { margin-top: 1px; }
     .prose strong { font-weight: 650; }
     code { font-family: var(--mono); font-size: .86em; border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; background: transparent; color: var(--text); }
-    pre { min-width: 0; max-width: 100%; margin: 10px 0 0; overflow: auto; padding: 13px 15px; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 7px; font: 13px/1.65 var(--mono); }
+    pre { min-width: 0; max-width: 100%; margin: 10px 0 0; overflow: auto; padding: 13px 15px; background: var(--code-bg); color: var(--code-ink); border: 1px solid var(--border); border-radius: 7px; font: 13px/1.65 var(--mono); }
     pre code { background: none; border: 0; padding: 0; font-size: inherit; }
     .process { margin: 0 0 14px; min-width: 0; }
     details { min-width: 0; }
@@ -103,9 +141,9 @@
     .tool-heading .icon { width: 14px; height: 14px; color: var(--muted); }
     .agent-label { color: var(--muted); font-size: 12px; flex: none; }
     .tool-title { color: var(--muted); font-weight: 400; flex: 0 1 auto; }
-    .tool-title code { padding: 1px 4px; border: 0; background: #eef1f4; font-size: .95em; color: var(--text); }
+    .tool-title code { padding: 1px 4px; border: 0; background: var(--inline-code-bg); font-size: .95em; color: var(--text); }
     .badge { display: inline-flex; align-items: center; flex: none; border-radius: 5px; padding: 2px 7px; font-size: 12px; line-height: 1.6; color: var(--muted); background: var(--surface); }
-    .badge.success { color: var(--success); background: var(--accent-soft); }
+    .badge.success { color: var(--success); background: var(--success-soft); }
     .badge.running { color: var(--accent); background: var(--accent-soft); }
     .badge.error { color: var(--danger); background: var(--danger-soft); }
     .badge.warning { color: var(--warning); background: var(--warning-soft); }
@@ -120,7 +158,7 @@
     .composer {
       flex: none; min-width: 0; margin: 10px 26px 8px;
       border: 1px solid var(--border); border-radius: 22px; padding: 22px 20px 14px;
-      box-shadow: 0 5px 10px rgb(31 41 55 / 7%), 0 1px 3px rgb(31 41 55 / 4%); background: var(--bg);
+      box-shadow: var(--composer-shadow); background: var(--bg);
     }
     textarea { display: block; width: 100%; resize: none; min-height: 54px; max-height: 30dvh; border: 0; border-radius: 5px; padding: 7px 10px; color: var(--text); background: transparent; font-size: 16px; line-height: 28px; }
     textarea::placeholder { color: var(--muted); opacity: 1; }
@@ -131,8 +169,8 @@
     .control .chevron { width: 12px; height: 12px; }
     .attachment-control { width: 36px; padding: 6px; }
     .actions { justify-content: flex-end; margin-left: auto; }
-    .primary { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--accent); background: var(--accent); color: white; border-radius: 16px; padding: 9px 14px; font-weight: 600; }
-    .send-idle { border-color: var(--border); color: #9a9fa6; background: transparent; }
+    .primary { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--on-accent); border-radius: 16px; padding: 9px 14px; font-weight: 600; }
+    .send-idle { border-color: var(--border); color: var(--muted); background: transparent; }
     .chinese-demo, .states-demo, .approval-composer { display: none; }
     body:has(#scene-zh:checked) .english-demo { display: none; }
     body:has(#scene-zh:checked) .chinese-demo { display: block; }
@@ -141,11 +179,13 @@
     .gallery-title { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
     .state-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 22px; }
     .error-copy { color: var(--danger); }
-    .banner { margin-top: 20px; padding: 10px 13px; background: var(--warning-soft); color: var(--warning); border: 1px solid #d6bc8e; border-radius: 7px; font-size: 12px; }
-    .approval-deck { padding: 13px; border: 1px solid #d6bc8e; background: var(--warning-soft); border-radius: 8px; }
-    .approval-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--warning); }
+    .banner { margin-top: 20px; padding: 10px 13px; background: var(--warning-soft); color: var(--warning); border: 1px solid var(--warning-border); border-radius: 7px; font-size: 12px; }
+    .approval-deck { padding: 13px 13px 13px 15px; border: 1px solid var(--border); border-left: 3px solid var(--warning); background: var(--surface-soft); border-radius: 8px; }
+    .approval-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--text); }
+    .approval-heading strong { color: var(--text); font-weight: 600; }
+    .approval-heading span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
     .approval-source { color: var(--muted); font-size: 12px; margin: 7px 0; }
-    .approval-deck pre { background: var(--panel); }
+    .approval-deck pre { background: var(--code-bg); }
     .approval-deck summary { color: var(--muted); font-size: 12px; margin-top: 9px; }
     .approval-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
     .static-note { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
@@ -153,6 +193,8 @@
       .design-bar { padding: 8px 12px; flex-wrap: wrap; gap: 5px; }
       .design-note { display: block; margin: 0; }
       .scene-controls { font-size: 12px; gap: 10px; }
+      .bar-controls { gap: 6px 12px; }
+      .bar-controls .divider { display: none; }
       .chat-header { min-height: 56px; padding: 12px 20px; }
       .conversation { padding: 28px 20px 20px; }
       .prose { font-size: 16px; line-height: 27px; }
@@ -220,12 +262,19 @@
     <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></symbol>
   </svg>
   <header class="design-bar">
-    <div><span class="design-name">Classic / 04</span><span class="design-note">单项直出 / 多项分组 · 合成内容 · 非生产页面</span></div>
-    <nav class="scene-controls" aria-label="Design scenarios">
-      <label><input id="scene-flow" type="radio" name="scene" checked> English</label>
-      <label><input id="scene-zh" type="radio" name="scene"> 中文</label>
-      <label><input id="scene-states" type="radio" name="scene"> States &amp; approval</label>
-    </nav>
+    <div><span class="design-name">Classic / 04 · Light + Dark</span><span class="design-note">单项直出 / 多项分组 · 合成内容 · 非生产页面</span></div>
+    <div class="bar-controls">
+      <nav class="scene-controls" aria-label="Design scenarios">
+        <label><input id="scene-flow" type="radio" name="scene" checked> English</label>
+        <label><input id="scene-zh" type="radio" name="scene"> 中文</label>
+        <label><input id="scene-states" type="radio" name="scene"> States &amp; approval</label>
+      </nav>
+      <span class="divider" aria-hidden="true"></span>
+      <nav class="scene-controls" aria-label="Appearance">
+        <label><input id="appearance-light" type="radio" name="appearance" checked> Light</label>
+        <label><input id="appearance-dark" type="radio" name="appearance"> Dark</label>
+      </nav>
+    </div>
   </header>
   <div class="workspace">
     <main class="chat-shell">
