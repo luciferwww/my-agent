@@ -71,8 +71,9 @@ Two constraints frame the decision:
    `manual` before publication, because those modes require the published Sandbox.
    Sessions are enumerated from the permission registry, not inferred. Because a
    mode selection is not serialized with a Settings save, the switch also sweeps
-   once after publication; a single ordering cannot close the gap. A later enable
-   does not restore a reverted mode.
+   once after publication; a single ordering cannot close the gap. Whether a later
+   enable restores a reverted mode is left open (Plan item D-4); this ADR does not
+   decide it, and implementing either branch needs that decision first.
 5. Enabling from a Sandbox-off start is in scope: the Environment unit resolves
    its policy and bridge per call, so a registration made while Sandbox was off
    can execute contained later without re-registration. The existing per-call

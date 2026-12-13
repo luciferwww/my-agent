@@ -130,7 +130,7 @@ blocks.
 | Current Architecture and specification updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md`, `docs/specifications/configuration.md` |
 | Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
 | Compatibility and removal | The startup-difference `restartRequired` marker for `agents:sandbox` is removed once the applied path exists; no compatibility flag is kept |
-| Owner decisions | D-1, D-2, D-3 below, all decided 2026-12-14 |
+| Owner decisions | D-1, D-2, D-3 decided 2026-12-14; **D-4 open, blocks Delivery** |
 | Focused tests identified | Listed per item |
 
 ## Plan items
@@ -236,8 +236,9 @@ The sweep is idempotent and cheap. Issued Smart evaluations and pending approval
 are left untouched and keep the generation they captured `[V:
 docs/specifications/approval-lifecycle.md:122-125]`.
 
-A later enable does not restore the reverted modes; Sessions stay `manual` until
-the user selects a mode again `[D-4]`.
+Whether a later enable restores the reverted modes is `[D-4]` and is still
+open. The wording above describes the no-restore branch and is provisional; the
+restore branch adds the suspension state described under D-4.
 
 Acceptance: focused tests for both modes, for a Session created between prepare
 and publish, and for a mode selection made between the revert and the publish that
@@ -291,9 +292,22 @@ Acceptance: recorded results in this Change plus Current Architecture updates fo
 - **D-3: Client notice.** Decided on 2026-12-14: `warnings` only, reusing the LLM
   section's field. No separate "containment changes at the next Turn" notice is
   added.
-- **D-4: Re-enabling does not restore the modes a disable reverted.** Proposed
-  default, needs confirmation: Sessions stay `manual` after an enable, because
-  restoring a mode silently would grant a broader mode without a user action.
+- **D-4: Whether re-enabling restores the modes a disable reverted.** **Open, not
+  decided** (2026-12-14: deferred). Three options, all viable:
+  - *No restore.* Sessions stay `manual`; needs nothing beyond the enumeration
+    SHT-5 already requires.
+  - *Internal `suspendedMode`.* `SessionPermissionRegistry` remembers the mode a
+    disable suspended, about 45-60 production lines over two files plus tests. A
+    mode is a Session property and the Sandbox is only the capability that
+    suspends it, so capability loss pauses and capability return resumes. An
+    explicit user selection clears the suspension, and the restore goes through
+    `set()` so the existing broadcast and the `allow_all` settlement hook still
+    apply. Not exposed in `SessionPermissionState`.
+  - *Protocol `requestedMode` plus a client notice.* Rejected unless the owner
+    asks: it changes a shared type and contradicts D-3.
+  SHT-5 describes the no-restore branch and marks it provisional. Delivery cannot
+  start until this is decided, because the two branches differ in observable
+  behavior.
 
 ## Open questions
 
