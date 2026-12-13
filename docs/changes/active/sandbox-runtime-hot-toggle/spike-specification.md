@@ -1,9 +1,10 @@
 # Sandbox Runtime Hot Toggle Spike
 
-> Status: Proposed. Spike Spec; execution not yet authorized.
+> Status: Completed. Spike Spec; executed with owner authorization on 2026-12-14.
 > Date: 2026-12-14
 > Owner: Project owner
 > Decision unlocked: whether `agents.sandbox` enable/disable can apply without a Host restart, and whether the `FilesystemPlan` switches immediately or at a Turn boundary.
+> Outcome: hypothesis holds — see [Spike Results](spike-results.md). The reference-swap design is recommended with a Root Turn boundary for the plan.
 
 The owner answered the three semantic questions raised by the research on
 2026-12-14:
