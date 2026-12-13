@@ -17,6 +17,8 @@ retaining a Change record.
 
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Proposed presentation-only design for Classic colors, Chinese-friendly typography and chat-flow readability, with a [static visual prototype](active/classic-theme-refresh/mockup.html). Scope confirmed; design and Delivery not yet accepted.
 
+- [Module Entry Conformance](active/module-entry-conformance/plan.md) — Delivered Small Change that clears the seven pre-existing `FT-13` violations: `src/runtime/` imported `src/builtins/tools/environment` internals instead of its declared `index.ts`, so the missing re-exports were added and the import specifiers rerouted. No behavior, contract, or boundary changed; `npm run test:fitness` is green and `npm run lint` passes.
+
 ## Archived
 
 - [Host PATH Parity](archive/host-path-parity/plan.md) — Owner confirmed the completed HPP-1 and the Change was archived on 2026-12-13. [ADR-035](../decisions/adr-035-host-path-parity.md) gives Linux the `PATH` Windows already has — the Runtime Node directory plus the host `PATH` — and reuses the existing grant derivation so a Sandboxed command resolves the same names it resolves outside, apart from the host `/tmp` root and the temporary directory. Windows behavior is unchanged. Recorded evidence: the Linux derivation, child value and relocated-`TMPDIR` cases; a real `bubblewrap` name resolution; the focused suites, `npm run lint` and `npm run build` on both Hosts, with no failing case in the three-directory run.

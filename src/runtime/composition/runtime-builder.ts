@@ -63,7 +63,7 @@ import { createMemoryToolsContribution } from '../../builtins/tools/memory/index
 import { createTaskToolContribution } from '../../builtins/tools/task/index.js';
 import { createSkillToolContribution } from '../../builtins/tools/skill/index.js';
 import { discoverSkills } from '../../core/skills/index.js';
-import { getHostPathReads } from '../../builtins/tools/environment/process/sandbox/dependencies.js';
+import { getHostPathReads } from '../../builtins/tools/environment/index.js';
 import {
   createEnvironmentContribution,
   createFilesystemPlan,

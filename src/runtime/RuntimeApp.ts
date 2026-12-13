@@ -80,8 +80,7 @@ import { SessionPermissionRegistry } from './session/SessionPermissionRegistry.j
 import { PendingSessionRegistry } from './session/PendingSessionRegistry.js';
 import { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
 import { PUBLISH_IMAGE } from './session/publish-image.js';
-import { canGrantSessionFiles, execTempGrantRoot, withSessionFilesGrant } from '../builtins/tools/environment/common/filesystem-plan.js';
-import { createFilesystemPolicy } from '../builtins/tools/environment/common/filesystem-policy.js';
+import { canGrantSessionFiles, createFilesystemPolicy, execTempGrantRoot, withSessionFilesGrant } from '../builtins/tools/environment/index.js';
 import type { ActiveParentTurn } from './subagent-orchestration.js';
 import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './policy/smart-approval.js';
 import { createToolAuthorizationPort, formatAuthorizationSummary } from './policy/tool-authorization.js';

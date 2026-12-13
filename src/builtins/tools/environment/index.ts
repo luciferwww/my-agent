@@ -10,7 +10,8 @@ export { createExecTool, normalizeExecRequest, toExecAuthorizationOperation } fr
 export { processTool } from './process/process-tool.js';
 export { processRegistry } from './process/process-registry.js';
 export { resolveEnvironmentPath } from './common/path-policy.js';
-export { createFilesystemPolicy } from './common/filesystem-policy.js';
+export { createFilesystemPolicy, pathIdentity } from './common/filesystem-policy.js';
+export { FilesystemPolicyDeniedError } from './common/filesystem-policy.js';
 export type { FilesystemPolicy } from './common/filesystem-policy.js';
 export { createSandboxFsBridge } from './common/sandbox-fs-bridge.js';
 export type {
@@ -19,17 +20,18 @@ export type {
   SandboxFsBridge,
   SandboxFsStat,
 } from './common/sandbox-fs-bridge.js';
-export { createFilesystemPlan } from './common/filesystem-plan.js';
-export { EXEC_TEMP_DIRECTORY_NAME, ensureExecTempDirectory, resolveExecTempDirectory } from './common/exec-temp.js';
+export { canGrantSessionFiles, createFilesystemPlan, execTempGrantRoot, withSessionFilesGrant } from './common/filesystem-plan.js';
 export type {
   FilesystemGrant,
   FilesystemGrantSource,
   FilesystemPlan,
+  ResolveFilesystemPlan,
 } from './common/filesystem-plan.js';
+export { EXEC_TEMP_DIRECTORY_NAME, ensureExecTempDirectory, resolveExecTempDirectory } from './common/exec-temp.js';
 export { createEnvironmentContribution } from './contribution.js';
 export type { EnvironmentContributionOptions } from './contribution.js';
 export { createMxcCommandRunner } from './process/sandbox/mxc-runner.js';
-export { getSandboxDependencyReads } from './process/sandbox/dependencies.js';
+export { getHostPathReads, getSandboxDependencyReads } from './process/sandbox/dependencies.js';
 export { resolveSandboxConfig } from './process/sandbox/config.js';
 export { SandboxConfigValidationError } from './process/sandbox/config.js';
 export type { SandboxConfig } from './process/sandbox/config.js';

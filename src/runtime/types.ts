@@ -9,7 +9,7 @@ import type {
 } from '../core/model-invocation/index.js';
 import type { ModelReference } from '../core/model-resolution/index.js';
 import type { BuiltinLlmProviderConfig } from '../builtins/providers/builtin/index.js';
-import type { FilesystemPlan, ResolveFilesystemPlan } from '../builtins/tools/environment/common/filesystem-plan.js';
+import type { FilesystemPlan, ResolveFilesystemPlan } from '../builtins/tools/environment/index.js';
 import type { MemoryManager } from '../core/memory/MemoryManager.js';
 import type { AttachmentStore } from '../core/media/attachment-store.js';
 import type { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';

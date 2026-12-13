@@ -15,10 +15,9 @@ import {
 } from '../../core/tools/operation-authorization.js';
 import type { SessionManager } from '../../core/session/SessionManager.js';
 import { Logger } from '../../platform/logger/index.js';
-import type { FilesystemPlan } from '../../builtins/tools/environment/common/filesystem-plan.js';
 import {
-  createFilesystemPolicy, FilesystemPolicyDeniedError, pathIdentity,
-} from '../../builtins/tools/environment/common/filesystem-policy.js';
+  createFilesystemPolicy, FilesystemPolicyDeniedError, pathIdentity, type FilesystemPlan,
+} from '../../builtins/tools/environment/index.js';
 
 const log = Logger.get('ToolAuthorization');
 
