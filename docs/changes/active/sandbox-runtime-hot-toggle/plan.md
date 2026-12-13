@@ -152,7 +152,7 @@ blocks.
 | Plan Items with acceptance criteria | SHT-1 to SHT-7 below |
 | Non-goals and boundaries | Above |
 | Accepted ADR | [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) - Proposed, needs owner acceptance |
-| Accepted Specification revisions | [Sandbox Execution](../../../specifications/sandbox-execution.md), [Runtime Composition](../../../specifications/runtime-composition.md), [Approval Lifecycle](../../../specifications/approval-lifecycle.md) - not drafted; revision text follows ADR-037 acceptance |
+| Accepted Specification revisions | [Drafts](spec-revisions.md) exist for [Sandbox Execution](../../../specifications/sandbox-execution.md), [Runtime Composition](../../../specifications/runtime-composition.md), [Approval Lifecycle](../../../specifications/approval-lifecycle.md) and [Configuration](../../../specifications/configuration.md); applying them waits for ADR-037 acceptance |
 | Current Architecture and specification updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md`, `docs/specifications/configuration.md` |
 | Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
 | Compatibility and removal | The startup-difference `restartRequired` marker for `agents:sandbox` is removed once the applied path exists; no compatibility flag is kept |
