@@ -83,8 +83,9 @@ in the ADR for this gate.
 
 After both gates pass, run one real Windows prompt through Sandbox-on generation,
 Session storage, publication, and browser preview/download. Pillow availability is
-not yet verified and belongs to this step. Linux `PATH` parity and the Linux
-acceptance Turn belong to SID-4.
+not yet verified and belongs to this step. The Linux acceptance Turn belongs to
+SID-4 and runs after [Host PATH Parity](../host-path-parity/plan.md), because a
+realistic acceptance command depends on that parity.
 
 ## Non-goals
 
@@ -118,7 +119,23 @@ delivery is in progress; SID-2 is not ready.
 | SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
 | SID-2: Deliver the `exec` Session grant boundary | Not Started | Gate B. Needs an Accepted ADR covering Home provisioning, the production lease and the Linux decision. |
 | SID-3: End-to-end acceptance | Not Started | Depends on SID-1 and SID-2. One real Windows Sandbox-on Turn from generation through browser preview/download. Linux acceptance belongs to SID-4. |
-| SID-4: Publish an image on Linux | In Progress | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices. `tsc --noEmit` passes; the focused lifecycle and intake suites pass on Windows and Linux, apart from one pre-existing Linux Sandbox `/tmp` validation failure. Live Linux acceptance Turn and Linux `PATH` parity remain. |
+| SID-4: Publish an image on Linux | In Progress | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). Live Linux acceptance Turn remains; the Linux `PATH` parity it depends on moved to [Host PATH Parity](../host-path-parity/plan.md). |
+
+## Recorded checks (SID-4 delivery)
+
+Run on 2026-12-13 while delivering the SID-4 implementation commit; the Linux
+rows were re-confirmed on the same date when this table was written. The counts
+are each run's output.
+
+| Check | Result |
+| --- | --- |
+| `npx tsc --noEmit` | Passed |
+| `npx vitest run --config vitest.unit.config.ts src/core/session/SessionManager.lifecycle.test.ts src/runtime/RuntimeApp.intake.test.ts` on Windows | 72 passed, 1 skipped (73). The skip is the Linux-only case in `SessionManager.lifecycle.test.ts`. |
+| The same command on Linux (WSL Ubuntu 24.04) | 72 passed, 1 failed (73): the pre-existing `keeps scratch files out of Session files when Sandbox policy permits host temp writes` case, which fails in `resolveSandboxConfig` with `Invalid sandbox configuration: write[0]` and is unchanged by this work. |
+| The same two files on Linux with `-t publish` | 6 passed, 67 skipped: the png and gif publication cases, Sandbox-enabled publication with escaping-path rejection, the unregistered and disabled publisher scenarios, and the Fork reclamation-scan case. |
+| `git diff --check` | Clean |
+
+Live browser acceptance of the sandboxed path remains unverified on both Hosts.
 
 ## Related contracts
 
