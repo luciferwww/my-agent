@@ -36,6 +36,8 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     work = join(root, 'work');
     await mkdir(home);
     await mkdir(work);
+    // Runtime prepares the Session files directory before a Turn; the Exec grant needs it present.
+    await mkdir(join(home, 'work', sessionId, 'files'), { recursive: true });
     await mkdir(join(work, 'private'));
     await writeFile(join(work, 'allowed.txt'), 'SYNTHETIC_ALLOWED');
     await writeFile(join(work, 'wait.cjs'), 'console.log("READY");setInterval(()=>{},1000);');
@@ -80,6 +82,18 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     await rm(output.temporary, { recursive: true, force: true });
     expect(await readFile(join(work, 'generated.txt'), 'utf8')).toBe('SYNTHETIC_GENERATED');
     expect(await readFile(join(work, 'private', 'secret.txt'), 'utf8')).toBe('SYNTHETIC_DENIED');
+  }, 10_000);
+
+  it('adds the Session files directory as a write root for the run', async () => {
+    const files = join(home, 'work', sessionId, 'files');
+    const target = join(files, 'delivered.txt').replaceAll('\\', '/');
+    const result = await createExecTool(home, runner).execute({
+      command: `node -e "require('node:fs').writeFileSync('${target}','SYNTHETIC_SESSION')"`,
+      cwd: work,
+    }, context());
+    expect(result.outcome).toBe('success');
+    expect(result.content).not.toContain('Session files were unavailable');
+    expect(await readFile(join(files, 'delivered.txt'), 'utf8')).toBe('SYNTHETIC_SESSION');
   }, 10_000);
 
   it.skipIf(process.platform !== 'linux')('resolves a command installed in an eligible host PATH directory', async () => {

@@ -1,12 +1,11 @@
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1';
 import { Logger } from '../../../../../platform/logger/index.js';
-import type { CommandRunner, NativeSessionFilesLease, OutputChunk, RunCommandOptions } from '../exec-types.js';
-import { assertDirectoryBinding } from '../../../../../platform/filesystem/directory-binding.js';
+import type { CommandRunner, OutputChunk, RunCommandOptions } from '../exec-types.js';
 import { BOOTSTRAP_FRAME_BYTES, BOOTSTRAP_REQUEST_BYTES, ROOT_VARIABLE, validateCommandEnvironment } from './bootstrap.js';
 import type { SandboxConfig } from './config.js';
 import { canGrantSessionFiles, createFilesystemPlan, filesystemPathKey, type FilesystemPlan } from '../../common/filesystem-plan.js';
@@ -45,6 +44,30 @@ const log = Logger.get('ExecSandbox');
 function contains(root: string, path: string): boolean {
   const target = relative(root, path);
   return !isAbsolute(target) && target !== '..' && !target.startsWith(`..${sep}`);
+}
+
+/**
+ * The Session files write root is granted by path for one launch. It must be the exact
+ * `work/<sessionId>/files` shape under the canonical Agent Home with no link, junction or
+ * other reparse point on any component, so a concurrent rename cannot redirect the grant.
+ */
+async function resolveSessionFilesRoot(
+  canonicalHome: string,
+  sessionId: string,
+): Promise<{ root: string } | { reason: string }> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(sessionId)) {
+    return { reason: 'the Session identifier is not a valid directory name' };
+  }
+  let root = canonicalHome;
+  for (const name of ['work', sessionId, 'files']) {
+    root = join(root, name);
+    const entry = await lstat(root).catch(() => undefined);
+    if (!entry) return { reason: 'the Session files directory is absent' };
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      return { reason: 'the Session files path contains a link or is not a directory' };
+    }
+  }
+  return { root };
 }
 
 function requirePaths(plan: FilesystemPlan, paths: readonly string[]): void {
@@ -218,7 +241,6 @@ function runSandboxCommand(
   let outputWaits: Promise<void>[] = [];
   const streams: Readable[] = [];
   let root: string | undefined;
-  let sessionFilesLease: NativeSessionFilesLease | undefined;
   let released = false;
   let stopReason: 'manual' | 'timeout' | 'abort' | undefined;
   let failure: Error | undefined;
@@ -382,21 +404,15 @@ function runSandboxCommand(
         }
         const userEnvironment = validateCommandEnvironment(options.env);
         let sessionFilesRoot: string | undefined;
-        if (options.acquireSessionFilesLease) {
-          if (process.platform !== 'win32') throw new Error('Native Session files leases require Windows');
-          sessionFilesLease = await options.acquireSessionFilesLease();
+        if (options.sessionFilesSessionId) {
+          const grant = await resolveSessionFilesRoot(canonicalHome, options.sessionFilesSessionId);
           if (stopReason) throw canceled;
-          if (sessionFilesLease) {
-            const { binding } = sessionFilesLease;
-            const parts = relative(canonicalHome, binding.path).split(sep);
-            if (parts.length !== 3 || parts[0] !== 'work' || !parts[1] || parts[1] === '..' || parts[2] !== 'files') {
-              throw new Error('Native Session files lease does not identify a Session files directory');
-            }
-            await assertDirectoryBinding(binding);
-            if (!await canGrantSessionFiles(plan, binding.path)) {
-              throw new Error('Native Session files lease is restricted by Sandbox policy');
-            }
-            if (!readwriteKeys.has(filesystemPathKey(binding.path, plan.platform))) sessionFilesRoot = binding.path;
+          if ('reason' in grant) {
+            options.onSessionFilesWithheld?.(grant.reason);
+          } else if (!await canGrantSessionFiles(plan, grant.root)) {
+            options.onSessionFilesWithheld?.('Sandbox policy restricts the Session files path');
+          } else if (!readwriteKeys.has(filesystemPathKey(grant.root, plan.platform))) {
+            sessionFilesRoot = grant.root;
           }
         }
         root = await mkdtemp(join(temporaryBase, 'my-agent-exec-'));
@@ -479,12 +495,10 @@ function runSandboxCommand(
           for (const stream of streams) stream.destroy();
           await Promise.allSettled(outputWaits);
         }
-        // A failed wait/free leaves the lease and owner in place for shutdown.
+        // A failed wait/free leaves the private root in place for shutdown.
         if (!native || nativeReleased) {
           try {
             native?.dispose();
-            sessionFilesLease?.release();
-            sessionFilesLease = undefined;
             if (root) await rm(root, { recursive: true, force: true });
             released = true;
           } catch {
@@ -515,7 +529,7 @@ function runSandboxCommand(
     started, completion,
     control: {
       sandboxed: true,
-      get released() { return released && !sessionFilesLease; },
+      get released() { return released; },
       async terminate(reason: 'manual' | 'timeout' | 'abort') {
         stop(reason);
         await completion;

@@ -100,6 +100,42 @@ describe('execTool', () => {
     }
   });
 
+  it('requests the Session files grant for a root Chat Turn and reports a withheld grant', async () => {
+    let requested: string | undefined;
+    const runner: CommandRunner = (options) => {
+      requested = options.sessionFilesSessionId;
+      options.onSessionFilesWithheld?.('the Session files directory is absent');
+      return {
+        started: Promise.resolve(1),
+        completion: Promise.resolve({ mode: 'foreground', status: 'completed', output: 'ok', exitCode: 0 }),
+        control: { sandboxed: false, released: true, terminate: async () => {} },
+      };
+    };
+
+    const result = await createExecTool(process.cwd(), runner).execute({ command: 'x' }, TEST_TOOL_CONTEXT);
+
+    expect(requested).toBe(TEST_TOOL_CONTEXT.sessionId);
+    expect(result.content).toBe('Session files were unavailable: the Session files directory is absent.\nok');
+  });
+
+  it('does not request the Session files grant for a delegated Turn', async () => {
+    let requested: string | undefined = 'unset';
+    const runner: CommandRunner = (options) => {
+      requested = options.sessionFilesSessionId;
+      return {
+        started: Promise.resolve(1),
+        completion: Promise.resolve({ mode: 'foreground', status: 'completed', output: 'ok', exitCode: 0 }),
+        control: { sandboxed: false, released: true, terminate: async () => {} },
+      };
+    };
+
+    await createExecTool(process.cwd(), runner).execute(
+      { command: 'x' }, { ...TEST_TOOL_CONTEXT, subagentDepth: 1 },
+    );
+
+    expect(requested).toBeUndefined();
+  });
+
   it('returns stdout for a simple command', async () => {
     const result = await execTool.execute({ command: 'node -e "console.log(\'hello\')"' }, TEST_TOOL_CONTEXT);
     expect(result.outcome).toBe('success');

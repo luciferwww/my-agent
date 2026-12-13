@@ -1,10 +1,9 @@
-import { mkdir, mkdtemp, stat, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, stat, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContainerRequest, PlatformSupport } from '@microsoft/mxc-sdk/v1';
-import { bindDirectory } from '../../../../../platform/filesystem/directory-binding.js';
 import { createFilesystemPlan } from '../../common/filesystem-plan.js';
 import { resolveExecTempDirectory } from '../../common/exec-temp.js';
 import { createMxcCommandRunner } from './mxc-runner.js';
@@ -337,64 +336,98 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     }
   });
 
-  it.skipIf(process.platform !== 'win32').each(['completed', 'dispose failed'] as const)(
-    'projects a leased Session directory and retains the lease until native disposal: %s',
-    async outcome => {
-      const home = await mkdtemp(join(tmpdir(), 'mxc-lease-'));
-      const files = join(home, 'work', 'session', 'files');
-      const test = fixture();
-      let temp: string | undefined;
-      try {
-        await mkdir(files, { recursive: true });
-        const binding = await bindDirectory(files);
-        const release = vi.fn(() => {
-          expect(test.native.dispose).toHaveBeenCalledOnce();
-        });
-        if (outcome === 'dispose failed') {
-          test.native.dispose.mockImplementation(() => { throw new Error('native disposal failed'); });
-        }
-        const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), home, async () => test.sdk);
-        const running = runner({
-          command: 'x', cwd: home, env: {},
-          acquireSessionFilesLease: async () => ({ binding, release }),
-        });
-        await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
-        const writes = test.request()?.filesystem?.readwritePaths;
-        temp = writes?.[0];
-        expect(writes).toContain(await resolveExecTempDirectory());
-        expect(writes?.at(-1)).toBe(binding.path);
-        expect(writes).toHaveLength(3);
-        expect(release).not.toHaveBeenCalled();
-        test.native.standardOutput.write('{"type":"started","pid":123}\n');
-        await running.started;
-        test.finish();
-        expect((await running.completion).status).toBe(outcome === 'completed' ? 'completed' : 'failed');
-        expect(running.control.released).toBe(outcome === 'completed');
-        expect(release).toHaveBeenCalledTimes(outcome === 'completed' ? 1 : 0);
-      } finally {
-        if (temp) await rm(temp, { recursive: true, force: true });
-        await rm(home, { recursive: true, force: true });
-      }
-    },
-  );
-
-  it.skipIf(process.platform !== 'win32')('does not project a lease below a configured read-only ancestor', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'mxc-restricted-lease-'));
+  it('projects the Session files directory for one run only', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mxc-session-files-'));
+    const files = join(home, 'work', 'session', 'files');
+    const test = fixture();
+    let temp: string | undefined;
     try {
-      const files = join(home, 'work', 'session', 'files');
       await mkdir(files, { recursive: true });
-      const binding = await bindDirectory(files);
-      const release = vi.fn();
-      const test = fixture();
-      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true, read: [home] }), home, async () => test.sdk);
-      const running = runner({
-        command: 'x', cwd: home, env: {},
-        acquireSessionFilesLease: async () => ({ binding, release }),
-      });
-      expect(await running.completion).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining('restricted') });
-      expect(test.sdk.spawn).not.toHaveBeenCalled();
-      expect(release).toHaveBeenCalledOnce();
+      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), home, async () => test.sdk);
+      const running = runner({ command: 'x', cwd: home, env: {}, sessionFilesSessionId: 'session' });
+      await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+      const writes = test.request()?.filesystem?.readwritePaths;
+      temp = writes?.[0];
+      expect(writes).toContain(await resolveExecTempDirectory());
+      expect(writes?.at(-1)).toBe(join(await realpath(home), 'work', 'session', 'files'));
+      expect(writes).toHaveLength(3);
+      test.native.standardOutput.write('{"type":"started","pid":123}\n');
+      await running.started;
+      test.finish();
+      expect((await running.completion).status).toBe('completed');
       expect(running.control.released).toBe(true);
+    } finally {
+      if (temp) await rm(temp, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it('runs without the Session files grant when a configured read-only ancestor restricts it', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mxc-restricted-session-files-'));
+    try {
+      await mkdir(join(home, 'work', 'session', 'files'), { recursive: true });
+      const test = fixture();
+      const withheld = vi.fn();
+      const runner = await createMxcCommandRunner(
+        resolveSandboxConfig({ enabled: true, read: [home] }), home, async () => test.sdk,
+      );
+      const running = runner({
+        command: 'x', cwd: home, env: {}, sessionFilesSessionId: 'session', onSessionFilesWithheld: withheld,
+      });
+      await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+      expect(test.request()?.filesystem?.readwritePaths?.some(path => path.endsWith('files'))).toBe(false);
+      expect(withheld).toHaveBeenCalledWith(expect.stringContaining('restricts'));
+      test.native.standardOutput.write('{"type":"started","pid":123}\n');
+      await running.started;
+      test.finish();
+      expect((await running.completion).status).toBe('completed');
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'darwin')('withholds the Session files grant when a component is a link', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mxc-linked-session-files-'));
+    const away = await mkdtemp(join(tmpdir(), 'mxc-linked-target-'));
+    try {
+      await mkdir(join(home, 'work'), { recursive: true });
+      await mkdir(join(away, 'files'), { recursive: true });
+      await symlink(away, join(home, 'work', 'session'), process.platform === 'win32' ? 'junction' : 'dir');
+      const test = fixture();
+      const withheld = vi.fn();
+      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), home, async () => test.sdk);
+      const running = runner({
+        command: 'x', cwd: home, env: {}, sessionFilesSessionId: 'session', onSessionFilesWithheld: withheld,
+      });
+      await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+      expect(test.request()?.filesystem?.readwritePaths?.some(path => path.endsWith('files'))).toBe(false);
+      expect(withheld).toHaveBeenCalledWith(expect.stringContaining('link'));
+      test.native.standardOutput.write('{"type":"started","pid":123}\n');
+      await running.started;
+      test.finish();
+      expect((await running.completion).status).toBe('completed');
+    } finally {
+      await rm(home, { recursive: true, force: true });
+      await rm(away, { recursive: true, force: true });
+    }
+  });
+
+  it('withholds the Session files grant when the directory is absent', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mxc-missing-session-files-'));
+    try {
+      const test = fixture();
+      const withheld = vi.fn();
+      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), home, async () => test.sdk);
+      const running = runner({
+        command: 'x', cwd: home, env: {}, sessionFilesSessionId: 'session', onSessionFilesWithheld: withheld,
+      });
+      await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+      expect(test.request()?.filesystem?.readwritePaths?.some(path => path.endsWith('files'))).toBe(false);
+      expect(withheld).toHaveBeenCalledWith(expect.stringContaining('absent'));
+      test.native.standardOutput.write('{"type":"started","pid":123}\n');
+      await running.started;
+      test.finish();
+      expect((await running.completion).status).toBe('completed');
     } finally {
       await rm(home, { recursive: true, force: true });
     }

@@ -129,5 +129,6 @@
 - Acceptance is design acceptance. The owner accepted the revision and it was applied to the authority document on 2026-12-13 before implementation.
 - The Exec projection sentence changed with it, because [ADR-031](../../../decisions/adr-031-shared-sandbox-filesystem-plan.md) made the plan the only authored model; [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) records that amendment in its own front matter.
 - The live Turns that qualify the delivered grant remain with [the plan](plan.md), item SID-2, and do not gate this revision.
+- Delivery evidence on 2026-12-13, recorded in [the plan](plan.md#recorded-checks-sid-2-delivery): the focused unit and real-sandbox integration cases, and one live Turn on each Host with an empty `write` list that wrote into and read back `work/<sessionId>/files`.
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).

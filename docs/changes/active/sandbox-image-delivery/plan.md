@@ -1,6 +1,6 @@
 # Sandbox Image Delivery
 
-> Status: Accepted; SID-1, SID-3 and SID-4 completed, SID-2 in delivery (ADR-036 Accepted)
+> Status: Accepted; SID-1, SID-2, SID-3 and SID-4 completed
 > Type: Architecture Slice
 > Origin: remaining gates recorded by [Session Work Files](../../archive/session-work-files/plan.md)
 > Owner: Project owner
@@ -110,7 +110,7 @@ Per [Development Workflow](../../../governance/development-workflow.md), each
 item needs its own readiness. SID-1 is ready and delivered; SID-4 is ready, with
 its ADR amendment and specification revision accepted on 2026-12-13, and its
 delivery is in progress; SID-2 is ready, with its ADR and specification revision
-accepted on 2026-12-13.
+accepted on 2026-12-13 and its delivery completed on the same date.
 
 | Readiness check | SID-1 | SID-4 | SID-2 |
 | --- | --- | --- | --- |
@@ -126,9 +126,47 @@ accepted on 2026-12-13.
 | Item | State | Outcome and gate |
 | --- | --- | --- |
 | SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
-| SID-2: Deliver the `exec` Session grant boundary | In Progress | Gate B. [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) is **Accepted** and revision 4 of [Sandbox Execution](../../../specifications/sandbox-execution.md) is accepted: one additive write root for the owning Session `files` on both Hosts through one new per-run input, validated at grant time and withheld when validation fails. Implementation authorized; live Turns on each Host remain. |
+| SID-2: Deliver the `exec` Session grant boundary | Completed | Gate B. [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) is **Accepted** and revision 4 of [Sandbox Execution](../../../specifications/sandbox-execution.md) is accepted: one additive write root for the owning Session `files` on both Hosts through one new per-run input, validated at grant time and withheld when validation fails. Implemented and recorded [below](#recorded-checks-sid-2-delivery), including one live Turn on each Host with no configured `write` grant. |
 | SID-3: End-to-end acceptance | Completed | One real Windows Turn with Sandbox on, run on 2026-12-13 through the WebSocket client: `exec` generated the PNG, `publish_image` published it, Chrome previewed the artifact and its native download was byte-identical. Recorded [below](#live-windows-acceptance-turn-sid-3). The Turn reached the Session work directory through a configured `write` grant, because `exec` still has no per-run Session grant, so this satisfies the acceptance step without qualifying Gate B; the dependency on SID-2 is therefore narrowed to the automatic grant. |
 | SID-4: Publish an image on Linux | Completed | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). The live Linux acceptance Turn completed on 2026-12-13 and is recorded [below](#live-linux-acceptance-turn-sid-4); the Linux `PATH` parity it depends on moved to [Host PATH Parity](../../archive/host-path-parity/plan.md). |
+
+## Recorded checks (SID-2 delivery)
+
+Run on 2026-12-13 while delivering the SID-2 implementation. Counts are each
+run's output.
+
+| Check | Result |
+| --- | --- |
+| `npm run lint` on Windows | Passed, including the workspace type checks |
+| `npx vitest run --config vitest.unit.config.ts src/builtins/tools/environment` on Windows | 130 passed, 10 skipped (140) |
+| `npx vitest run --config vitest.integration.config.ts src/builtins/tools/environment/process/sandbox` on Windows | 9 passed, 5 skipped (14) against the real MXC sandbox |
+| The same integration file on Linux (WSL Ubuntu 24.04, `bubblewrap`) with `-t 'Session files'` | 1 passed, 14 skipped |
+| `git diff --check` | Clean |
+
+The focused cases are the projection of `work/<sessionId>/files` for one launch,
+withholding when a configured read-only ancestor restricts it, when a component
+is a link or junction, and when the directory is absent; the `exec` cases show a
+root Chat Turn requesting the root and a delegated Turn not requesting it; and
+the integration case writes from inside the sandbox into the Session files
+directory on both Hosts.
+
+### Live Session files grant Turns (SID-2)
+
+Each Turn ran the compiled Host on its Host with the built-in provider on
+`http://127.0.0.1:4011/v1` (`deepseek-v4.1-flash`,
+`openai-chat-completions`) and
+`agents.sandbox = { enabled: true, network: 'none', read: [], write: [], deny: [] }`.
+An empty `write` list means the only way an `exec` command could reach the
+Session directory was the per-run grant.
+
+| Check | Windows | Linux |
+| --- | --- | --- |
+| Channel | WebSocket client on a loopback port | The same driver inside WSL Ubuntu 24.04 |
+| First `exec` | `cwd` = `work/<sessionId>/files`, `node -e "…writeFileSync('sid2-live.txt','sid2-ok')"` returned success | Same command, same result |
+| Second `exec` | Read the file back and printed `sid2-ok` | Same |
+| Host view | `work/<sessionId>/files/sid2-live.txt` contained `sid2-ok` | Same |
+| Approval | Both calls took Manual Exec approval and were allowed | Same |
+| Not exercised | A live Turn that hits the withheld path; the unit and integration cases above cover it | Same |
 
 ## Recorded checks (SID-4 delivery)
 

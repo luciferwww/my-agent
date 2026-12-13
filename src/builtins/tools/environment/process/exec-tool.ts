@@ -1,6 +1,6 @@
 import { resolve as resolvePath } from 'node:path';
 
-import type { Tool } from '../../../../core/tools/types.js';
+import type { Tool, ToolExecutionContext, ToolExecutionOutput } from '../../../../core/tools/types.js';
 import type { ExecAuthorizationOperation } from '../../../../core/tools/operation-authorization.js';
 import type {
   NormalizedExecRequest,
@@ -163,6 +163,7 @@ function startManagedCommand(
   visibility: ProcessRecord['visibility'],
   sessionId: string,
   reportActivity: () => void,
+  sessionFiles: { sessionId?: string; onWithheld: (reason: string) => void },
   signal?: AbortSignal,
   runner: CommandRunner = runCommand,
 ) {
@@ -177,6 +178,8 @@ function startManagedCommand(
     timeoutMs: request.timeoutMs,
     detached: process.platform !== 'win32',
     signal,
+    sessionFilesSessionId: sessionFiles.sessionId,
+    onSessionFilesWithheld: sessionFiles.onWithheld,
     onStdout: (chunk) => {
       reportActivity();
       processRegistry.appendOutput(runId, chunk);
@@ -217,6 +220,15 @@ function formatBackgroundStarted(runId: string, yielded: boolean): string {
     : `Process started in background.\nrunId: ${runId}\nUse the process tool to check status, read logs, or kill it.`;
 }
 
+function withSessionFilesNotice(
+  result: ToolExecutionOutput,
+  withheld: string | undefined,
+): ToolExecutionOutput {
+  if (!withheld) return result;
+  const note = `Session files were unavailable: ${withheld}.`;
+  return { ...result, content: result.content ? `${note}\n${result.content}` : note };
+}
+
 export function createExecTool(agentHome: string, runner: CommandRunner = runCommand): Tool {
   return {
   name: 'exec',
@@ -253,6 +265,20 @@ export function createExecTool(agentHome: string, runner: CommandRunner = runCom
     required: ['command'],
   },
   execute: async (params, context) => {
+    let withheld: string | undefined;
+    const result = await runExec(params, context, agentHome, (reason) => { withheld ??= reason; }, runner);
+    return withSessionFilesNotice(result, withheld);
+  },
+  };
+}
+
+async function runExec(
+  params: Readonly<Record<string, unknown>>,
+  context: ToolExecutionContext,
+  agentHome: string,
+  onSessionFilesWithheld: (reason: string) => void,
+  runner: CommandRunner,
+): Promise<ToolExecutionOutput> {
     const normalized = normalizeExecRequest(params, agentHome);
     if ('error' in normalized) {
       return {
@@ -265,6 +291,12 @@ export function createExecTool(agentHome: string, runner: CommandRunner = runCom
     await context.authorize({ operations: [toExecAuthorizationOperation(request)] });
     if (context.signal.aborted) return { outcome: 'failed', content: 'Process aborted before startup' };
 
+    // The Session files write root applies to root Chat Turns only; delegated Turns keep baseline policy.
+    const sessionFiles = {
+      sessionId: context.subagentDepth === 0 ? context.sessionId : undefined,
+      onWithheld: onSessionFilesWithheld,
+    };
+
     if (request.mode === 'foreground') {
       // The pure foreground path bypasses the registry and behaves like a synchronous command run.
       const running = runner({
@@ -273,6 +305,8 @@ export function createExecTool(agentHome: string, runner: CommandRunner = runCom
         env: request.env,
         timeoutMs: request.timeoutMs,
         signal: context.signal,
+        sessionFilesSessionId: sessionFiles.sessionId,
+        onSessionFilesWithheld: sessionFiles.onWithheld,
         onStdout: context.reportActivity,
         onStderr: context.reportActivity,
       });
@@ -317,6 +351,7 @@ export function createExecTool(agentHome: string, runner: CommandRunner = runCom
         visibility,
         context.sessionId,
         context.reportActivity,
+        sessionFiles,
         handoffController.signal,
         runner,
       );
@@ -405,6 +440,4 @@ export function createExecTool(agentHome: string, runner: CommandRunner = runCom
       outcome: 'success',
       content: formatBackgroundStarted(runId, true),
     };
-  },
-  };
 }

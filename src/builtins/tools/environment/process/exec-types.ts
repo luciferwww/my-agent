@@ -143,7 +143,10 @@ export interface RunCommandOptions {
   timeoutMs?: number;
   detached?: boolean;
   signal?: AbortSignal;
-  acquireSessionFilesLease?: () => Promise<NativeSessionFilesLease | undefined>;
+  /** Session whose `work/<sessionId>/files` the sandbox may add as one write root for this run. */
+  sessionFilesSessionId?: string;
+  /** Reports why a requested Session files grant was not projected; the command still runs. */
+  onSessionFilesWithheld?: (reason: string) => void;
   onStdout?: (chunk: OutputChunk) => void;
   onStderr?: (chunk: OutputChunk) => void;
   onSpawn?: (pid: number) => void;
@@ -153,11 +156,6 @@ export interface RunCommandOptions {
     signal?: string | null;
     errorMessage?: string;
   }) => void;
-}
-
-export interface NativeSessionFilesLease {
-  readonly binding: DirectoryBinding;
-  release(): void;
 }
 
 export interface RunningCommand {
@@ -173,4 +171,3 @@ export interface CommandControl {
 }
 
 export type CommandRunner = (options: RunCommandOptions) => RunningCommand;
-import type { DirectoryBinding } from '../../../../platform/filesystem/directory-binding.js';
