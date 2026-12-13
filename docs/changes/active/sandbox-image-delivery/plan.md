@@ -1,6 +1,6 @@
 # Sandbox Image Delivery
 
-> Status: Accepted; SID-1 completed, SID-4 completed, SID-2 awaiting design
+> Status: Accepted; SID-1, SID-3 and SID-4 completed, SID-2 awaiting design
 > Type: Architecture Slice
 > Origin: remaining gates recorded by [Session Work Files](../../archive/session-work-files/plan.md)
 > Owner: Project owner
@@ -81,10 +81,14 @@ in the ADR for this gate.
 
 ## Acceptance step
 
-After both gates pass, run one real Windows prompt through Sandbox-on generation,
-Session storage, publication, and browser preview/download. Pillow availability is
-not yet verified and belongs to this step. The Linux acceptance Turn belonged to
-SID-4 and ran on 2026-12-13 after [Host PATH Parity](../../archive/host-path-parity/plan.md),
+The Windows Turn ran on 2026-12-13 with Sandbox on and is recorded
+[below](#live-windows-acceptance-turn-sid-3): generation, Session storage,
+publication, Chrome preview and a byte-identical native download. It used the
+Node runtime that Sandboxed `exec` already has on `PATH` instead of Pillow, so
+Pillow availability is no longer needed by this step. The Turn wrote into the
+Session work directory through a configured `write` grant; it does not depend on
+the per-run Session grant that Gate B would add. The Linux acceptance Turn
+belonged to SID-4 and ran on 2026-12-13 after [Host PATH Parity](../../archive/host-path-parity/plan.md),
 because a realistic acceptance command depends on that parity; it is recorded
 [below](#live-linux-acceptance-turn-sid-4) with the CLI channel instead of a browser.
 
@@ -119,7 +123,7 @@ delivery is in progress; SID-2 is not ready.
 | --- | --- | --- |
 | SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
 | SID-2: Deliver the `exec` Session grant boundary | Not Started | Gate B. Needs an Accepted ADR covering Home provisioning, the production lease and the Linux decision. |
-| SID-3: End-to-end acceptance | Not Started | Depends on SID-1 and SID-2. One real Windows Sandbox-on Turn from generation through browser preview/download. Linux acceptance belongs to SID-4. |
+| SID-3: End-to-end acceptance | Completed | One real Windows Turn with Sandbox on, run on 2026-12-13 through the WebSocket client: `exec` generated the PNG, `publish_image` published it, Chrome previewed the artifact and its native download was byte-identical. Recorded [below](#live-windows-acceptance-turn-sid-3). The Turn reached the Session work directory through a configured `write` grant, because `exec` still has no per-run Session grant, so this satisfies the acceptance step without qualifying Gate B; the dependency on SID-2 is therefore narrowed to the automatic grant, and SID-2 remains Not Started. |
 | SID-4: Publish an image on Linux | Completed | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). The live Linux acceptance Turn completed on 2026-12-13 and is recorded [below](#live-linux-acceptance-turn-sid-4); the Linux `PATH` parity it depends on moved to [Host PATH Parity](../../archive/host-path-parity/plan.md). |
 
 ## Recorded checks (SID-4 delivery)
@@ -165,6 +169,25 @@ reads.
 The same probe showed that `exec` can read `/etc/shadow` as the runtime user.
 That is the OS baseline access the sandbox already reports rather than something
 this Change introduced.
+
+## Live Windows acceptance Turn (SID-3)
+
+Run on 2026-12-13 on Windows with the compiled host, the built-in provider on
+`http://127.0.0.1:4011/v1` (`deepseek-v4.1-flash`, `openai-chat-completions`) and
+the WebSocket client on `127.0.0.1:8787`. The agent home started with
+`agents.sandbox = { enabled: true, network: 'none', read: [], write:
+["<agent home>/work"], deny: [] }`.
+
+| Check | Result |
+| --- | --- |
+| Sandbox environment | `exec` saw `TEMP=<host temp>\my-agent-tmp`, the shared Exec temporary directory of [ADR-033](../../../decisions/adr-033-exec-shared-temporary-directory.md), and resolved `node` on `PATH` to the Runtime Node directory |
+| Generation | `exec` wrote `accept.png` into `work/<sessionId>/files/` in 70 bytes using that Node runtime; no Pillow was needed |
+| Publication | `publish_image` with the relative path `accept.png` returned `Published image: "accept.png"` after Manual approval, and the Session record carries `image_attachment`, `image/png`, 70 bytes, 1×1 |
+| Client rendering | The WebSocket client listed the Session, expanded the publication, and its preview loaded the artifact at 1×1 |
+| Chrome | Chrome decoded the preview (`naturalWidth`/`naturalHeight` 1×1) and its native download of the artifact produced 70 bytes with the PNG signature |
+| Byte identity | The work file, the committed attachment and the Chrome download are the same 70 bytes |
+| Not exercised | Sandboxed preview and download on Linux, which no Turn has covered |
+
 
 ## Related contracts
 

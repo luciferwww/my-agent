@@ -1,11 +1,12 @@
 # Specification Revision: Sandboxed image publication
 
-> Status: Accepted; revisions 1 and 2 applied to `docs/specifications/attachments-support.md` on 2026-12-13
+> Status: Accepted; revisions 1, 2 and 3 applied to `docs/specifications/attachments-support.md` on 2026-12-13
 > Type: Contract revision for a Stable Specification
 > Applies to: `docs/specifications/attachments-support.md`
 > Related decision: [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md)
-> Related Plan: [plan.md](plan.md), items SID-1 and SID-4
+> Related Plan: [plan.md](plan.md), items SID-1, SID-3 and SID-4
 > Revision 2: Linux availability, accepted by the owner on 2026-12-13 and applied to the authority document on 2026-12-13 during the SID-4 delivery.
+> Revision 3: validation scope after the two live Turns, accepted by the owner and applied to the authority document on 2026-12-13 during the SID-3 delivery.
 
 ## 1. `attachments-support.md` — Published image Artifacts, availability
 
@@ -83,5 +84,22 @@
 - Documentation diagnostics, link checks and `git diff --check`.
 - Acceptance is design acceptance. The revision was applied to `docs/specifications/attachments-support.md` during delivery of SID-4, after those tests passed, and its validation sentence records the executed evidence, exactly as revision 1 was handled.
 - Live browser acceptance of the sandboxed path remains with the plan items and does not gate this revision.
+
+## 5. `attachments-support.md` — Validation scope (revision 3)
+
+### Previous
+
+> Live upload visual input and history replay were verified using a synthetic PNG on the configured `gpt-6.1-sol` OpenAI Responses route. Live JPEG and other Provider routes were not verified for upload replay. The Windows publishing tool was verified with still PNG and animated GIF work files using a fixture model, with Sandbox disabled. Chrome decoded the published PNG and saved a byte-identical copy via native download. Sandbox-enabled publication was verified by contract tests on Windows and Linux for an allowed Session work file with a byte-identical round trip, deny precedence with no committed artifact, and rejection of absolute and escaping paths, and the reader boundaries — a link at an intermediate or final component, a second link, and the byte limit — were verified by the Session lifecycle matrix on both Hosts, with Linux also refusing a symbolic link and a second link as the source. Live browser acceptance of the sandboxed path is not yet verified on either Host.
+
+### Proposed
+
+> Live upload visual input and history replay were verified using a synthetic PNG on the configured `gpt-6.1-sol` OpenAI Responses route. Live JPEG and other Provider routes were not verified for upload replay. The Windows publishing tool was verified with still PNG and animated GIF work files using a fixture model, with Sandbox disabled. Chrome decoded the published PNG and saved a byte-identical copy via native download. Sandbox-enabled publication was verified by contract tests on Windows and Linux for an allowed Session work file with a byte-identical round trip, deny precedence with no committed artifact, and rejection of absolute and escaping paths, and the reader boundaries — a link at an intermediate or final component, a second link, and the byte limit — were verified by the Session lifecycle matrix on both Hosts, with Linux also refusing a symbolic link and a second link as the source. Sandbox-enabled publication was also verified by one live Turn on each Host: on Linux a Turn through the CLI channel generated a PNG in the Session work directory and published it with a byte-identical committed artifact, and on Windows a Turn through the WebSocket client did the same while Chrome decoded the published image and saved a byte-identical copy through its native download. Both live Turns reached the Session work directory through a configured `write` grant, because `exec` still has no per-run Session grant under Sandbox. A Linux browser preview and download of the sandboxed path is not yet verified.
+
+## Validation for revision 3
+
+- The two live Turns recorded in [the plan](plan.md#live-windows-acceptance-turn-sid-3) and
+  [the SID-4 record](plan.md#live-linux-acceptance-turn-sid-4).
+- Acceptance is design acceptance. The owner accepted the revision and it was applied to the
+  authority document on 2026-12-13 during the SID-3 delivery.
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).

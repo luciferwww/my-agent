@@ -2,7 +2,7 @@
 
 > Status: Stable Authority
 > Contract status: Implemented and Validated
-> Verified: 2026-12-13 (see validation scope below)
+> Verified: 2026-12-13 (see validation scope below; revision 3 applied the two live Turns the same day)
 > Authority: Image uploads, published image Artifacts, and their storage, presentation, and model projection
 
 ## Scope
@@ -48,7 +48,7 @@ type InboundContentBlock =
 
 ## Validation scope
 
-Live upload visual input and history replay were verified using a synthetic PNG on the configured `gpt-6.1-sol` OpenAI Responses route. Live JPEG and other Provider routes were not verified for upload replay. The Windows publishing tool was verified with still PNG and animated GIF work files using a fixture model, with Sandbox disabled. Chrome decoded the published PNG and saved a byte-identical copy via native download. Sandbox-enabled publication was verified by contract tests on Windows and Linux for an allowed Session work file with a byte-identical round trip, deny precedence with no committed artifact, and rejection of absolute and escaping paths, and the reader boundaries — a link at an intermediate or final component, a second link, and the byte limit — were verified by the Session lifecycle matrix on both Hosts, with Linux also refusing a symbolic link and a second link as the source. Live browser acceptance of the sandboxed path is not yet verified on either Host.
+Live upload visual input and history replay were verified using a synthetic PNG on the configured `gpt-6.1-sol` OpenAI Responses route. Live JPEG and other Provider routes were not verified for upload replay. The Windows publishing tool was verified with still PNG and animated GIF work files using a fixture model, with Sandbox disabled. Chrome decoded the published PNG and saved a byte-identical copy via native download. Sandbox-enabled publication was verified by contract tests on Windows and Linux for an allowed Session work file with a byte-identical round trip, deny precedence with no committed artifact, and rejection of absolute and escaping paths, and the reader boundaries — a link at an intermediate or final component, a second link, and the byte limit — were verified by the Session lifecycle matrix on both Hosts, with Linux also refusing a symbolic link and a second link as the source. Sandbox-enabled publication was also verified by one live Turn on each Host: on Linux a Turn through the CLI channel generated a PNG in the Session work directory and published it with a byte-identical committed artifact, and on Windows a Turn through the WebSocket client did the same while Chrome decoded the published image and saved a byte-identical copy through its native download. Both live Turns reached the Session work directory through a configured `write` grant, because `exec` still has no per-run Session grant under Sandbox. A Linux browser preview and download of the sandboxed path is not yet verified.
 
 ## Related authority
 
