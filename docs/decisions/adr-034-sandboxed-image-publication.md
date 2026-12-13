@@ -1,13 +1,13 @@
 # ADR-034: Sandboxed image publication from the owning Session
 
-> Status: Accepted; implemented and validated for recorded Windows checks; Amendment 1 accepted, not implemented
+> Status: Accepted; implemented and validated for recorded Windows and Linux contract checks; Amendment 1 accepted and implemented
 > Decision date: 2026-12-13
 > Owner: Project owner
 > Acceptance: The owner accepted this decision and its specification revision on 2026-12-13 before implementation, with the Revision triggers below as the reopening condition.
 > Related Plan: [Sandbox Image Delivery](../changes/active/sandbox-image-delivery/plan.md), items SID-1 and SID-4
 > Specifications: [Attachments Support](../specifications/attachments-support.md#published-image-artifacts)
 > Supersedes: none. Amends the "Windows with sandboxing disabled" scope in the Published image Artifacts contract.
-> Amendment 1: Linux confined read, accepted by the owner on 2026-12-13. It replaces the opening sentence and the Host- and path-related clauses of the Decision and the Windows-only consequence, and qualifies the Host and relative-path revision triggers; it is accepted as design and not yet implemented.
+> Amendment 1: Linux confined read, accepted by the owner on 2026-12-13 and implemented during SID-4. It replaces the opening sentence and the Host- and path-related clauses of the Decision and the Windows-only consequence, and qualifies the Host and relative-path revision triggers.
 
 ## Context
 
@@ -86,7 +86,7 @@ Turns whether or not Sandbox is enabled, and keep the existing admission.
   attached to the directory it was created for.
 - Which bytes may leave the Session is decided by the confined read: a fixed drive
   anchor and no reparse traversal on Windows, a root anchor and no symbolic-link
-  traversal on Linux, and on both a regular file, a single link and a byte limit.
+  traversal on a POSIX Host, and on both a regular file, a single link and a byte limit.
   The bytes actually read are the bytes that are validated and committed.
 - Approval and the declared operations are unchanged, and the relative-path rules
   are unchanged apart from the Host-specific shape rule in
@@ -117,7 +117,12 @@ Turns whether or not Sandbox is enabled, and keep the existing admission.
 - `deny` is a path rule, so renaming a file out of a denied subtree escapes that
   rule. This is existing semantics for every host file operation, not a new
   exemption created here.
-- Publication is limited to Windows and Linux. Other Hosts stay unregistered.
+- Publication is registered where the Host prepares its Session work directory and
+  supplies a confined read primitive, which is Windows and Linux today. Availability
+  follows that capability rather than a Host name: the read dispatch holds no platform
+  allowlist, so another POSIX Host reaches the same walk and its own native capability
+  decides, and a Host without one fails with that explicit native error rather than a
+  rejected platform name. Only Linux has been verified beyond Windows.
 - The declared read is checked only when a `FilesystemPlan` exists. With
   Sandbox enabled it always does; when the Session files grant cannot be added,
   the read is evaluated against the plan without it and fails as
@@ -127,25 +132,35 @@ Turns whether or not Sandbox is enabled, and keep the existing admission.
 
 ## Amendment 1: Linux confined read
 
-> Accepted by the owner on 2026-12-13 as design acceptance, before implementation.
-> The clauses it replaces already carry the accepted text; the contract tests below
-> are executed during delivery of item SID-4.
+> Accepted by the owner on 2026-12-13 as design acceptance, before implementation,
+> and implemented during delivery of item SID-4. The clauses it replaces already
+> carry the accepted text; the contract tests below were executed on both Hosts
+> while delivering that item.
 
 ### Decision
 
-- Register the built-in `publish_image` on Linux for the same eligible root Chat
-  Turns, with or without Sandbox. Every clause the Decision fixes for Windows
-  applies unchanged on Linux: the declared `read` and its preflight against the
-  Turn's effective `FilesystemPlan`, configured deny staying final, a
-  pathname-level admission with no file-identity comparison, unchanged approval
-  rules, a relative-path shape rule that becomes Host-specific as described below,
-  denied delegated Turns, and no publication without a prepared work directory.
+- Register the built-in `publish_image` on Linux, the POSIX Host that prepares
+  Session files today, for the same eligible root Chat Turns, with or without
+  Sandbox. Every clause the Decision fixes for Windows applies unchanged there: the
+  declared `read` and its preflight against the Turn's effective `FilesystemPlan`,
+  configured deny staying final, a pathname-level admission with no file-identity
+  comparison, unchanged approval rules, a relative-path shape rule that becomes
+  Host-specific as described below, denied delegated Turns, and no publication
+  without a prepared work directory.
+- Nothing in the read path tests a Host name. The dispatch selects the Windows reader
+  only for `win32` and otherwise uses the POSIX walk, whose C-library load is the
+  capability probe: the first loadable name from `libc.so.6`, `libc.so` and
+  `libSystem.B.dylib` is used, and when none loads the reader reports that explicit
+  error instead of rejecting a platform name. Only Linux has been verified, so another
+  POSIX Host is neither claimed nor warned about separately. Registration stays with the
+  Session files capability above, because a prepared work directory is what the tool
+  actually reads.
 - The Host differences are the read primitive and the relative-path shape rule;
   everything else is shared. Today `readWindowsConfinedFile` has one production
   caller, `SessionManager.readSessionWorkFile`. That call site becomes a dispatch
   to `readConfinedFile(directory, relativePath, maxBytes, signal)`: the Windows
-  reader and a new Linux reader are its two implementations, and the per-Host
-  guard plus the `maxBytes` validation move into that dispatcher. This is the
+  reader and a new POSIX reader are its two implementations, the Windows Host guard
+  is deleted, and the `maxBytes` validation moves into that dispatcher. This is the
   first two-implementation port in `src/platform/filesystem`, whose only other
   file keeps an inline `process.platform` branch; elsewhere platform differences
   stay inline.
@@ -156,18 +171,18 @@ Turns whether or not Sandbox is enabled, and keep the existing admission.
   places rather than being factored into one helper, and the byte-limit check stays
   where it already is, inside the read primitive.
 - The relative-path rules become Host-specific, following the filesystem each Host
-  actually has. Components are split on `/` on Linux and on `\` or `/` on Windows.
-  On both Hosts an empty component, a component that is exactly `.` or `..`, and a
+  actually has. Components are split on `/` on a POSIX Host and on `\` or `/` on
+  Windows. On both an empty component, a component that is exactly `.` or `..`, and a
   NUL byte are rejected; these three rules are stated explicitly because they are
   what rejects an absolute path, a traversal and an unrepresentable name. Windows
   additionally rejects a trailing dot or space, and the reserved characters
-  `< > : " | ? *` together with U+0000–001F. Linux rejects nothing further, so a
+  `< > : " | ? *` together with U+0000–001F. A POSIX Host rejects nothing further, so a
   name that is legal there — one containing `\`, `<`, `:` or ending in a dot, for
   example — is publishable, while the same name is refused on Windows or denotes a
   different path there. A backslash is therefore an ordinary filename character on
-  Linux and a separator on Windows, and the split is duplicated in every copy of
+  a POSIX Host and a separator on Windows, and the split is duplicated in every copy of
   the rule as described above.
-- The Linux reader opens `/` as its anchor and walks every component of the
+- The POSIX reader opens `/` as its anchor and walks every component of the
   Session files directory and of the requested relative path, one `openat` per
   component, with `O_NOFOLLOW` on each: intermediate components are opened as
   directories, the final one as a read-only file, all close-on-exec. The
@@ -181,11 +196,11 @@ Turns whether or not Sandbox is enabled, and keep the existing admission.
   (`realpath === resolve(path)`) that exists only when a `FilesystemPlan` exists,
   so it is absent with Sandbox off; it is not what makes the read confined, and it
   does not pin the directory for the later open. A directory reached through a link
-  is rejected on both Hosts for the same reason — Windows refuses it as a reparse
-  point, Linux refuses the link on the walk — and no `realpath` is inserted to make
+  is rejected on both for the same reason — Windows refuses it as a reparse
+  point, a POSIX Host refuses the link on the walk — and no `realpath` is inserted to make
   such a directory readable.
 - Every `openat` failure is one rejection carrying the `Confined source open
-  rejected` prefix the Windows reader uses. Linux cannot reproduce that message's
+  rejected` prefix the Windows reader uses. A POSIX Host cannot reproduce that message's
   `(NTSTATUS 0x…)` suffix, so the prefix is what stays shared. No errno is read
   and no failure is classified: where a link sits in the path, and which errno a
   kernel returns for it, must not change the user-visible outcome, so the reader
@@ -217,19 +232,19 @@ Turns whether or not Sandbox is enabled, and keep the existing admission.
 ### What this amendment does not claim
 
 - Mount crossings inside the Session files directory are not detected, exactly as
-  on Windows. Each reader claims only its own Host's guarantee — no reparse
-  traversal on Windows, no symbolic-link traversal on Linux — plus a regular file
+  on Windows. Each reader claims only its own guarantee — no reparse
+  traversal on Windows, no symbolic-link traversal on a POSIX Host — plus a regular file
   with one link and a bounded read.
 - The admission is not object-bound on either Host, so a replacement between
   admission and read stays possible inside the same directory.
-- No fixed-volume boundary is asserted on Linux. There is no equivalent of the
+- No fixed-volume boundary is asserted on a POSIX Host. There is no equivalent of the
   Windows drive check and none is invented.
 
 ### Implementation surface
 
-- `runtime-builder.ts`: the registration condition becomes Windows or Linux. The
-  tool, its policy deny for delegated Turns and its approval behavior do not
-  change.
+- `runtime-builder.ts`: the registration condition adds Linux to the existing
+  Session files capability check. The tool, its policy deny for delegated Turns and
+  its approval behavior do not change.
 - `SessionManager.readSessionWorkFile`: one call becomes the port dispatch.
 - `publish-image.ts`: the relative-path shape rule selects its separators, its
   reserved-character set and its trailing-dot rule from the Host, and the tool's
@@ -237,12 +252,20 @@ Turns whether or not Sandbox is enabled, and keep the existing admission.
   the change that sits above the port.
 - `windows-confined-read.ts`: keeps the Windows body — the drive anchor,
   `win32.parse`, the drive-type check and its own two-separator `confinedName` all
-  stay there — while its host guard and `maxBytes` validation move to the
-  dispatcher. Moving the limit check above the guard also means an unsupported Host
-  with an invalid limit reports `Invalid confined source byte limit.` rather than
-  the Host error.
-- `linux-confined-read.ts`: new, the walk described above, with a local copy of the
-  shape rule that splits on `/` only.
+  stay there — while its Host guard is deleted and its `maxBytes` validation moves to
+  the dispatcher. Validating the limit before dispatch also means an invalid limit
+  reports `Invalid confined source byte limit.` on every Host.
+- `posix-confined-read.ts`: new, the walk described above, with a local copy of the
+  shape rule that splits on `/` only and a C-library load that is a capability probe
+  rather than a Host allowlist.
+- Tests: the Windows-only publisher scenarios in `RuntimeApp.intake.test.ts` and
+  the reader-boundary cases in `SessionManager.lifecycle.test.ts` become matrices
+  that run on both Hosts. Each Host needs its own fixtures, and the existing Windows
+  samples stop testing what they name on Linux: `..\fixture.bin` there is one
+  ordinary component, and `/abs.png` is rejected by the empty-component rule rather
+  than by an absoluteness check. `RuntimeApp` already admits Linux when it decides
+  whether to prepare Session files, and the system prompt section has no platform
+  condition, so neither needs a change.
 - Tests: the Windows-only publisher scenarios in `RuntimeApp.intake.test.ts` and
   the reader-boundary cases in `SessionManager.lifecycle.test.ts` become matrices
   that run on both Hosts. Each Host needs its own fixtures, and the existing Windows
@@ -264,6 +287,8 @@ accepting this amendment is design acceptance and does not wait for them.
   shape the two Hosts judge differently — a name containing `\` publishes as one
   ordinary component on Linux while Windows reads it as a separated path.
 - The existing Windows Session lifecycle cases keep passing unchanged.
+- The dispatch has no platform rejection path, so the only Host-level failure to
+  observe is the explicit error raised when no candidate C library loads.
 - `tsc --noEmit` and `git diff --check`.
 - Live Linux acceptance stays a separate delivery item and does not gate
   acceptance of this amendment.
@@ -286,7 +311,9 @@ implementation changes again.
   Fork that does not own the prepared work directory.
 - Approval, the declared operations, or the relative-path rules change for
   publication, apart from the Host-specific shape rule this decision now includes.
-- A Host other than Windows or Linux starts registering `publish_image`.
+- Registration starts depending on a Host name rather than on the Session files
+  capability, or a Host other than Windows or Linux starts registering
+  `publish_image`.
 - The Windows confined reader gains a documented identity check that the
   admission could reuse. The "no identity comparison" clause must then be
   re-evaluated on its merits instead of being kept by inertia.

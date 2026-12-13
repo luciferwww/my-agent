@@ -39,7 +39,7 @@ This directory contains durable architectural decisions. It does not own current
 | [ADR-031](adr-031-shared-sandbox-filesystem-plan.md) | Accepted; implemented and validated for recorded Windows checks | One `FilesystemPlan` for host file tools and sandboxed Exec, with a bridge and Exec projection |
 | [ADR-032](adr-032-immutable-image-attachments.md) | Accepted; Stage 1 delivered and validated within the recorded scope | Immutable attachment snapshots, separate from Session work files |
 | [ADR-033](adr-033-exec-shared-temporary-directory.md) | Accepted; implemented and validated for recorded Windows/Linux checks plus an interactive Agent check | Host-visible shared `exec-temp` directory replacing the per-Exec private temporary directory |
-| [ADR-034](adr-034-sandboxed-image-publication.md) | Accepted; implemented and validated for recorded Windows checks | Windows `publish_image` with Sandbox enabled: pathname-level admission with final deny, confined read as the byte boundary |
+| [ADR-034](adr-034-sandboxed-image-publication.md) | Accepted; implemented and validated for recorded Windows and Linux contract checks | `publish_image` with Sandbox enabled on Windows and Linux: pathname-level admission with final deny, confined read as the byte boundary, one read port with a Host-selected primitive |
 
 ## Authority rules
 

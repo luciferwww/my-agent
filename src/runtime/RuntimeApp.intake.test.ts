@@ -66,7 +66,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
     await rm(agentHome, { recursive: true, force: true });
   });
 
-  it.skipIf(process.platform !== 'win32').each(['png', 'gif'] as const)('publishes a Session work %s through the registered tool', async (format) => {
+  it.skipIf(process.platform !== 'win32' && process.platform !== 'linux').each(['png', 'gif'] as const)('publishes a Session work %s through the registered tool', async (format) => {
     let sessionId: string;
     const filename = `output.${format}`;
     const source = format === 'gif' ? Buffer.from(TWO_FRAME_GIF, 'base64') : await sharp({
@@ -127,16 +127,18 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       await app.close();
     }
   });
-  it.skipIf(process.platform !== 'win32')('publishes a Session work image with Sandbox enabled and rejects escaping paths', async () => {
+  it.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('publishes a Session work image with Sandbox enabled and rejects escaping paths', async () => {
     let sessionId: string;
     const filename = 'output.png';
     const source = await sharp({
       create: { width: 2, height: 3, channels: 3, background: '#2a70c0' },
     }).png().toBuffer();
+    // Each Host uses an escaping sample it rejects before any read.
+    const escapingPath = process.platform === 'win32' ? 'C:\\Windows\\win.ini' : '/etc/passwd';
     const requests: ModelInvocationRequest[] = [];
     const { app, testChannel, agentEvents } = await buildApp(agentHome, {
       useRealRunner: true,
-      publishPaths: ['../outside.png', 'C:\\Windows\\win.ini', filename],
+      publishPaths: ['../outside.png', escapingPath, filename],
       sandboxFiles: {
         config: { enabled: true, network: 'none', read: [], write: [], deny: [] },
         calls: [],
@@ -166,7 +168,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       expect(tools).toHaveLength(3);
       expect(tools.filter(tool => 'status' in tool && tool.status === 'error')).toHaveLength(2);
       expect(tools).toContainEqual(expect.objectContaining({ input: { path: '../outside.png' }, status: 'error' }));
-      expect(tools).toContainEqual(expect.objectContaining({ input: { path: 'C:\\Windows\\win.ini' }, status: 'error' }));
+      expect(tools).toContainEqual(expect.objectContaining({ input: { path: escapingPath }, status: 'error' }));
       const artifacts = tools.flatMap(tool => 'artifact' in tool && tool.artifact ? [tool.artifact] : []);
       expect(artifacts).toHaveLength(1);
       const [artifact] = artifacts;
@@ -184,7 +186,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
     }
   });
 
-  it.skipIf(process.platform !== 'win32')('refuses Sandbox-enabled publication when policy denies the Session work directory', async () => {
+  it.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('refuses Sandbox-enabled publication when policy denies the Session work directory', async () => {
     let sessionId: string;
     const filename = 'output.png';
     const source = await sharp({
@@ -230,7 +232,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
 
   it.skipIf(process.platform !== 'win32' && process.platform !== 'linux').each([
     'unavailable directory', 'unregistered publisher',
-    ...(process.platform === 'win32' ? ['disabled publisher'] as const : []),
+    'disabled publisher',
   ] as const)('continues a text Turn with %s', async (scenario) => {
     const requests: ModelInvocationRequest[] = [];
     const { app, testChannel, agentEvents } = await buildApp(agentHome, {

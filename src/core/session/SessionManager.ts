@@ -61,7 +61,7 @@ import {
 } from '../model-invocation/index.js';
 import { Logger } from '../../platform/logger/index.js';
 import { bindDirectory, type DirectoryBinding } from '../../platform/filesystem/directory-binding.js';
-import { readWindowsConfinedFile } from '../../platform/filesystem/windows-confined-read.js';
+import { readConfinedFile } from '../../platform/filesystem/confined-read.js';
 import { ATTACHMENT_RAW_MAX_BYTES } from '../media/constants.js';
 
 const SESSIONS_DIR = 'sessions';
@@ -563,7 +563,7 @@ export class SessionManager {
       signal.throwIfAborted();
       const store = await loadStoreForMaintenance(this.storePath, signal);
       this.requireSession(store.sessions, sessionId);
-      return readWindowsConfinedFile(
+      return readConfinedFile(
         join(this.workDir, sessionId, 'files'), relativePath, ATTACHMENT_RAW_MAX_BYTES, signal,
       );
     });

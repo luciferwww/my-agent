@@ -8,10 +8,6 @@ export async function readWindowsConfinedFile(
   signal: AbortSignal,
 ): Promise<Buffer> {
   signal.throwIfAborted();
-  if (process.platform !== 'win32') throw new Error('Confined source reads are not supported on this host.');
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes >= 0x7fffffff) {
-    throw new Error('Invalid confined source byte limit.');
-  }
   const drive = win32.parse(directory).root;
   if (!/^[a-z]:\\$/iu.test(drive)) throw new Error('Confined source reads require a local drive.');
   const rootName = confinedName(directory.slice(drive.length));

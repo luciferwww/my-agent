@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,30 +82,46 @@ describe('SessionManager lifecycle persistence', () => {
     await expect(readdir(outside)).resolves.toEqual([]);
   });
 
-  it.skipIf(process.platform !== 'win32')('reads bounded Session bytes without following directory links', async () => {
+  it.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('reads bounded Session bytes without following directory links', async () => {
     const sessionId = await materialize();
     const signal = new AbortController().signal;
     const work = join(agentHome, 'work', sessionId);
     const files = join(work, 'files');
     const sibling = join(agentHome, 'sibling');
     const source = join(files, 'fixture.bin');
+    // Each Host uses its own fixtures: a directory link type and its own separator.
+    const separator = process.platform === 'win32' ? '\\' : '/';
+    const directoryLink = process.platform === 'win32' ? 'junction' : 'dir';
     await mkdir(files, { recursive: true });
     await mkdir(sibling);
     await writeFile(join(sibling, 'fixture.bin'), 'other');
-    await symlink(sibling, join(files, 'alias'), 'junction');
+    await symlink(sibling, join(files, 'alias'), directoryLink);
     const bytes = Buffer.alloc(ATTACHMENT_RAW_MAX_BYTES, 17);
     await writeFile(source, bytes);
     expect((await manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).equals(bytes)).toBe(true);
-    await expect(manager.readSessionWorkFile(sessionId, 'alias\\fixture.bin', signal)).rejects.toThrow('open rejected');
-    await expect(manager.readSessionWorkFile(sessionId, '..\\fixture.bin', signal)).rejects.toThrow('relative path');
+    await expect(manager.readSessionWorkFile(sessionId, `alias${separator}fixture.bin`, signal)).rejects.toThrow('open rejected');
+    await expect(manager.readSessionWorkFile(sessionId, `..${separator}fixture.bin`, signal)).rejects.toThrow('relative path');
     await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', AbortSignal.abort())).rejects.toThrow();
     await writeFile(source, Buffer.alloc(ATTACHMENT_RAW_MAX_BYTES + 1));
     await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).rejects.toThrow('byte limit');
     await rename(files, join(work, 'old-files'));
-    await symlink(sibling, files, 'junction');
+    await symlink(sibling, files, directoryLink);
     await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).rejects.toThrow('open rejected');
     await manager.deleteSession(sessionId);
     await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
+  });
+
+  it.skipIf(process.platform !== 'linux')('rejects a symbolic link or a second link as the source', async () => {
+    const sessionId = await materialize();
+    const signal = new AbortController().signal;
+    const files = join(agentHome, 'work', sessionId, 'files');
+    await mkdir(files, { recursive: true });
+    await writeFile(join(files, 'fixture.bin'), 'bytes');
+    await symlink('fixture.bin', join(files, 'link.bin'));
+    await expect(manager.readSessionWorkFile(sessionId, 'link.bin', signal)).rejects.toThrow('open rejected');
+    await link(join(files, 'fixture.bin'), join(files, 'second.bin'));
+    await expect(manager.readSessionWorkFile(sessionId, 'fixture.bin', signal)).rejects.toThrow('one link');
+    await manager.deleteSession(sessionId);
   });
 
   it('reclaims only orphaned work directories after the owning execution tree settles', async () => {

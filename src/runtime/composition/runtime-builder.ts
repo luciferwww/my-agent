@@ -839,7 +839,10 @@ async function assembleLoadedRuntimeUnits(params: {
           },
         }
       : {}),
-    ...(process.platform === 'win32'
+    // Publication needs a prepared Session work directory, which is prepared only on
+    // the Hosts that implement Session files. The confined read itself is selected by
+    // capability rather than by this name check.
+    ...(process.platform === 'win32' || process.platform === 'linux'
       ? { publishImage: createPublishImageTool(resources.sessionManager, params.activeParentTurns) }
       : {}),
   };

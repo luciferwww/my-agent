@@ -1,11 +1,11 @@
 # Specification Revision: Sandboxed image publication
 
-> Status: Accepted; revision 1 applied to `docs/specifications/attachments-support.md` on 2026-12-13
+> Status: Accepted; revisions 1 and 2 applied to `docs/specifications/attachments-support.md` on 2026-12-13
 > Type: Contract revision for a Stable Specification
 > Applies to: `docs/specifications/attachments-support.md`
 > Related decision: [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md)
 > Related Plan: [plan.md](plan.md), items SID-1 and SID-4
-> Revision 2: Linux availability, accepted by the owner on 2026-12-13; applied to the authority document with the SID-4 delivery.
+> Revision 2: Linux availability, accepted by the owner on 2026-12-13 and applied to the authority document on 2026-12-13 during the SID-4 delivery.
 
 ## 1. `attachments-support.md` — Published image Artifacts, availability
 
@@ -65,7 +65,7 @@
 
 ### Proposed
 
-> On Windows and Linux, the built-in `publish_image` is available in eligible root Chat Turns with a system prompt, with or without Sandbox. It accepts one relative image path in that Session's `work/<sessionId>/files/` directory under Agent Home. Relative paths follow the Host's own separators and reserved characters, so a backslash is an ordinary filename character on Linux and a name that Windows rejects may still be publishable there. It uses existing Manual approval and confined file reads. The declared read is admitted against the Turn's effective filesystem policy by pathname, and configured deny rules remain final. The read itself is drive-anchored on Windows and filesystem-root-anchored on Linux, refuses reparse traversal on Windows and symbolic-link traversal on Linux, refuses files with more than one link on both, and the bytes it returns are what the snapshot commits; no file identity is compared against the admission decision. Absolute/external paths, delegated Turns, and other Hosts are not enabled. If work-directory preparation fails, Runtime logs the failure and omits the tool for that Turn.
+> On Windows and Linux, the built-in `publish_image` is available in eligible root Chat Turns with a system prompt, with or without Sandbox. It accepts one relative image path in that Session's `work/<sessionId>/files/` directory under Agent Home. Relative paths follow the Host's own separators and reserved characters, so a backslash is an ordinary filename character on a POSIX Host and a name that Windows rejects may still be publishable there. It uses existing Manual approval and confined file reads. The declared read is admitted against the Turn's effective filesystem policy by pathname, and configured deny rules remain final. The read itself is drive-anchored on Windows and filesystem-root-anchored on a POSIX Host, refuses reparse traversal on Windows and symbolic-link traversal on a POSIX Host, refuses files with more than one link on both, and the bytes it returns are what the snapshot commits; no file identity is compared against the admission decision. The read dispatch holds no platform allowlist, so another POSIX Host reaches the same walk and only its own native capability decides; Linux is the only POSIX Host verified. Absolute/external paths and delegated Turns are not enabled, and no other Host registers the tool today because it does not prepare Session work directories. If work-directory preparation fails, Runtime logs the failure and omits the tool for that Turn.
 
 ## 4. `attachments-support.md` — Validation scope (revision 2)
 
@@ -81,7 +81,7 @@
 
 - The shared contract-test matrix in [ADR-034 Amendment 1](../../../decisions/adr-034-sandboxed-image-publication.md#amendment-1-linux-confined-read), to be executed on Windows and Linux while delivering SID-4.
 - Documentation diagnostics, link checks and `git diff --check`.
-- Acceptance is design acceptance. The revision is applied to `docs/specifications/attachments-support.md` together with the delivery, after those tests pass, and its validation sentence is then written from the executed evidence, exactly as revision 1 was handled.
+- Acceptance is design acceptance. The revision was applied to `docs/specifications/attachments-support.md` during delivery of SID-4, after those tests passed, and its validation sentence records the executed evidence, exactly as revision 1 was handled.
 - Live browser acceptance of the sandboxed path remains with the plan items and does not gate this revision.
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).
