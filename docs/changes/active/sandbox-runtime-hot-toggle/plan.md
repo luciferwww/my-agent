@@ -1,10 +1,10 @@
 # Sandbox Runtime Hot Toggle
 
-> Status: Proposed; Architecture Slice, revision 2. [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) was accepted on 2026-12-14 and its four contract revisions are applied; the item plan itself and Delivery are still awaiting owner acceptance.
+> Status: Accepted; Architecture Slice, revision 2. [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) was accepted on 2026-12-14 and its four contract revisions are applied. The owner accepted this item plan on 2026-12-14, which authorizes Delivery; no Plan Item has started.
 > Type: Architecture Slice
 > Origin: [Sandbox Runtime Hot Toggle Spike](spike-results.md) (Completed 2026-12-14)
 > Owner: Project owner
-> Acceptance: Owner asked for this Slice plan on 2026-12-14. Delivery is not authorized.
+> Acceptance: Owner asked for this Slice plan and accepted revision 2 on 2026-12-14. Acceptance authorizes Delivery. Product code is deliberately untouched until the owner asks for a Plan Item to start, so every item remains `Not Started`.
 > Revision 2 (2026-12-14): independent review addressed. Each load-bearing claim now states how it is known, both High findings are closed with evidence rather than prose, and the items that remain unresolved are listed with the exact disposition instead of being folded into prose.
 
 ## Evidence discipline
@@ -161,6 +161,7 @@ blocks.
 | Plan Items with acceptance criteria | SHT-1 to SHT-7 below |
 | Non-goals and boundaries | Above |
 | Accepted ADR | [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) - **Accepted** 2026-12-14 |
+| Plan acceptance | **Accepted** by the owner on 2026-12-14 (revision 2). Delivery is authorized; no Plan Item has started |
 | Applied Specification revisions | Applied on 2026-12-14 in [Sandbox Execution](../../../specifications/sandbox-execution.md), [Runtime Composition](../../../specifications/runtime-composition.md), [Approval Lifecycle](../../../specifications/approval-lifecycle.md) and [Configuration](../../../specifications/configuration.md); [the draft](spec-revisions.md) is retained as the provenance record |
 | Current Architecture and specification updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md`, `docs/specifications/configuration.md` |
 | Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
