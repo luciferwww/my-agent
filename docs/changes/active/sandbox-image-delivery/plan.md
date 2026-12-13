@@ -1,6 +1,6 @@
 # Sandbox Image Delivery
 
-> Status: Accepted; SID-1 completed, SID-2 awaiting design
+> Status: Accepted; SID-1 completed, SID-4 design accepted and delivery not yet authorized, SID-2 awaiting design
 > Type: Architecture Slice
 > Origin: remaining gates recorded by [Session Work Files](../../archive/session-work-files/plan.md)
 > Owner: Project owner
@@ -40,8 +40,8 @@ needed: the publisher, the policy check and the confined reader already exist,
 and the decision turned on whether to add machinery rather than on an unknown
 external behavior.
 
-Delivery therefore consists of one registration condition plus contract tests
-for:
+Delivery of this item therefore consists of one registration condition plus
+contract tests for:
 
 - An allowed file publishing with byte-identical round-trip.
 - A configured deny failing the call with `policy_denied` and committing no
@@ -50,7 +50,8 @@ for:
 - Unchanged behavior with Sandbox off.
 
 Reader boundaries (reparse traversal, `..`, byte limit) are already covered by
-the Session lifecycle test and are not repeated here.
+the Session lifecycle test and are not repeated here. That test is Windows-only;
+SID-4 supplies the read port and the Linux side of the matrix.
 
 ## Gate B: grant `exec` access to the owning Session directory
 
@@ -80,9 +81,10 @@ in the ADR for this gate.
 
 ## Acceptance step
 
-After both gates pass, run one real prompt through Sandbox-on generation,
-Session storage, publication, and browser preview/download. Pillow availability
-and Linux `PATH` parity are not yet verified and belong to this step.
+After both gates pass, run one real Windows prompt through Sandbox-on generation,
+Session storage, publication, and browser preview/download. Pillow availability is
+not yet verified and belongs to this step. Linux `PATH` parity and the Linux
+acceptance Turn belong to SID-4.
 
 ## Non-goals
 
@@ -96,16 +98,18 @@ and Linux `PATH` parity are not yet verified and belong to this step.
 ## Readiness before Delivery
 
 Per [Development Workflow](../../../governance/development-workflow.md), each
-item needs its own readiness. Gate A is ready; Gate B is not.
+item needs its own readiness. SID-1 is ready and delivered; SID-4 is ready, with
+its ADR amendment and specification revision accepted on 2026-12-13, and awaits
+delivery authorization; SID-2 is not ready.
 
-| Readiness check | SID-1 | SID-2 |
-| --- | --- | --- |
-| Plan Item with explicit acceptance criteria | Yes | Yes |
-| Non-goals and boundaries | Yes | Yes |
-| Accepted ADR | [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md) | Missing; must include the Linux decision |
-| Accepted Specification revision | [Applied](../../../specifications/attachments-support.md#published-image-artifacts) | Missing |
-| Spikes for remaining unknowns | None needed | Native source identity and the production Home/lease boundary |
-| Named deployment layout for the first release | Not applicable | Missing |
+| Readiness check | SID-1 | SID-4 | SID-2 |
+| --- | --- | --- | --- |
+| Plan Item with explicit acceptance criteria | Yes | Yes; the [Amendment 1 validation matrix](../../../decisions/adr-034-sandboxed-image-publication.md#amendment-1-linux-confined-read) | Yes |
+| Non-goals and boundaries | Yes | Yes | Yes |
+| Accepted ADR | [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md) | [ADR-034 Amendment 1](../../../decisions/adr-034-sandboxed-image-publication.md#amendment-1-linux-confined-read), accepted 2026-12-13 | Missing; must include the Linux decision |
+| Accepted Specification revision | [Applied](../../../specifications/attachments-support.md#published-image-artifacts) | [Revision 2](specification.md), accepted 2026-12-13; applied with the delivery | Missing |
+| Spikes for remaining unknowns | None needed | [Complete](spike-results.md) | Native source identity and the production Home/lease boundary |
+| Named deployment layout for the first release | Not applicable | Not applicable | Missing |
 
 ## Plan items
 
@@ -113,7 +117,8 @@ item needs its own readiness. Gate A is ready; Gate B is not.
 | --- | --- | --- |
 | SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
 | SID-2: Deliver the `exec` Session grant boundary | Not Started | Gate B. Needs an Accepted ADR covering Home provisioning, the production lease and the Linux decision. |
-| SID-3: End-to-end acceptance | Not Started | Depends on SID-1 and SID-2. One real Sandbox-on Turn from generation through browser preview/download. |
+| SID-3: End-to-end acceptance | Not Started | Depends on SID-1 and SID-2. One real Windows Sandbox-on Turn from generation through browser preview/download. Linux acceptance belongs to SID-4. |
+| SID-4: Publish an image on Linux | Not Started | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13. Implementation awaits delivery authorization. Also owns Linux `PATH` parity and the Linux acceptance Turn. |
 
 ## Related contracts
 
