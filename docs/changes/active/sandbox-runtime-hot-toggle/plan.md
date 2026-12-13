@@ -156,7 +156,7 @@ blocks.
 | Current Architecture and specification updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md`, `docs/specifications/configuration.md` |
 | Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
 | Compatibility and removal | The startup-difference `restartRequired` marker for `agents:sandbox` is removed once the applied path exists; no compatibility flag is kept |
-| Owner decisions | D-1, D-2, D-3 decided 2026-12-14; **D-4 open, blocks Delivery** (leading option is the derived model) |
+| Owner decisions | D-1 to D-4 all decided 2026-12-14 |
 | Focused tests identified | Listed per item |
 
 ## Plan items
@@ -330,23 +330,12 @@ Acceptance: recorded results in this Change plus Current Architecture updates fo
 - **D-3: Client notice.** Decided on 2026-12-14: `warnings` only, reusing the LLM
   section's field. No separate "containment changes at the next Turn" notice is
   added.
-- **D-4: Whether a disable forgets the declared mode.** Open, and smaller than
-  before the owner's proposal of 2026-12-14. With the derived model the declared
-  value survives by construction, so "restore on enable" is not a feature to add
-  but the absence of a step:
-  - *Derived, declared survives* (leading option). A disable writes nothing; an
-    enable makes the declared mode effective again. Cost: the registry needs the
-    capability fact, a cached derived value and an emit on change, about 40-50
-    production lines over two files plus tests, and it deletes the revert/sweep
-    ordering entirely.
-  - *Declared is cleared on disable.* Now the explicit branch: it needs a write to
-    `manual` for every affected Session, which is more code than the derived
-    default, and it loses the user's earlier choice across a temporary disable.
-  - *Protocol `requestedMode` plus a client notice.* Rejected unless the owner
-    asks: it changes a shared type and contradicts D-3.
-  A residual display question in every option: while the Sandbox is disabled the
-  panel shows `manual` even though the declared mode is `smart`, because the
-  protocol carries only the effective value.
+- **D-4: Whether a disable forgets the declared mode.** Decided on 2026-12-14:
+  derived, declared survives. A disable writes no Session state, and an enable
+  makes the declared mode effective again. The accepted consequence is that while
+  the Sandbox is disabled the panel shows `manual` even though the declared mode is
+  `smart`, because the protocol carries only the effective value. The alternative -
+  clearing the declared value on disable - is not taken.
 ## Open questions
 
 - **Q1: Save-path latency.** Closed. Worst case is the Linux first activation,

@@ -73,7 +73,9 @@ Two constraints frame the decision:
    `SessionPermissionState` does not change and no consumer needs the capability.
    A disable therefore writes no Session state, which removes the revert ordering
    and the revert-to-publish gap; an enable makes a previously declared mode
-   effective again. The registry holds the capability fact, caches the derived
+   effective again. Decided on 2026-12-14: a disable does not forget the declared
+   mode. While the capability is missing the panel shows the effective `manual`,
+   because the protocol carries only the effective value. The registry holds the capability fact, caches the derived
    value so object identity does not churn under the approval fingerprints, and
    emits on a capability change. `allow_all` settlement moves to the registry
    change path so a capability-driven transition settles pending human requests
