@@ -74,7 +74,7 @@ backend, so the observed denial is the containment's, not a parser's.
   approval filesystem check and the Settings application path remains delivery
   work, with its own tests.
 - No probe covered a Settings save rollback, channel-visible status wording, the
-  Session-mode revert, or the native backend under long-lived concurrency.
+  declared-mode fold, or the native backend under long-lived concurrency.
 - Timing numbers are single-host observations, not a latency budget.
 
 ## Recommendation
@@ -83,18 +83,19 @@ Proceed with an Architecture Slice using the reference-swap design:
 
 - one frozen `SandboxRuntime` value published by a reference switch, captured per
   Root Turn like `AgentPolicyState`;
-- enable prepares dependency reads, the shared Exec temporary directory, the
-  plan and the runner before publishing, and reports failure without changing
-  the applied runtime;
-- disable publishes an empty runtime and reverts live `smart`/`allow_all`
-  Sessions to `manual` before the switch;
+- enable prepares dependency reads, the eligible host `PATH` reads, the shared Exec
+  temporary directory, the plan and the runner before publishing, and reports
+  failure without changing the applied runtime;
+- disable publishes a disabled generation; the folded effective mode reads
+  `manual` for new Turns, while admitted Turns keep the generation and mode they
+  captured, so no Session state is rewritten;
 - contract revisions in [sandbox-execution.md](../../../specifications/sandbox-execution.md)
-  (startup-only wording, mode/prerequisite rules),
+  (startup-only wording, publication and capture, mode/prerequisite rules),
   [runtime-composition.md](../../../specifications/runtime-composition.md) (an
   internal sandbox reconfiguration entry next to `applyLlmConfiguration`) and
-  [approval-lifecycle.md](../../../specifications/approval-lifecycle.md) (mode
-  revert and pending-entry behaviour), plus review of ADR-031, ADR-033, ADR-035
-  and ADR-036.
+  [approval-lifecycle.md](../../../specifications/approval-lifecycle.md) (declared
+  mode, folded effective mode and pending-entry behaviour), plus review of
+  ADR-031, ADR-033, ADR-035 and ADR-036.
 
 ## Addendum: repeated-toggle accumulation probe (P6)
 

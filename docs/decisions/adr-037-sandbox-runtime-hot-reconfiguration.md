@@ -67,19 +67,23 @@ Two constraints frame the decision:
    before publication restore the previous file and report the failure. There is
    no intermediate "preparing" state, no new status vocabulary and no fallback to
    host-direct execution.
-4. Permission modes are declared, and the effective value is derived from the
-   published generation: `effective = published.enabled ? declared : manual`.
-   Every reader and every emitted state carries the effective value, so
-   `SessionPermissionState` does not change and no consumer needs the capability.
-   A disable therefore writes no Session state, which removes the revert ordering
-   and the revert-to-publish gap; an enable makes a previously declared mode
-   effective again. Decided on 2026-12-14: a disable does not forget the declared
-   mode. While the capability is missing the panel shows the effective `manual`,
-   because the protocol carries only the effective value. The registry holds the capability fact, caches the derived
-   value so object identity does not churn under the approval fingerprints, and
-   emits on a capability change. `allow_all` settlement moves to the registry
-   change path so a capability-driven transition settles pending human requests
-   the same way a user selection does.
+4. Permission modes are declared, and the effective value is folded with the
+   generation in effect for the reader: `effective = sandboxEnabled ? declared :
+   manual`, where an admitted Turn and its Child Turns use the generation they
+   captured while Session-level commands and emitted client state use the published
+   generation. Every reader and every emitted state carries the folded value, so
+   `SessionPermissionState` does not change and no consumer needs the capability. A
+   disable therefore writes no Session state, which removes the revert ordering and
+   the revert-to-publish gap, and it does not change the mode an admitted Turn
+   authorizes against; an enable makes a previously declared mode effective again
+   for new Turns. Decided on 2026-12-14: a disable does not forget the declared
+   mode, and while the capability is missing the panel shows the effective
+   `manual`, because the protocol carries only the effective value. The registry
+   caches the folded value per (session, declared, capability) so object identity
+   does not churn under the approval fingerprints, and emits published-fold changes.
+   `allow_all` handling moves to the registry change stream so a capability-driven
+   transition supplies the same `session_allow_all` candidates a user selection
+   supplies; each still finalizes after its required checks.
 5. Enabling from a Sandbox-off start is in scope: the Environment unit resolves
    its policy and bridge per call, so a registration made while Sandbox was off
    can execute contained later without re-registration. The existing per-call
@@ -129,7 +133,7 @@ Two constraints frame the decision:
   is never weakened for a running command, and no command is aborted to publish.
 - `docs/specifications/sandbox-execution.md` stops calling the configuration
   startup-only; `runtime-composition.md` gains one internal reconfiguration
-  entry; `approval-lifecycle.md` records the disable revert and the untouched
+  entry; `approval-lifecycle.md` records the declared-mode fold and the untouched
   pending entries; `docs/architecture/configuration.md`,
   `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md` and
   `docs/specifications/configuration.md` lose their startup-only statements for

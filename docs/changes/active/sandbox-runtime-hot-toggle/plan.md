@@ -67,15 +67,23 @@ publication and no fallback to host-direct execution `[S: P3]`.
 
 ### Permission modes are declared, the effective value is derived
 
-`SessionPermissionRegistry` keeps the mode a Session declared and derives the
-effective one from the published generation:
+`SessionPermissionRegistry` keeps the mode a Session declared and folds it with
+the capability of the generation in effect for the reader:
 
 ```
-effective = publishedSandbox.enabled ? declared : 'manual'
+effective = sandboxEnabled ? declared : 'manual'
 ```
 
-Every reader and every emitted `SessionPermissionState` carries the effective
-value `[V: SessionPermissionState at src/core/approval/types.ts:37; readers at
+`sandboxEnabled` is not one global value. An admitted Turn and its Child Turns use
+the generation they captured at admission; Session-level commands and emitted
+client state use the published generation `[V: RuntimeApp.ts:1481,1597,1635;
+smart-approval.ts:78]`. That split is required by D-1: if the fold used the
+published value everywhere, a hot enable would leave an admitted Turn reporting an
+effective `smart` that its own captured `sandboxEnabled` then blocks, and a hot
+disable would silently change the mode a running Turn authorizes against.
+
+Every reader and every emitted `SessionPermissionState` carries the folded value
+`[V: SessionPermissionState at src/core/approval/types.ts:37; readers at
 RuntimeApp.ts:406,1597,1626,1660]`, so no consumer needs the capability and
 `SessionPermissionState` does not change. Two things follow:
 
@@ -83,13 +91,14 @@ RuntimeApp.ts:406,1597,1626,1660]`, so no consumer needs the capability and
   against publication and therefore no gap in which a new `smart` selection could
   survive the switch, which is the race the previous revision of this plan had.
 - An enable needs no restore step either: the declared value is still there, and
-  the switch makes it effective again.
+  the switch makes it effective again for new Turns.
 
-The cost is not a ternary at each read site. It is three concrete things, all
-named in SHT-5: the registry needs the capability fact, it must cache the derived
-value so that object identity does not churn under the approval fingerprints
-`[V: src/runtime/policy/smart-approval.ts:54-90]`, and it must emit on a capability
-change or clients keep showing the old mode.
+The cost is not a ternary at each read site. It is four concrete things, all named
+in SHT-5: the fold needs the generation in effect, it must cache the folded value
+per (declared, capability) pair so object identity does not churn under the
+approval fingerprints `[V: src/runtime/policy/smart-approval.ts:68-76]`, it must
+emit published-fold changes or clients keep showing the old mode, and the
+`allow_all` candidate path must move to the registry change stream.
 
 ## Read points to convert
 
@@ -130,7 +139,7 @@ blocks.
 | ADR overstated "only operator-facing switch" and misattributed the startup-only fact | ADR-037 corrected: memory and Extension enablement also restart; the startup-only fact comes from ADR-028 and the Sandbox specification, not ADR-031 | `[V]` `runtime.md:266-274`, `specifications/sandbox-execution.md:16-18` |
 | Mode downgrade has no enumeration; status type would need widening | `SessionPermissionRegistry` gains `entries()` over a source that already exists; no shared type change is needed once the LLM-shaped apply is reused | `[V]` `SessionPermissionRegistry.ts:6-63`, `SessionCoordinator.ts:55,80` |
 | Client needs Sandbox status wording and new states | Superseded: the client already renders `restartRequired` and any `applicationStatus !== 'current'` generically, and already handles `rollback_failed` | `[V]` `SettingsPanel.vue:90,481,608-609,317-320` |
-| Reverting before publication is enough | Re-review finding against the first revision of this plan: mode changes are not serialized with Settings saves, so the gap between revert and publish admits a new `smart` selection. The switch needs a revert, a publish and an idempotent sweep | `[V]` `RuntimeApp.ts:409-441` |
+| Reverting before publication is enough | Superseded twice. Re-review found that the revert-to-publish gap admits a new `smart` selection; the owner then replaced the ordering with a fold, so there is nothing to revert and no gap. Neither the revert nor the sweep is a requirement any more | `[V]` `RuntimeApp.ts:409-441`, `smart-approval.ts:78` |
 | Repeated toggles show no accumulation | True within measurement resolution only: the delta was read at 1 MB granularity per cycle, no baseline RSS was captured before cycle 1, and Node exposes no handle count | `[V]`/`[S: P6]` |
 
 ## Non-goals
@@ -222,66 +231,73 @@ Acceptance: a unit registered while Sandbox was off executes contained after a
 publish and host-direct again after a disable, with no re-registration; a unit
 registered while contained loses containment on disable; the host-direct path does
 no policy or bridge work; the existing Tool suites pass unchanged.
+
 ### SHT-4: Apply `agents:sandbox` saves without a restart
 
 Mirror the LLM section, which is the existing specification for this shape
 `[V: settings-manager.ts:263-305]`:
 
 - Validate the saved value, then prepare the candidate runtime off the current
-  publication: dependency reads, the shared Exec temporary directory, the plan,
-  then the runner with its Host capability probe. This costs about 0.12 s on
-  Windows and about 0.85 s on Linux at first activation `[S: P1]`, inside a
-  60 s client request budget `[V: client/settings.ts:16-24]`.
+  publication: dependency reads, eligible host `PATH` reads **recomputed for the
+  candidate configuration** `[V: runtime-builder.ts:376-381, dependencies.ts:23]`,
+  the shared Exec temporary directory, the plan, then the runner with its Host
+  capability probe. This costs about 0.12 s on Windows and about 0.85 s on Linux
+  at first activation `[S: P1]`, inside a 60 s client request budget
+  `[V: client/settings.ts:16-24]`.
 - Publish only when every step succeeds; return `warnings` for the host-loopback
   risk.
-- On failure before publication, restore the previous file and report
+- On a **known** failure before publication, restore the previous file and report
   `fileState`/`rollback`/`applicationFailure`, exactly as the LLM path does.
+- On an uncertain thrown publication error, report unknown state and do not
+  attempt rollback `[V: settings-manager.ts:281-289]`.
 - On failure after publication is confirmed, do not pretend the file is the
   problem; report the confirmed status.
 - Reverting the saved value to the applied one clears the pending state without
   another publication.
 
-Acceptance: focused tests for enable, disable, revert, pre-publication failure
-with file rollback, and concurrent saves; a result that distinguishes applied,
-failed and already-equal; no path that degrades to host-direct execution after a
-failed enable.
+Acceptance: focused tests for enable, disable, revert, known pre-publication
+failure with file rollback, uncertain throw without rollback, and concurrent
+saves; a result that distinguishes applied, failed and already-equal; no path that
+degrades to host-direct execution after a failed enable.
 
-### SHT-5: Derive the effective mode from the published generation
+### SHT-5: Fold the declared mode with the generation in effect
 
-`SessionPermissionRegistry` keeps the declared mode and derives the effective one
-(Section "Permission modes are declared"). Add `entries()` so a capability change
-can visit every live Session `[V: SessionPermissionRegistry.ts:6-63]`. Three
-mechanisms, no revert and no sweep:
+`SessionPermissionRegistry` keeps the declared mode and folds it with a capability
+flag `[V: SessionPermissionRegistry.ts:6-63]`. Add `entries()` so a published
+change can visit every live Session. Five mechanisms, no revert and no sweep:
 
-- Inject the capability fact at construction
-  `[V: RuntimeApp.ts:173]`. A field initializer that closes over `() =>
-  published.enabled` is enough, provided nothing reads it during construction.
-- Recompute lazily and cache. `get` is called on every evaluation
-  `[V: RuntimeApp.ts:406,1597,1626,1660]`, and the frozen state participates in
-  automatic-approval fingerprints, so a fresh object per call would churn them. A
-  Session emits a new state only when its effective value actually changes.
-- On publication, recompute for every entry and emit the changed ones, because a
-  capability change is not otherwise observable to clients. Emitting is what
-  makes the enable visible; without it the panel keeps showing `manual`.
-
-`allow_all` settlement must move to the change path: today it is inline in
-`setSessionPermissionMode` `[V: RuntimeApp.ts:409-441]`, so a capability-driven
-transition into `allow_all` would otherwise arrive without the
-`authorizeSession()` call that settles pending human requests. Subscribing once to
-the registry change stream covers both the user-driven and the capability-driven
-transition.
+- The fold takes the capability as an argument rather than reading one global
+  truth: a Turn folds with the generation it captured, Session-level commands and
+  emissions fold with the published generation `[V: RuntimeApp.ts:1481,1597,1635]`.
+- Cache the folded state per (session, declared, capability) so `get` returns a
+  stable object; the frozen state participates in automatic-approval fingerprints
+  `[V: smart-approval.ts:68-76]`.
+- On publication, recompute the published fold for every entry and emit the
+  changed ones, because a capability change is otherwise invisible to clients.
+- Move `allow_all` handling to the registry change stream: today it is inline in
+  `setSessionPermissionMode` `[V: RuntimeApp.ts:409-441]`, so a capability-driven
+  transition into `allow_all` would otherwise arrive without the
+  `authorizeSession()` call. The call supplies `session_allow_all` candidates;
+  each still finalizes after its required checks
+  `[V: docs/specifications/approval-lifecycle.md:124-132,
+  TurnInteractionManager.ts:135-143]`.
+- Make `smart-approval.ts:78` consistent by construction: it must receive a mode
+  already folded with the same capability flag it tests, rather than a folded mode
+  and a different flag.
 
 Issued Smart evaluations and pending approvals keep the generation they captured
-`[V: docs/specifications/approval-lifecycle.md:122-125]`. A mode selected while
-the Sandbox is disabled cannot happen: the prerequisite rejects it
+`[V: docs/specifications/approval-lifecycle.md:122-125]`. A mode selected while the
+Sandbox is disabled cannot happen: the prerequisite rejects it
 `[V: RuntimeApp.ts:434-438]`, so `declared` only ever holds a mode the user could
 select at the time.
 
-Acceptance: declared `smart` then disable reads `manual` and emits once; enable
-reads `smart` again and emits once; an explicit `manual` while disabled stays
-`manual` after an enable; `get` returns the same object while nothing changes;
-`allow_all` arriving through an enable settles pending human requests; no state is
-written on disable.
+Acceptance: declared `smart` then disable reads `manual` for a new Turn and in the
+emitted state, while an already admitted Turn keeps folding to `smart`; enable
+restores `smart` for new Turns and emits once; an explicit `manual` while disabled
+stays `manual` after an enable; `get` returns the same object while nothing
+changes; `allow_all` arriving through an enable supplies candidates for pending
+requests; no state is written on disable.
+
 ### SHT-6: Replace the restart marker with applied status
 
 The `agents:sandbox` section compares saved values with the last applied
@@ -298,6 +314,7 @@ Extension sections keep their restart semantics.
 Acceptance: section-view tests for applied, failed and reverted states; one client
 test proving a Sandbox save no longer shows a restart badge while the other
 sections still do.
+
 ### SHT-7: Validate on both Hosts without a restart
 
 - Focused and Contract tests for SHT-1 to SHT-6.
@@ -332,10 +349,12 @@ Acceptance: recorded results in this Change plus Current Architecture updates fo
   added.
 - **D-4: Whether a disable forgets the declared mode.** Decided on 2026-12-14:
   derived, declared survives. A disable writes no Session state, and an enable
-  makes the declared mode effective again. The accepted consequence is that while
+  makes the declared mode effective again. The fold uses the generation in effect
+  for the reader, so an admitted Turn keeps the mode it started with. The accepted consequence is that while
   the Sandbox is disabled the panel shows `manual` even though the declared mode is
   `smart`, because the protocol carries only the effective value. The alternative -
   clearing the declared value on disable - is not taken.
+
 ## Open questions
 
 - **Q1: Save-path latency.** Closed. Worst case is the Linux first activation,
