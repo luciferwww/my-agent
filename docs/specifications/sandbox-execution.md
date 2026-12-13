@@ -10,7 +10,7 @@
 > Temporary-directory amendment: The Exec shared temporary directory (`exec-temp` grant, shared `TEMP`/`TMP`/`TMPDIR`, owner-only directory, Linux `/tmp` subdirectory rule) is accepted by the owner on 2026-12-13 per [ADR-033](../decisions/adr-033-exec-shared-temporary-directory.md); implementation and recorded validation cover Windows and Linux checks.
 > Host `PATH` amendment: Approved by the owner on 2026-12-13 per [ADR-035](../decisions/adr-035-host-path-parity.md) and implemented the same day; recorded validation covers the Linux derivation, the Linux child value and a real `bubblewrap` name resolution, with the Windows derivation unchanged and its existing assertions retained.
 > Session-files amendment: Approved by the owner on 2026-12-13 per [ADR-036](../decisions/adr-036-exec-session-files-write.md); Sandboxed `exec` receives the owning Session's `work/<sessionId>/files` as one additive per-run write root, validated at grant time and withheld when validation fails. Implementation and its live Turns remain with the Change that introduced it.
-> Applied-runtime amendment: Approved by the owner on 2026-12-14 per [ADR-037](../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md); gents.sandbox becomes an applied setting published by one reference switch, with the filesystem plan captured per Root Turn. Network modes, path lists and native enforcement are unchanged.
+> Applied-runtime amendment: Approved by the owner on 2026-12-14 per [ADR-037](../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md); `agents.sandbox` becomes an applied setting published by one reference switch, with the filesystem plan captured per Root Turn. Network modes, path lists and native enforcement are unchanged.
 
 ## Scope and configuration
 
