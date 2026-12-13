@@ -54,14 +54,14 @@ Global Agent execution policy precedence is `module default -> agents top-level 
 - The top-level `runner` namespace and `inTurnMessageMode` are removed with no alias or compatibility path.
 - Tool policy contains only optional `deny: string[]`; there is no allow field
   or `tools.fs` subtree. Matching deny hides/disables Tools, not resources.
-- Builtins Environment owns the separate global startup-only `agents.sandbox`
-  leaf. Omission is disabled; `read`/`write`/`deny` absolute local path lists and
+- Builtins Environment owns the separate global applied `agents.sandbox` leaf.
+  Omission is disabled; `read`/`write`/`deny` absolute local path lists and
   enabled state and the `none`/`outbound`/`outbound-and-loopback` network mode
   (default `none`) are validated with exact composed field paths. Per-Agent placement
   is rejected. The independent `agents:sandbox` Settings section saves all five
-  fields through the same owner validator and exposes saved/startup values,
-  Host platform and restart status. It does not apply policies live or probe
-  native capabilities while saving; other section saves preserve it.
+  fields through the same owner validator, prepares and publishes a
+  `SandboxRuntime` generation, and exposes the applied values, Host platform and
+  application status. Other section saves preserve it.
   [Sandbox Execution](sandbox-execution.md) owns OS enforcement and lifecycle.
 - Agent Context owns the contract/defaults for per-file and total loading budgets; `AgentDefaults.context` composes that leaf.
 - Memory owns enablement, embedding, chunking, and search contracts/defaults.

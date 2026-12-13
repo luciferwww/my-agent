@@ -92,12 +92,26 @@ add, replace or remove the Built-in Provider, reuses unchanged Units and updates
 the default with the same publication. Default-only changes do not recreate an
 unchanged Built-in instance. Failed candidates do not replace the current applied
 input, and reload results contain change metadata rather than credentials.
+`applySandboxConfiguration` is the second narrow internal entry. It prepares the
+candidate `SandboxRuntime` off the current publication, then publishes one
+generation that carries the configuration, the filesystem plan, the native runner,
+the dependency reads and the shared Exec temporary directory. It can therefore
+change execution containment, host file-tool access and the approval filesystem
+check together. Failed candidates never replace the applied generation and never
+fall back to host-direct execution. It is internal in the same sense as
+`applyLlmConfiguration`: not a public Extension hot-load or code-replacement API.
 
 This is not a public Extension hot-load/code-replacement API or arbitrary file
 reload. SettingsManager owns Settings `load`/`update` and delegates persistence to
 Platform Configuration. It serializes every acknowledged save through the
 application result and required rollback; it does not rely on the generic
 latest-wins reducer to queue saves.
+
+`agents:sandbox` saves use that same serialized path: a save is acknowledged by
+its application result or by the documented pre-publication rollback, an uncertain
+thrown failure reports unknown state without rollback, and a reverted value clears
+the pending state. For this section only, Settings reports the last applied
+generation instead of a startup comparison.
 
 Channels and embedding use the same `settings.execute({ requestId, action, input })`
 capability through Channel capabilities and `RuntimeApplication.settings`.

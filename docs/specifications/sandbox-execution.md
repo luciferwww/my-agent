@@ -4,18 +4,29 @@
 > Contract status: Implemented and Validated for the recorded Windows/Linux scope
 > Accepted: 2026-11-24
 > Linux amendment: Automated WSL/package and recorded Agent manual results accepted by owner on 2026-11-24
-> Network amendment: Three startup-only network modes accepted by owner on 2026-11-24; Linux host loopback remains unsupported
+> Network amendment: Three network modes (`none`, `outbound`, `outbound-and-loopback`) accepted by owner on 2026-11-24 and applied by publication per [ADR-037](../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md); Linux host loopback remains unsupported
 > Authority: Opt-in Builtin Exec containment and private lifecycle contract
 > Filesystem amendment: Validated for recorded automated checks and owner-reported Windows manual verification on 2026-11-25; plan/bridge unification validated by automated checks on 2026-12-05 without new native Linux MXC revalidation
 > Temporary-directory amendment: The Exec shared temporary directory (`exec-temp` grant, shared `TEMP`/`TMP`/`TMPDIR`, owner-only directory, Linux `/tmp` subdirectory rule) is accepted by the owner on 2026-12-13 per [ADR-033](../decisions/adr-033-exec-shared-temporary-directory.md); implementation and recorded validation cover Windows and Linux checks.
 > Host `PATH` amendment: Approved by the owner on 2026-12-13 per [ADR-035](../decisions/adr-035-host-path-parity.md) and implemented the same day; recorded validation covers the Linux derivation, the Linux child value and a real `bubblewrap` name resolution, with the Windows derivation unchanged and its existing assertions retained.
 > Session-files amendment: Approved by the owner on 2026-12-13 per [ADR-036](../decisions/adr-036-exec-session-files-write.md); Sandboxed `exec` receives the owning Session's `work/<sessionId>/files` as one additive per-run write root, validated at grant time and withheld when validation fails. Implementation and its live Turns remain with the Change that introduced it.
+> Applied-runtime amendment: Approved by the owner on 2026-12-14 per [ADR-037](../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md); gents.sandbox becomes an applied setting published by one reference switch, with the filesystem plan captured per Root Turn. Network modes, path lists and native enforcement are unchanged.
 
 ## Scope and configuration
 
-`agents.sandbox` is global, file-backed and startup-only. Builtins Environment
-owns the leaf validator/defaults; Platform composes it; Runtime passes immutable
-startup facts and awaits preparation before publishing Tools.
+`agents.sandbox` is global, file-backed and applied. Builtins Environment owns
+the leaf validator/defaults; Platform composes it; Runtime publishes one
+`SandboxRuntime` value: the normalized configuration, the filesystem plan, the
+native command runner, the dependency reads and the shared Exec temporary
+directory. Bootstrap publishes generation 0 from the startup configuration, and
+a Settings save publishes a later generation without a Host restart.
+
+Publication is one reference switch with capture, like Agent policy. A Root Turn
+captures the generation at admission; its Child Turns inherit that capture; an
+issued Smart evaluation and a delivered approval keep it. The filesystem plan
+therefore changes at a Root Turn boundary and never inside an admitted Turn,
+because the system prompt already reported the host temporary directory and the
+shared Exec temporary grant computed from that plan.
 
 ```typescript
 interface SandboxConfig {
@@ -39,15 +50,26 @@ The old my-agent configuration keys are rejected, not aliases; existing Agent
 Home documents must rename them without changing their path values.
 
 Runtime Settings exposes the independent `agents:sandbox` section with enabled,
-network and all three path lists. It includes resolved saved values, immutable
-startup `appliedSettings`, Host platform, revision and restart/application status.
-Its editor lives under Agents global settings, not per-Agent configuration.
-The existing section save pipeline validates through the Builtins-owned leaf and
-changes only `agents.sandbox`, preserving unrelated current file data. Credentials
-are not accepted. Save does not load/probe MXC, install helpers, run commands,
-reload Runtime units or modify admitted/running policies. Native support is still
-checked during startup/launch. Differences from the actual resolved startup
-snapshot require restart; saving equivalent startup values clears the marker.
+network and all three path lists. It reports the resolved saved values, the last
+applied generation's values, Host platform, revision and application status, and
+carries no restart marker of its own: a saved difference is either applied or
+explicitly failed. Its editor lives under Agents global settings, not per-Agent
+configuration. The save pipeline validates through the Builtins-owned leaf and
+changes only `agents.sandbox`, preserving unrelated current file data; credentials
+are not accepted.
+
+A save then prepares a candidate generation off the current publication:
+dependency reads, eligible host `PATH` reads recomputed for the candidate
+configuration, the shared Exec temporary directory, the filesystem plan, and the
+native runner with its Host capability probe. Publication happens only when every
+preparation step succeeds, and the result reports realized warnings, including the
+host-loopback risk. A known failure before publication restores the previous saved
+value and reports the file state and rollback outcome, exactly as the LLM section
+does; an uncertain thrown publication error reports unknown state and does not
+attempt rollback. Neither case degrades to host-direct execution, and neither
+publishes a weaker network mode. Saving values equal to the applied generation
+clears any pending difference without another publication. Native capability is
+checked during preparation and revalidated by the backend at launch.
 
 Enabled means Windows MXC BaseContainer, initially public Node SDK 1.1.0 on Node
 24.21+ within Node 24 LTS. Off means unchanged host-direct execution without SDK
@@ -81,8 +103,8 @@ Home/cwd.
 | `outbound-and-loopback` | Allowed | Allowed on supported Windows hosts |
 
 The adapter emits directional MXC egress and host-loopback settings while keeping
-general ingress denied. Sandbox-internal loopback is not host access. Selecting
-host loopback is explicit authorization; startup warns that commands and their
+general ingress denied. Sandbox-internal loopback is not host access. Selecting host loopback is explicit authorization; publication reports the
+warning through the Settings result and logs that commands and their
 dependencies can reach local services which may trust localhost. Risk alone does
 not block the choice. The native host-loopback permission is bidirectional, not
 an outbound-only exception. Unsupported host/request capabilities fail without
@@ -90,25 +112,29 @@ host-direct or wider-network fallback.
 
 Linux `outbound` requires MXC's private-namespace network helpers (slirp4netns,
 iproute2, util-linux, iptables/ip6tables and restore binaries), required kernel
-support and `/dev/net/tun`. Availability is checked at startup and revalidated
-by MXC at launch; no automatic installation or host-network namespace sharing.
-SDK 1.1.0 bubblewrap cannot honor host-loopback allow, so the third mode fails
-startup on Linux. Outbound is not a uniform public-internet-only guarantee:
+support and `/dev/net/tun`. Availability is checked during preparation, at bootstrap or during an apply, and
+revalidated by MXC at launch; no automatic installation or host-network namespace
+sharing. SDK 1.1.0 bubblewrap cannot honor host-loopback allow, so that mode fails
+publication on Linux. Outbound is not a uniform public-internet-only guarantee:
 Linux can reach private-network destinations; Windows with general ingress
 denied does not grant the privateNetworkClientServer capability. No domain
 allowlist or proxy is introduced.
 
-Edits require a Host restart. Running commands retain their original policy;
-Settings section saves preserve the value without applying it live. Sandbox-off
-still means host-direct execution, regardless of the saved network mode.
+Edits apply to later Root Turns without a Host restart. An admitted Turn, its
+Child Turns, an issued Smart evaluation and a delivered approval keep the
+generation they captured, so a running command never loses containment and no
+command is aborted to publish. A new Turn uses the published generation.
+Sandbox-off still means host-direct execution, regardless of the saved network
+mode.
 Approval remains separate: `manual` still requires Exec approval, `allow_all`
 does not remove confinement, and Tool-name deny stays final.
 
-## Ownership and startup
+## Ownership and publication
 
 ### Host file-tool policy
 
-With Sandbox enabled, Runtime builds one immutable `FilesystemPlan` from
+With Sandbox enabled, Runtime publishes one immutable `FilesystemPlan` per
+generation from
 dependency reads plus configured read/write/deny, eligible host `PATH`
 directories, and one `exec-temp` write grant for the shared Exec
 temporary directory on Windows and Linux. The host file-tool
@@ -139,7 +165,7 @@ the plan's identity rules; a directory inside the user home remains a candidate.
 `/` and any ancestor of host `/tmp` or of the temporary directory are excluded by
 that rule, not by a Host-specific term. A missing or non-directory candidate is
 skipped, an unreadable one is skipped with one warning line for that entry, and
-any other error still fails startup.
+any other error fails publication, whether at bootstrap or during an apply.
 A command's own `env.PATH` cannot create filesystem grants. Configure any
 additional runtime dependencies under Sandbox Read and output destinations
 under Sandbox Write.

@@ -1,7 +1,7 @@
 # Specification Revisions: Applied Sandbox Runtime
 
-> Status: Draft for owner review. Non-authoritative, Change-scoped text.
-> Applies only after [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) is accepted. Until then the four Authority documents named here stay unchanged.
+> Status: Applied 2026-12-14. Non-authoritative, Change-scoped provenance record.
+> [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) was accepted by the owner and these revisions are now in the four Authority documents named here. Keep this file only to show what was changed and why.
 > Basis: [Plan](plan.md) revision 2, the review and re-review findings recorded there, and [Spike P1 to P6](spike-results.md).
 
 Each revision names the exact current text and the replacement. Relative links

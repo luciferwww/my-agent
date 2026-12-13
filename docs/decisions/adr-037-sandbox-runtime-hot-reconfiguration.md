@@ -1,11 +1,16 @@
 # ADR-037: Applied Sandbox Runtime with a Turn-Boundary Switch
 
-> - **Status:** Proposed
+> - **Status:** Accepted
 > - **Decision date:** 2026-12-14 (revision 2)
 > - **Owner:** Project owner
-> - **Acceptance:** Not yet accepted. The owner answered the surrounding
->   semantics on 2026-12-14 and asked for a Slice plan; Delivery is not
->   authorized.
+> - **Acceptance:** Accepted by the owner on 2026-12-14. The four contract
+>   revisions it names are applied in
+>   [Sandbox Execution](../specifications/sandbox-execution.md),
+>   [Runtime Composition](../specifications/runtime-composition.md),
+>   [Approval Lifecycle](../specifications/approval-lifecycle.md) and
+>   [Configuration](../specifications/configuration.md). Implementation and
+>   validation remain with the Change; Delivery is not authorized by this
+>   acceptance.
 > - **Related Plan:** [Sandbox Runtime Hot Toggle](../changes/active/sandbox-runtime-hot-toggle/plan.md)
 > - **Specifications:** [Sandbox Execution](../specifications/sandbox-execution.md),
 >   [Runtime Composition](../specifications/runtime-composition.md),

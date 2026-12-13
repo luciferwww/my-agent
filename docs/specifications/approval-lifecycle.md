@@ -108,17 +108,36 @@ type SessionPermissionMode = 'manual' | 'smart' | 'allow_all';
 Modes do not add an automatic invocation-level request. Rules must allow the
 whole request or review it once as a whole; do not execute a permitted subset.
 
-Smart and Allow All require the actual applied Sandbox to be enabled.
-Manual does not. Use immutable applied/startup facts, not merely saved
-Settings or a UI checkbox. Saved-on but unapplied-off cannot qualify;
-saved-off while applied-on does not silently change running policy.
-Invalid/unknown mode or an unmet prerequisite fails explicitly and preserves
-the previous mode. Do not enable Sandbox, modify configuration or use
-Host-direct execution as a fallback. Sandbox-on is not extension/MCP isolation.
+Smart and Allow All require containment to be published for the generation the
+reader is acting under. Manual does not. Use the published generation, not saved
+Settings, a startup snapshot or a UI checkbox. A declaration is refused while the
+prerequisite is unmet, so a declared mode is always one the user could select at
+the time.
+
+A Session declares its mode and the effective mode is derived:
+effective = sandboxEnabled ? declared : manual. `sandboxEnabled` is the generation
+in effect for the reader: an admitted Turn and its Child Turns use the generation
+they captured at admission, while Session-level commands and emitted client state
+use the published generation. Withdrawing the capability therefore does not rewrite
+a declaration: new Turns and clients read and receive manual, an admitted Turn keeps
+authorizing against the mode and containment it captured, and a later enable makes
+the declared mode effective again for new Turns. The declaration is still read live
+per authorization within a Turn; only the capability it is folded with is fixed for
+that Turn.
+
+Every effective change visible to clients is emitted, including a change caused by
+capability rather than by user action. A transition into allow_all supplies
+`session_allow_all` candidates for that Session's pending requests through the same
+path a user selection uses; each still finalizes after its required checks, so this
+is not immediate settlement. Invalid/unknown mode fails explicitly and preserves the
+previous declaration. Do not enable Sandbox, modify configuration or use Host-direct
+execution as a fallback. Sandbox-on is not extension/MCP isolation.
 
 Mode is process-local Runtime memory, not configuration, Transcript, Memory,
-Agent Context or client storage. Retain default manual, mode across disconnect
-and Turns, restart/resume/fork/unarchive reset, and archive/delete cleanup.
+Agent Context or client storage. The declaration is process-local too: a restart
+loses it together with the effective mode, and neither a disable nor an enable
+persists either. Retain default manual, mode across disconnect and Turns,
+restart/resume/fork/unarchive reset, and archive/delete cleanup.
 Read Root live mode per authorization, not once per Turn.
 Switching to Smart affects later authorization without consuming existing
 human pending entries. A legal Allow All transition supplies candidates only

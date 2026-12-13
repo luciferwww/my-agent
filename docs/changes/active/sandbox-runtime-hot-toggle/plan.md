@@ -1,6 +1,6 @@
 # Sandbox Runtime Hot Toggle
 
-> Status: Proposed; Architecture Slice, revision 2. Awaiting owner acceptance of the item plan, [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) and the specification revisions before Delivery.
+> Status: Proposed; Architecture Slice, revision 2. [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) was accepted on 2026-12-14 and its four contract revisions are applied; the item plan itself and Delivery are still awaiting owner acceptance.
 > Type: Architecture Slice
 > Origin: [Sandbox Runtime Hot Toggle Spike](spike-results.md) (Completed 2026-12-14)
 > Owner: Project owner
@@ -160,8 +160,8 @@ blocks.
 | Spikes for remaining unknowns | [Complete](spike-results.md): repeatable creation, containment, explicit failure, prompt-fact timing, and twenty-toggle accumulation on both hosts (P6 addendum) |
 | Plan Items with acceptance criteria | SHT-1 to SHT-7 below |
 | Non-goals and boundaries | Above |
-| Accepted ADR | [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) - Proposed, needs owner acceptance |
-| Accepted Specification revisions | [Drafts](spec-revisions.md) exist for [Sandbox Execution](../../../specifications/sandbox-execution.md), [Runtime Composition](../../../specifications/runtime-composition.md), [Approval Lifecycle](../../../specifications/approval-lifecycle.md) and [Configuration](../../../specifications/configuration.md); applying them waits for ADR-037 acceptance |
+| Accepted ADR | [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) - **Accepted** 2026-12-14 |
+| Applied Specification revisions | Applied on 2026-12-14 in [Sandbox Execution](../../../specifications/sandbox-execution.md), [Runtime Composition](../../../specifications/runtime-composition.md), [Approval Lifecycle](../../../specifications/approval-lifecycle.md) and [Configuration](../../../specifications/configuration.md); [the draft](spec-revisions.md) is retained as the provenance record |
 | Current Architecture and specification updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md`, `docs/specifications/configuration.md` |
 | Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
 | Compatibility and removal | The startup-difference `restartRequired` marker for `agents:sandbox` is removed once the applied path exists; no compatibility flag is kept |
