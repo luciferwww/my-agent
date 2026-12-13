@@ -14,6 +14,8 @@ retaining a Change record.
 ## Active
 
 
+- [Sandbox Runtime Hot Toggle](active/sandbox-runtime-hot-toggle/spike-specification.md) — Proposed Spike Spec, execution not yet authorized. Asks whether an applied Sandbox can be enabled or disabled without a Host restart while every admitted Turn and delivered approval keeps its original policy. The owner already decided the surrounding semantics: `smart`/`allow_all` Sessions revert to `manual` on disable, issued evaluations and pending approvals stay unchanged, and `FilesystemPlan` timing is decided by the Spike with a Turn boundary as the accepted fallback.
+
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Proposed presentation-only design for Classic colors, Chinese-friendly typography and chat-flow readability, with a [static visual prototype](active/classic-theme-refresh/mockup.html). Scope confirmed; design and Delivery not yet accepted.
 
 
