@@ -178,7 +178,7 @@ plan changes shape.
 
 ## Follow-up
 
-- The Linux acceptance Turn for [Sandbox Image Delivery](../changes/active/sandbox-image-delivery/plan.md)
+- The Linux acceptance Turn for [Sandbox Image Delivery](../changes/archive/sandbox-image-delivery/plan.md)
   runs after this decision, because a realistic acceptance command depends on
   the name resolution it establishes.
 

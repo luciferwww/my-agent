@@ -4,7 +4,7 @@
 > Decision date: 2026-12-13
 > Owner: Project owner
 > Acceptance: The owner accepted this decision and its specification revision on 2026-12-13 before implementation, with the Revision triggers below as the reopening condition.
-> Related Plan: [Sandbox Image Delivery](../changes/active/sandbox-image-delivery/plan.md), items SID-1 and SID-4
+> Related Plan: [Sandbox Image Delivery](../changes/archive/sandbox-image-delivery/plan.md), items SID-1 and SID-4
 > Specifications: [Attachments Support](../specifications/attachments-support.md#published-image-artifacts)
 > Supersedes: none. Amends the "Windows with sandboxing disabled" scope in the Published image Artifacts contract.
 > Amendment 1: Linux confined read, accepted by the owner on 2026-12-13 and implemented during SID-4. It replaces the opening sentence and the Host- and path-related clauses of the Decision and the Windows-only consequence, and qualifies the Host and relative-path revision triggers.
@@ -344,7 +344,7 @@ Artifacts already committed stay valid.
 ## Follow-up
 
 - Live acceptance (generate, store, publish, browser preview/download) stays with
-  [Sandbox Image Delivery](../changes/active/sandbox-image-delivery/plan.md): item
+  [Sandbox Image Delivery](../changes/archive/sandbox-image-delivery/plan.md): item
   SID-3 for Windows, item SID-4 for Linux.
 
 Process authority: [Development Workflow](../governance/development-workflow.md).

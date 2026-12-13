@@ -1,6 +1,6 @@
 # Sandbox Image Delivery
 
-> Status: Accepted; SID-1, SID-2, SID-3 and SID-4 completed
+> Status: Accepted; SID-1, SID-2, SID-3 and SID-4 completed on 2026-12-13 and the Change archived the same day
 > Type: Architecture Slice
 > Origin: remaining gates recorded by [Session Work Files](../../archive/session-work-files/plan.md)
 > Owner: Project owner

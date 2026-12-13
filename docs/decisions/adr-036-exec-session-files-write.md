@@ -4,7 +4,7 @@
 > Decision date: 2026-12-13
 > Owner: Project owner
 > Acceptance: Accepted by the owner on 2026-12-13. Contract revision 4 of [Sandbox Execution](../specifications/sandbox-execution.md) records the grant in the authority document.
-> Related Plan: [Sandbox Image Delivery](../changes/active/sandbox-image-delivery/plan.md), item SID-2
+> Related Plan: [Sandbox Image Delivery](../changes/archive/sandbox-image-delivery/plan.md), item SID-2
 > Specifications: [Sandbox Execution](../specifications/sandbox-execution.md), [Tools and Hooks](../specifications/tools-and-hooks.md)
 > Supersedes: none; amends the Exec projection boundary in [ADR-031](adr-031-shared-sandbox-filesystem-plan.md) by allowing one validated per-run Session files root outside the plan
 

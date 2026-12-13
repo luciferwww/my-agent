@@ -2,7 +2,7 @@
 
 > Status: Accepted; delivered scope closed
 > Type: Architecture Slice
-> Acceptance: The owner accepted the delivered file-tool scope and closed this Change on 2026-12-13. Two image-delivery gates it recorded were never enabled; they moved to [Sandbox Image Delivery](../../active/sandbox-image-delivery/plan.md) and are not part of this delivery.
+> Acceptance: The owner accepted the delivered file-tool scope and closed this Change on 2026-12-13. Two image-delivery gates it recorded were never enabled; they moved to [Sandbox Image Delivery](../sandbox-image-delivery/plan.md) and are not part of this delivery.
 
 ## Goal
 
