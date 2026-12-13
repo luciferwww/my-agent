@@ -182,14 +182,18 @@ prompts and returned the tool results.
 | Write to the parent `work/<sessionId>` | Denied | `EPERM` (`errno -4088`) |
 | Write to the Agent Home root | Denied while the root stays listable | `EPERM`; `readdir` of the root succeeded |
 | Create and write into another Session directory | Denied | `EPERM` on `mkdir` |
-| Create a subdirectory named by configured deny under Session files | Denied | `EPERM` on `mkdir`; the same command succeeds once that deny rule is absent |
+| Create a subdirectory named by configured deny under Session files | Denied | `EPERM` on `mkdir` for the exact configured path; unrelated names and the same command without that deny rule succeed |
+| Create and write into ordinary subdirectories under Session files | Allowed | `sub2/deep.txt` created and read back; `list_dir` agreed |
 | Delegated Turn through `task` writes into Session files | Denied | `EPERM` on `open`; the root Turn succeeded on the same directory |
 | Host `read_file` reads what `exec` wrote | Same bytes | `p6-ok` from the same absolute path |
 
-Two conclusions the probes settled: the writable surface is exactly the
-Session files directory and not a flat file list, and a denied path under the
-grant fails at creation, which is configured deny behaving as specified rather
-than a narrower grant.
+Two conclusions the probes settled: the Session files directory is writable as a
+tree rather than as a flat list of files, and a denied path under the grant fails
+at creation for that exact path only. The deny probe was run twice because the
+first version changed two variables at once; the second run showed that unrelated
+names, `secrets`, and nested `sub2/secret` succeed, and that the denial follows
+the configured path case-insensitively on Windows, which is path-rule behaviour
+and not a name blacklist.
 
 A first probe that wrote to `%USERPROFILE%` proved nothing: `exec` redirects
 `USERPROFILE` and `HOME` to the per-run private root, so the write never reached
