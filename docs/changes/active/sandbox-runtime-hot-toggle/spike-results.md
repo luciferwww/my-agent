@@ -122,14 +122,16 @@ Reading:
 
 1. **No observable accumulation over twenty toggles.** Creation time is flat
    between the first and second ten cycles on both hosts, and the per-cycle RSS
-   delta is zero. This does not prove that container handles are released, because
-   Node exposes no handle count here; it bounds the risk to "unobservable in
-   twenty cycles".
-2. **The 0.85 s first activation is a process-level cost, not a per-toggle cost.**
-   The same runner construction that took 854–872 ms at first use in the earlier
-   run took about 29 ms per cycle here, once the SDK was already loaded in the
-   process. A publication therefore costs the probe plus nearly nothing on every
-   toggle after the first.
+   delta reads as zero. Precision: the delta was read at 1 MB granularity, no
+   baseline RSS was captured before cycle 1, and Node exposes no handle count
+   here. This bounds accumulation to "not visible at 1 MB per cycle over twenty
+   cycles"; it does not prove that container handles are released.
+2. **Steady state is about 29 ms; the 0.85 s first activation is a one-off.**
+   The same construction that took 854–872 ms at first use in the earlier run took
+   about 29 ms per cycle here. What the one-off consists of is not isolated by this
+   probe: it ran with the SDK already imported, so SDK load and first container or
+   image setup are not separated. The decision only needs the worst case, which is
+   recorded.
 3. **Consequence for finding 2 above.** Its inference that Linux "needs a visible
    pending state" is superseded: the worst case is a single 0.85 s first
    activation inside a Settings save that already blocks on a runtime apply, and

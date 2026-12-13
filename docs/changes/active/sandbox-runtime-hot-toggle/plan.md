@@ -94,15 +94,18 @@ blocks.
 
 | Finding | Resolution | Evidence |
 | --- | --- | --- |
-| Read-point inventory incomplete; SHT-3 acceptance unreachable | Sites 7 and 4/5 added; SHT-4 now owns the mode prerequisite and SHT-2 owns the evaluator facts | `[V]` table above |
+| Read-point inventory incomplete; the original SHT-3 acceptance was unreachable | Sites 7 and 4/5 added; SHT-2 now owns the mode prerequisite and the evaluator facts | `[V]` table above |
 | A "preparing" state cannot exist: Settings serializes saves and has no push channel | Withdrawn. The apply is awaited inside the serialized save, exactly like the LLM section, and the existing `applicationState` vocabulary is reused | `[V]` `settings-manager.ts:263-305`, `:105`, `client/settings.ts:16-24` |
 | A failed enable can leave an unbootable configuration | Roll the saved file back, as the LLM section does, and report `fileState`/`rollback` | `[V]` `settings-manager.ts:307+` |
-| Enabling from a Sandbox-off start needs a Tool registration change; scope understated | Confirmed as a real, separable item sized from evidence: nine Tool factories branch on `bridge` presence or `policy` presence per call (`read-file`, `write-file`, `edit-file`, `apply-patch`, `list-dir`, `read-image`, `file-search`, `grep-search`, `exec`), so the off state cannot be represented by a facade | `[V]` grep of `bridge ?`/`policy?.` in `src/builtins/tools/environment/**`; see [D-2] |
-| Authoritative documents list wrong or missing | Corrected: `docs/architecture/configuration.md` and `docs/architecture/builtin-tools.md` added, the non-existent `docs/architecture/runtime-composition.md` removed | `[V]` `configuration.md:72,85-90`, `builtin-tools.md:127-131,162` |
+| Enabling from a Sandbox-off start needs a Tool registration change; scope understated | Real, but **smaller than first assessed**. The per-call resolution seam already exists in all eight file and image Tools; the defaulting rule is what cannot express "no policy now". `exec` needs no factory change at all. Re-assessed as about three lines per Tool plus one contribution change, no signature change | `[V]` `read-file-tool.ts:75` and the seven identical sites; `exec-types.ts:173` |
+| Authoritative documents list wrong or missing | Corrected: `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md` **and `docs/specifications/configuration.md`** added, the non-existent `docs/architecture/runtime-composition.md` removed | `[V]` `architecture/configuration.md:72,85-90`, `architecture/builtin-tools.md:127-131,162`, `specifications/configuration.md:57` |
 | Child Turn inheritance undefined | Defined above; Child Turns inherit the parent generation | `[V]` `runtime-builder.ts:880-903` |
 | Host-loopback warning has no channel after a hot enable | The sandbox apply returns `warnings`, the field the LLM apply already returns | `[V]` `settings-manager.ts:298-301` |
 | ADR overstated "only operator-facing switch" and misattributed the startup-only fact | ADR-037 corrected: memory and Extension enablement also restart; the startup-only fact comes from ADR-028 and the Sandbox specification, not ADR-031 | `[V]` `runtime.md:266-274`, `specifications/sandbox-execution.md:16-18` |
 | Mode downgrade has no enumeration; status type would need widening | `SessionPermissionRegistry` gains `entries()` over a source that already exists; no shared type change is needed once the LLM-shaped apply is reused | `[V]` `SessionPermissionRegistry.ts:6-63`, `SessionCoordinator.ts:55,80` |
+| Client needs Sandbox status wording and new states | Superseded: the client already renders `restartRequired` and any `applicationStatus !== 'current'` generically, and already handles `rollback_failed` | `[V]` `SettingsPanel.vue:90,481,608-609,317-320` |
+| Reverting before publication is enough | Re-review finding against the first revision of this plan: mode changes are not serialized with Settings saves, so the gap between revert and publish admits a new `smart` selection. The switch needs a revert, a publish and an idempotent sweep | `[V]` `RuntimeApp.ts:409-441` |
+| Repeated toggles show no accumulation | True within measurement resolution only: the delta was read at 1 MB granularity per cycle, no baseline RSS was captured before cycle 1, and Node exposes no handle count | `[V]`/`[S: P6]` |
 
 ## Non-goals
 
@@ -112,8 +115,8 @@ blocks.
 - No change to `agents:memory`, Extension or LLM enablement, which keep their own
   restart semantics `[V: runtime.md:266-274]`.
 - No mid-Turn system prompt rewrite and no re-admission of running Turns.
-- No new UI surface; only status wording and control state in the existing
-  `agents:sandbox` section.
+- No new UI surface and no client change: the `agents:sandbox` section simply
+  stops reporting `restartRequired`, which the existing panel already renders.
 
 ## Readiness before Delivery
 
@@ -124,7 +127,7 @@ blocks.
 | Non-goals and boundaries | Above |
 | Accepted ADR | [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) - Proposed, needs owner acceptance |
 | Accepted Specification revisions | [Sandbox Execution](../../../specifications/sandbox-execution.md), [Runtime Composition](../../../specifications/runtime-composition.md), [Approval Lifecycle](../../../specifications/approval-lifecycle.md) - not drafted; revision text follows ADR-037 acceptance |
-| Current Architecture updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md` |
+| Current Architecture and specification updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md`, `docs/specifications/configuration.md` |
 | Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
 | Compatibility and removal | The startup-difference `restartRequired` marker for `agents:sandbox` is removed once the applied path exists; no compatibility flag is kept |
 | Owner decisions | D-1, D-2, D-3 below, all decided 2026-12-14 |
@@ -164,20 +167,35 @@ captured generation; one test proving a published switch is invisible to an
 admitted Turn and visible to the next; one test proving a Child Turn spawned by an
 admitted Turn keeps the parent generation.
 
-### SHT-3: Make the Environment unit read its view per call
+### SHT-3: Make access resolution generation-aware
 
-Only an enable from a Sandbox-off start needs this; a Runtime that starts
-contained can publish a new plan while the unit keeps its registration `[D-2]`.
+Only needed for a switch that starts from Sandbox off `[D-2]`. This is smaller
+than a registration change and does not change a Tool factory signature, because
+the per-call seam already exists: all eight file and image Tools resolve their
+policy and bridge per execution `[V: read-file-tool.ts:75, write-file-tool.ts:44,
+edit-file-tool.ts:59, apply-patch-tool.ts:274, list-dir-tool.ts:40,
+read-image-tool.ts:49, file-search-tool.ts:54, grep-search-tool.ts:83]`.
 
-The nine Tool factories branch on `bridge`/`policy` presence inside their
-execution path `[V]`, so a delegating facade cannot represent "no bridge". The
-change is therefore signature level: each factory accepts a `() => view` accessor
-and resolves it per call.
+What that seam cannot express is "the current generation has no policy": the
+defaulting form `const { policy = basePolicy, bridge = baseBridge } = ...` puts the
+registration-time values back whenever the resolution has nothing to say. Three
+changes, none of them a signature change:
 
-Acceptance: registered-once unit observes a newly published view on the next
-call; the host-direct path stays free of policy and bridge work; existing Tool
-suites pass unchanged.
+- `contribution.ts:40` always supplies `resolveAccess` instead of only when a plan
+  existed at registration.
+- Each of the eight Tools distinguishes "no per-call override" from "the current
+  generation has no policy" at that one line, about three lines each.
+- `exec` needs no Tool change: `CommandRunner` is a plain function type
+  `[V: exec-types.ts:173]`, so a delegating closure over the current generation,
+  falling back to host-direct, is enough.
 
+A facade over the frozen policy and bridge is rejected because the Tools branch on
+presence, not on content `[V: same sites]`.
+
+Acceptance: a unit registered while Sandbox was off executes contained after a
+publish and host-direct again after a disable, with no re-registration; a unit
+registered while contained loses containment on disable; the host-direct path does
+no policy or bridge work; the existing Tool suites pass unchanged.
 ### SHT-4: Apply `agents:sandbox` saves without a restart
 
 Mirror the LLM section, which is the existing specification for this shape
@@ -205,28 +223,42 @@ failed enable.
 ### SHT-5: Revert `smart`/`allow_all` on disable
 
 Add `entries()` to `SessionPermissionRegistry` `[V: SessionPermissionRegistry.ts:6-63]`.
-On a successful disable, revert every live Session in those modes to `manual`
-before publication, then let the existing `session_permission_mode_changed`
-broadcast inform clients. Issued Smart evaluations and pending approvals are left
-untouched and keep the generation they captured `[V:
+Mode selection and Settings saves are independent entry points
+`[V: RuntimeApp.ts:409-441]`, which is why one ordering is not enough:
+
+- Revert before publication, so the published runtime never coexists with a mode
+  it cannot satisfy.
+- Publish.
+- Sweep again, because a selection can land in the gap while the prerequisite
+  still reads the old generation `[V: RuntimeApp.ts:434-438]`.
+
+The sweep is idempotent and cheap. Issued Smart evaluations and pending approvals
+are left untouched and keep the generation they captured `[V:
 docs/specifications/approval-lifecycle.md:122-125]`.
 
-Acceptance: focused tests for both modes, for a Session created between prepare
-and publish, and for an approval delivered before the revert; no window where a
-Session reports a mode the published runtime cannot satisfy.
+A later enable does not restore the reverted modes; Sessions stay `manual` until
+the user selects a mode again `[D-4]`.
 
+Acceptance: focused tests for both modes, for a Session created between prepare
+and publish, and for a mode selection made between the revert and the publish that
+ends in `manual`; no window where a Session reports a mode the published runtime
+cannot satisfy.
 ### SHT-6: Replace the restart marker with applied status
 
 The `agents:sandbox` section compares saved values with the last applied
 generation instead of the startup baseline `[V: runtime-builder.ts:437,
-section-views.ts:30-34]`, and reports the apply outcome. Client wording loses
-"requires a service restart" for Sandbox. `agents:memory` and Extension sections
-keep their restart semantics.
+section-views.ts:29-34]`, and reports the apply outcome through the existing
+`applicationState` and `fileState`/`rollback` vocabulary.
 
-Acceptance: section-view tests for applied, failed and reverted states, plus a
-client test for the statuses the existing `applicationStatus` vocabulary already
-carries.
+No client change is expected: the panel renders `restartRequired` and any
+`applicationStatus !== 'current'` generically and already handles a
+`rollback_failed` result `[V: SettingsPanel.vue:90,317-320,481,608-609]`. SHT-6
+therefore verifies the client rather than extending it, and `agents:memory` and
+Extension sections keep their restart semantics.
 
+Acceptance: section-view tests for applied, failed and reverted states; one client
+test proving a Sandbox save no longer shows a restart badge while the other
+sections still do.
 ### SHT-7: Validate on both Hosts without a restart
 
 - Focused and Contract tests for SHT-1 to SHT-6.
@@ -250,13 +282,18 @@ Acceptance: recorded results in this Change plus Current Architecture updates fo
   2026-12-14 and by `[S: P5]`. Consequence: a switch never affects the Turn that
   is running, including its Child Turns.
 - **D-2: Scope of an enable from a Sandbox-off start.** Decided on 2026-12-14:
-  included. SHT-3 changes nine Tool factory signatures so the off state can become
-  contained without re-registration. The deferred alternative - shipping only
-  contained-start to disable and contained to contained, with "off to on needs a
-  restart" - is not taken.
+  included. SHT-3 wires the existing per-call resolution seam to the published
+  generation so the off state can become contained without re-registration; after
+  re-review this is about three lines in each of eight Tools plus one contribution
+  change, and no factory signature change. The deferred alternative - shipping
+  only contained-start to disable and contained to contained, with "off to on
+  needs a restart" - is not taken.
 - **D-3: Client notice.** Decided on 2026-12-14: `warnings` only, reusing the LLM
   section's field. No separate "containment changes at the next Turn" notice is
   added.
+- **D-4: Re-enabling does not restore the modes a disable reverted.** Proposed
+  default, needs confirmation: Sessions stay `manual` after an enable, because
+  restoring a mode silently would grant a broader mode without a user action.
 
 ## Open questions
 
@@ -272,9 +309,12 @@ Acceptance: recorded results in this Change plus Current Architecture updates fo
   Node exposes no handle count, so "no leaked container handles" stays unproven;
   it is not assumed either. SHT-7 repeats the measurement inside a live Runtime,
   and a runner lifecycle seam becomes a follow-up item only if that shows growth.
-- **Q2b: The 0.85 s first activation is a process-level cost.** Closed: the same
-  construction costs about 29 ms per cycle once the SDK is loaded `[S: P6]`, so
-  only the first publication in a process pays the probe and load cost.
+- **Q2b: What the 0.85 s first activation is made of.** Partly open. Steady-state
+  construction is about 29 ms per cycle `[S: P6]`, so the one-off cost is real but
+  was not isolated: P6 cannot separate SDK load from first container or image
+  setup, and it ran with the SDK already imported. It does not change the decision
+  (0.85 s fits the 60 s budget) and is recorded so nobody later claims it was
+  measured.
 - **Q3: Windows first activation under a live Turn.** Measured only in a
   dedicated probe process `[S: P1]`. SHT-7 measures it inside a running Runtime;
   if the probe blocks the Turn loop, prepare moves off the event loop.
@@ -305,9 +345,10 @@ Acceptance: recorded results in this Change plus Current Architecture updates fo
   pretending to be a public Extension hot-load API.
 - [Approval Lifecycle](../../../specifications/approval-lifecycle.md) - the mode
   prerequisite and what happens to pending entries on disable.
-- [Configuration](../../../architecture/configuration.md) and
-  [Built-in Tools](../../../architecture/builtin-tools.md) - the two Current
-  Architecture pages that still say startup-only.
+- [Configuration](../../../architecture/configuration.md),
+  [Built-in Tools](../../../architecture/builtin-tools.md) and
+  [Configuration specification](../../../specifications/configuration.md) line 57 -
+  the pages that still call the leaf startup-only.
 - [ADR-028](../../../decisions/adr-028-mxc-windows-exec.md) and
   [ADR-031](../../../decisions/adr-031-shared-sandbox-filesystem-plan.md),
   [ADR-033](../../../decisions/adr-033-exec-shared-temporary-directory.md),

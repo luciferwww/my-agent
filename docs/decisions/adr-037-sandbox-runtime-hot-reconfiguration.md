@@ -69,12 +69,17 @@ Two constraints frame the decision:
    host-direct execution.
 4. Disabling the Sandbox reverts live `smart` and `allow_all` Sessions to
    `manual` before publication, because those modes require the published Sandbox.
-   Sessions are enumerated from the permission registry, not inferred.
+   Sessions are enumerated from the permission registry, not inferred. Because a
+   mode selection is not serialized with a Settings save, the switch also sweeps
+   once after publication; a single ordering cannot close the gap. A later enable
+   does not restore a reverted mode.
 5. Enabling from a Sandbox-off start is in scope: the Environment unit resolves
-   its policy, bridge and runner view per call, so a registration made while
-   Sandbox was off can execute contained later. The unit is not re-registered.
-   The apply reports `warnings`, the field the LLM section already returns, and
-   adds no separate client notice.
+   its policy and bridge per call, so a registration made while Sandbox was off
+   can execute contained later without re-registration. The existing per-call
+   seam is reused; only its "nothing to override" defaulting must learn to express
+   "the current generation has no policy", which is about three lines per Tool and
+   no factory signature change. The apply reports `warnings`, the field the LLM
+   section already returns, and adds no separate client notice.
 6. The permission-mode prerequisite reads the published generation, not the
    bootstrap configuration, so a hot enable makes `smart` selectable and a hot
    disable cannot leave a selectable mode the runtime cannot satisfy.
@@ -119,8 +124,12 @@ Two constraints frame the decision:
   startup-only; `runtime-composition.md` gains one internal reconfiguration
   entry; `approval-lifecycle.md` records the disable revert and the untouched
   pending entries; `docs/architecture/configuration.md`,
-  `docs/architecture/builtin-tools.md` and `docs/architecture/runtime.md` lose
-  their startup-only statements for this section.
+  `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md` and
+  `docs/specifications/configuration.md` lose their startup-only statements for
+  this section.
+- No client change is required: the panel already renders `restartRequired` and
+  any non-`current` application status generically, and already handles a
+  `rollback_failed` result.
 - `agents:memory` and Extension enablement keep their restart semantics. This
   ADR does not generalize to them.
 
@@ -136,3 +145,7 @@ Two constraints frame the decision:
 - **Probe cost under load.** The activation numbers were measured in a dedicated
   probe process. SHT-7 measures the same switch inside a running Runtime; if the
   probe blocks the Turn loop, preparation moves off the event loop.
+- **Composition of the 0.85 s first activation.** Steady state is about 29 ms per
+  publication, so the one-off cost was not isolated between SDK load and first
+  container or image setup. Recorded as measured-but-unexplained; it does not
+  change the decision.
