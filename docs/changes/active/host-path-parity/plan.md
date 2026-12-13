@@ -102,13 +102,15 @@ The counts are each run's output.
 | The two sandbox unit files on Linux | 19 passed, 5 skipped (24): the new Linux derivation, relocated-`TMPDIR` and Linux child-`PATH` cases pass. Removing the Linux `/tmp` term makes the relocated-`TMPDIR` case fail, so it covers that term |
 | `npx vitest run --config vitest.integration.config.ts src/builtins/tools/environment/process/sandbox/mxc.integration.test.ts` on Linux | 13 passed, 1 skipped (14), including a command installed in an eligible host `PATH` directory resolving by name inside a real `bubblewrap` sandbox |
 | The same integration file on Windows | 9 passed, 5 skipped (14) in the Windows base container; the skipped cases are Linux-only |
-| `npx vitest run --config vitest.unit.config.ts src/runtime src/builtins/tools/environment src/core/session` on Linux | 730 passed, 6 skipped, 2 failed: both failures are pre-existing on Linux and unchanged by this work — `filesystem-plan.test.ts` "uses platform identity for grant deduplication", which compares a path with itself on non-Windows and was confirmed failing with this change stashed, and the `keeps scratch files out of Session files …` case recorded in [Sandbox Image Delivery](../sandbox-image-delivery/plan.md#recorded-checks-sid-4-delivery) |
+| `npx vitest run --config vitest.unit.config.ts src/runtime src/builtins/tools/environment src/core/session` on Linux | 61 files, 732 passed, 6 skipped, no failures. The two Linux cases that failed before this work are fixed by the next two rows |
+| `npx vitest run --config vitest.unit.config.ts src/builtins/tools/environment/common/filesystem-plan.test.ts` on both Hosts | 4 passed on Windows and 4 passed on Linux: the identity case compared `root` with itself on non-Windows, so it now always compares the upper-case variant and still expects one grant on Windows, two on Linux |
+| `npx vitest run --config vitest.unit.config.ts src/runtime/RuntimeApp.intake.test.ts -t "keeps scratch files out of Session files"` on both Hosts | 1 passed on Windows and 1 passed on Linux: Linux rejects the host temp root itself as a configured path (`config.test.ts`), so the case grants a subdirectory there and asserts the prompt does not advertise a Host temp directory that the policy cannot write as a whole |
 | The same three directories on Windows | 61 files, 727 passed, 11 skipped, no failures |
 | `git diff --check` | Clean |
 
 Both Hosts were executed: Linux for the new behavior, and Windows for the
-unchanged derivation, the full build and the Windows base container. The only
-failing cases anywhere are the two pre-existing Linux ones above.
+unchanged derivation, the full build and the Windows base container. The three
+directories have no failing cases on either Host.
 
 ## Implementation note
 

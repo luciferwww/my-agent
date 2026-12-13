@@ -50,7 +50,9 @@ describe('filesystem plan', () => {
   });
 
   it('uses platform identity for grant deduplication', () => {
-    const variant = process.platform === 'win32' ? root.toUpperCase() : root;
+    // Identity folds case on Windows only, so the same case variant collapses there and stays
+    // distinct on a case-sensitive Host.
+    const variant = root.toUpperCase();
     const plan = createFilesystemPlan(resolveSandboxConfig({
       enabled: true,
       read: [root, variant],

@@ -135,6 +135,11 @@ are each run's output.
 | The same two files on Linux with `-t publish` | 6 passed, 67 skipped: the png and gif publication cases, Sandbox-enabled publication with escaping-path rejection, the unregistered and disabled publisher scenarios, and the Fork reclamation-scan case. |
 | `git diff --check` | Clean |
 
+The Linux failure in that table was a test-scenario defect, not a product defect: the case
+configured the host temp root, which Linux rejects. It was fixed with [Host PATH
+Parity](../host-path-parity/plan.md#recorded-checks-hpp-1-delivery), whose three-directory run
+now has no failing case on either Host.
+
 Live browser acceptance of the sandboxed path remains unverified on both Hosts.
 
 ## Related contracts

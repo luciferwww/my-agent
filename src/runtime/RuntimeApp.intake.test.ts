@@ -358,7 +358,10 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
 
   it('keeps scratch files out of Session files when Sandbox policy permits host temp writes', async () => {
     const requests: ModelInvocationRequest[] = [];
-    const temp = resolve(tmpdir());
+    // Linux rejects the host temp root itself as a configured path, so it grants a subdirectory
+    // there; the prompt advertises a Host temp directory only when the policy writes all of it.
+    const linux = process.platform === 'linux';
+    const temp = linux ? join(tmpdir(), basename(agentHome)) : resolve(tmpdir());
     const calls: Array<{ name: string; input: Record<string, unknown> }> = [];
     const scratch = join(temp, basename(agentHome), 'scratch.txt');
     const csv = 'id,name\n1,Ada\n';
@@ -370,7 +373,8 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       },
       beforeModelRequest: async request => {
         if (requests.length === 0) {
-          expect(request.system).toContain(`Host system temporary directory: ${temp}`);
+          if (linux) expect(request.system).not.toContain('Host system temporary directory:');
+          else expect(request.system).toContain(`Host system temporary directory: ${temp}`);
           const output = request.system?.match(/^Write session files to: (.+)$/m)?.[1];
           if (!output) throw new Error('Missing Session files directory in prompt.');
           calls.push(
