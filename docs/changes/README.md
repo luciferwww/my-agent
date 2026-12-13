@@ -13,11 +13,13 @@ retaining a Change record.
 
 ## Active
 
-- [Session Work Files](active/session-work-files/plan.md) — Windows and Linux Session-scoped host Bridge grant and default output guidance. The owner verified default saving on a real Windows Agent with Sandbox on and off; `exec` grants remain out of scope.
+- [Sandbox Image Delivery](active/sandbox-image-delivery/plan.md) — Proposed Architecture Slice carrying the two remaining image-delivery gates split out of Session Work Files: qualifying Sandbox-enabled publish_image, and the protected Agent Home / per-run lease boundary before exec may write into the owning Session directory. Includes one end-to-end acceptance step and the open Linux decision. No implementation is authorized.
 
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Proposed presentation-only design for Classic colors, Chinese-friendly typography and chat-flow readability, with a [static visual prototype](active/classic-theme-refresh/mockup.html). Scope confirmed; design and Delivery not yet accepted.
 
 ## Archived
+
+- [Session Work Files](archive/session-work-files/plan.md) — Owner verified default saving on a real Windows Agent with Sandbox on and off and closed the delivered file-tool scope on 2026-12-13. The host Bridge grant, Fork isolation and Windows/Linux parity are delivered; `exec` still receives no Session grant and Sandbox-enabled `publish_image` stays disabled. The two remaining image-delivery gates moved to [Sandbox Image Delivery](active/sandbox-image-delivery/plan.md).
 
 - [Exec Shared Temporary Directory](archive/exec-shared-temp/plan.md), with its [Spike Results](archive/exec-shared-temp/spike-results.md) and [contract revision](archive/exec-shared-temp/specification.md) — Owner accepted [ADR-033](../decisions/adr-033-exec-shared-temporary-directory.md) and archived the Change on 2026-12-13 after an interactive Agent verification of the handoff. Sandboxed `exec` now uses one host-visible `<host temp>/my-agent-tmp` directory, created owner-only, delivered through the trusted bootstrap on Windows and Linux, and authored in the `FilesystemPlan` as an `exec-temp` write grant. Recorded evidence: 618 focused Unit cases, native Windows MXC integration (9 passed), native Linux bubblewrap integration (12 passed) and an interactive generate-then-deliver check.
 

@@ -1,7 +1,8 @@
 # Session Work Files
 
-> Status: Active; owner confirmed default saving with Sandbox on and off
+> Status: Accepted; delivered scope closed
 > Type: Architecture Slice
+> Acceptance: The owner accepted the delivered file-tool scope and closed this Change on 2026-12-13. Two image-delivery gates it recorded were never enabled; they moved to [Sandbox Image Delivery](../../active/sandbox-image-delivery/plan.md) and are not part of this delivery.
 
 ## Goal
 
@@ -18,6 +19,15 @@ Make `work/<sessionId>/files/` a Runtime-managed directory for the owning root C
 The same Runtime intake test runs on Windows and Ubuntu WSL. It exercises the real file-tool pipeline, verifies that the owner can write, rejects sibling reads and writes, and verifies that a Fork can write its own directory without reading or overwriting its source Session's files. The contribution tests cover configured read-only ancestors and denied descendants. The Linux tests exercise the host Bridge, not native bubblewrap startup.
 
 The owner verified default saving on a real Windows Agent with Sandbox on and off. Neither request named a tool, directory, or filename. Both CSVs contained the requested five records and four columns in the Session's `files` directory, with no same-named copy at Agent Home root. This does not cover `exec` image generation or publication.
+
+## Related delivered change
+
+[Exec Shared Temporary Directory](../../archive/exec-shared-temp/plan.md) and
+[ADR-033](../../../decisions/adr-033-exec-shared-temporary-directory.md) give a
+sandboxed command one shared host-visible temporary directory. It is not a
+Session files grant and does not change this Change's policy: `exec` still
+receives no access to the owning Session directory, and Session files stay
+writable only through host file tools.
 
 ## Native exec follow-up
 
@@ -64,7 +74,11 @@ The owner verified default saving on a real Windows Agent with Sandbox on and of
   12-by-8 PNG in its own `%TEMP%`. The PNG signature, dimensions, and a
   known pixel matched, and the file was gone after the command. This isolates
   image generation from persistent Session output and chat publication;
-  neither is enabled by the private TEMP test.
+  neither is enabled by the private TEMP test. Recorded before
+  [ADR-033](../../../decisions/adr-033-exec-shared-temporary-directory.md):
+  the command's temporary directory is now shared with the host and survives the
+  command, so only "generation and decoding work without a write grant" still
+  applies.
   - With Sandbox disabled, an isolated Windows Runtime used a simulated model
     to read the Session directory from the prompt, call the real `exec` to
     generate a PNG there, and call the real `publish_image` with the relative
@@ -83,11 +97,17 @@ The owner verified default saving on a real Windows Agent with Sandbox on and of
     Turn policy. Check allowed files, explicit deny, sibling and Fork isolation,
     and that a rejected attempt commits no artifact. Do not substitute a generic
     host file read for the confined reader.
-- **Generating a persistent file with `exec`:** Separately qualify protected
-    Agent Home provisioning and have Runtime supply the per-run directory lease.
-    Until then, retain native policy as-is. A private TEMP PNG, an authorized
-    host file-tool write, or a manually configured MXC grant does not establish
-    that Runtime can safely grant native access to the owning Session.
+- **Generating a persistent file with `exec`:** Direct Session access stays
+    gated. Separately qualify protected Agent Home provisioning and have Runtime
+    supply the per-run directory lease. Until then, retain native policy as-is. A
+    private TEMP PNG, an authorized host file-tool write, or a manually
+    configured MXC grant does not establish that Runtime can safely grant native
+    access to the owning Session.
+    A narrower path is delivered instead: [ADR-033](../../../decisions/adr-033-exec-shared-temporary-directory.md)
+    gives the command a host-visible temporary directory that survives it, so a
+    generated file can be handed to a host file tool that writes it into Session
+    files. That is a temporary handoff, not a Session grant, and it does not
+    close this gate.
 
 ## Out of scope
 
@@ -143,7 +163,7 @@ Evaluate enforcement for Windows first. For host file tools, require filesystem 
 
 #### Windows feasibility evidence
 
-- The native MXC probe reported `base-container`, and the existing native cwd/private TEMP integration case passed. In a separate disposable fixture, an explicit static `write` rule for the owning Session's directory allowed an actual write there. A sibling Session, an Agent Home state marker, and an explicitly denied child directory were not modified. This validates ordinary static enforcement, not a dynamic Session grant.
+- The native MXC probe reported `base-container`, and the native cwd/temporary-directory integration case passed. That case now asserts the host-visible shared directory from [ADR-033](../../../decisions/adr-033-exec-shared-temporary-directory.md); its former private-TEMP form no longer exists. In a separate disposable fixture, an explicit static `write` rule for the owning Session's directory allowed an actual write there. A sibling Session, an Agent Home state marker, and an explicitly denied child directory were not modified. This validates ordinary static enforcement, not a dynamic Session grant.
 - MXC SDK 1.1.0 v1 `spawn` accepts path strings for its filesystem policy. Its public contract does not establish that the object checked by my-agent is the one authorized by native launch throughout execution. This is an evidence gap, not a finding that native MXC fails to isolate.
 - A disposable [Win32 directory-handle check](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew) showed that a read-capable directory handle opened without delete sharing blocked ordinary rename until close and still allowed writing a child file. A metadata-only handle did not block rename. This verifies a candidate lifecycle primitive for the opened directory only, not the full workspace path, descendants, or MXC behavior.
 
@@ -219,7 +239,54 @@ The change is cross-layer but does not require eight independent tool rewrites. 
 
 The largest unknown is safe dynamic grant ownership, not the tool interfaces. Before production wiring, resolve that gate and verify actual read/list and mutation semantics. Do not treat the write-only spike as support for enabling Session grants in the prompt.
 
+## Resuming this branch
+
+```powershell
+git fetch origin
+git switch --track origin/research/session-files-exec
+npm ci
+```
+
+Use Node `>=24.21.0 <25` (verified with `24.21.0` and `24.22.3`). Windows MXC
+tests need a Windows host that supports ProcessContainer; skips on another host
+do not validate Windows behavior. Use a disposable Agent Home for experiments.
+
+The branch also carries local commits that were not pushed when this Change was
+closed, including the shared Exec temporary directory. Check
+`git log origin/research/session-files-exec..HEAD` before assuming a clone
+already contains that behavior.
+
+## Recorded verification
+
+```powershell
+npx vitest run src/runtime src/builtins/tools/environment src/core/prompt SessionManager.lifecycle
+npx tsc --noEmit
+git diff --check
+```
+
+The Windows sweep returned 657 passed and 8 skipped; the type-check and
+whitespace check passed. After the shared temporary directory change the
+focused sweep over the same areas returned 618 passed and 6 skipped, and the
+native Windows MXC file recorded 9 passed and 4 skipped.
+
+In real Windows MXC, Miniconda started and loaded `sqlite3` from the default
+host `PATH` rules without an installation write grant. A PowerShell PNG saved
+and decoded in the command's temporary directory was removed after the command;
+that observation predates the shared directory, where the file now survives.
+With Sandbox off, an isolated Runtime used real `exec` and `publish_image` to
+generate and read back a byte-identical Session artifact. That check used a
+scripted model, not a live model or browser.
+
+An exploratory Sandbox-on fixture temporarily registered `publish_image` only
+for the test run. The allowed synthetic source produced one artifact with
+matching bytes; explicit deny produced a policy error and no artifact. The
+fixture and registration change were removed. This is not proof of source
+identity across approval and open, nor of sibling/Fork isolation for
+Sandbox-on publication.
+
 ## Existing contracts
 
 - [Sandbox Execution](../../../specifications/sandbox-execution.md)
+- [ADR-031 Shared Sandbox Filesystem Plan](../../../decisions/adr-031-shared-sandbox-filesystem-plan.md)
+- [ADR-033 Shared Exec Temporary Directory](../../../decisions/adr-033-exec-shared-temporary-directory.md)
 - [Attachments Support](../../../specifications/attachments-support.md#published-image-artifacts)

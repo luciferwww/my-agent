@@ -13,7 +13,7 @@ could have read it even before removal: the private root is not part of the
 `FilesystemPlan` that the host file tools consume.
 
 The same gap blocks legitimate flows such as "generate a PNG or CSV with a
-script, then deliver it", which [Session Work Files](../../active/session-work-files/plan.md)
+script, then deliver it", which [Session Work Files](../session-work-files/plan.md)
 records as the remaining `Generating a persistent file with exec` gate.
 
 ## Evidence
