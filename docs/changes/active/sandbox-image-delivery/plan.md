@@ -1,6 +1,6 @@
 # Sandbox Image Delivery
 
-> Status: Accepted; SID-1 in delivery, SID-2 awaiting design
+> Status: Accepted; SID-1 completed, SID-2 awaiting design
 > Type: Architecture Slice
 > Origin: remaining gates recorded by [Session Work Files](../../archive/session-work-files/plan.md)
 > Owner: Project owner
@@ -111,7 +111,7 @@ item needs its own readiness. Gate A is ready; Gate B is not.
 
 | Item | State | Outcome and gate |
 | --- | --- | --- |
-| SID-1: Qualify Sandbox-enabled publication | In Progress | Gate A. Registration condition plus the contract tests above, per ADR-034. |
+| SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
 | SID-2: Deliver the `exec` Session grant boundary | Not Started | Gate B. Needs an Accepted ADR covering Home provisioning, the production lease and the Linux decision. |
 | SID-3: End-to-end acceptance | Not Started | Depends on SID-1 and SID-2. One real Sandbox-on Turn from generation through browser preview/download. |
 

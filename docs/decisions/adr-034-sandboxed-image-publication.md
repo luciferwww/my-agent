@@ -1,6 +1,6 @@
 # ADR-034: Sandboxed image publication from the owning Session
 
-> Status: Accepted; delivery in progress under SID-1
+> Status: Accepted; implemented and validated for recorded Windows checks
 > Decision date: 2026-12-13
 > Owner: Project owner
 > Acceptance: The owner accepted this decision and its specification revision on 2026-12-13 before implementation, with the Revision triggers below as the reopening condition.

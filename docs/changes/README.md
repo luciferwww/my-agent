@@ -13,7 +13,7 @@ retaining a Change record.
 
 ## Active
 
-- [Sandbox Image Delivery](active/sandbox-image-delivery/plan.md) — Accepted Architecture Slice carrying the two remaining image-delivery gates split out of Session Work Files. SID-1 (qualifying Sandbox-enabled `publish_image`) is in delivery under [ADR-034](../decisions/adr-034-sandboxed-image-publication.md) and its applied specification revision. SID-2 (the protected Agent Home / per-run lease boundary before `exec` may write into the owning Session directory) still needs an Accepted ADR and is not authorized. Includes one end-to-end acceptance step and the open Linux decision.
+- [Sandbox Image Delivery](active/sandbox-image-delivery/plan.md) — Accepted Architecture Slice carrying the two remaining image-delivery gates split out of Session Work Files. SID-1 (qualifying Sandbox-enabled `publish_image`) is completed under [ADR-034](../decisions/adr-034-sandboxed-image-publication.md) and its applied specification revision. SID-2 (the protected Agent Home / per-run lease boundary before `exec` may write into the owning Session directory) still needs an Accepted ADR and is not authorized. Includes one end-to-end acceptance step and the open Linux decision.
 
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Proposed presentation-only design for Classic colors, Chinese-friendly typography and chat-flow readability, with a [static visual prototype](active/classic-theme-refresh/mockup.html). Scope confirmed; design and Delivery not yet accepted.
 
