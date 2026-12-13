@@ -57,34 +57,29 @@ SID-4 supplies the read port and the Linux side of the matrix.
 
 This is the gate that needs the most design work. The proposed boundary is:
 
-- Qualify protected Agent Home provisioning. A resolved path, a successful
-  `realpath`, or a writable-directory check does not establish authority.
 - Project the owning Session's `work/<sessionId>/files` as one additive write
   root in the policy the runner already builds, on both Hosts, through one new
   per-run input.
 - Validate the granted root at grant time — exact shape, and no link or reparse
   point at any component. On Linux this is load-bearing: the backend resolves the
   rule's source, so a link at the root would become the grant.
-- Apply the rule for that launch only. Do not hold a handle or a lease; on
-  Windows the container already has no write access above the granted root, on
-  Linux the mount is fixed at start.
-- Do not replace the grant with a blanket `work` grant or any wider root. If the
-  deployment cannot establish the boundary, withhold the grant there rather than
-  falling back to a host write.
-- Leave nothing behind: check behaviourally that a later run without the rule is
-  denied, and report a residue the backend cannot revert.
+- Apply the rule for that launch only. No handle, no lease, nothing recorded on
+  the directory.
+- Withhold the grant on a validation failure or a conflicting deny or read-only
+  rule, keep running under baseline policy, and report it. Never fall back to a
+  host write, and never widen to `work`.
 
 Recorded evidence and the remaining gaps (fixture leases, handle-relative
-acquisition, reparse rejection, Miniconda startup, fixed write helper) stay in
-the [Session Work Files research](../../archive/session-work-files/plan.md); the
-lease measurements are Windows-scoped, while the reparse rejection now matters on
-both Hosts.
+acquisition, Miniconda startup, fixed write helper) stay in the [Session Work
+Files research](../../archive/session-work-files/plan.md); the lease
+measurements are Windows-scoped and are superseded by the fixtures recorded in
+the ADR.
 
 [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) fixes the scope:
-both Hosts, eligible deployment, validation, fail-closed behaviour and the single
-new per-run input. It replaces the earlier Windows-only lease design, which
-defended against a principal the trust boundary already excludes; the measured
-lease machinery stays in the research record as the reopening fallback.
+both Hosts, one additive write root, grant-time validation, withheld rather than
+fatal, and the single new per-run input. It replaces the earlier Windows-only
+lease design, which defended against a principal the trust boundary already
+excludes, and which the measurements showed was unnecessary.
 
 ## Acceptance step
 
@@ -114,7 +109,7 @@ Per [Development Workflow](../../../governance/development-workflow.md), each
 item needs its own readiness. SID-1 is ready and delivered; SID-4 is ready, with
 its ADR amendment and specification revision accepted on 2026-12-13, and its
 delivery is in progress; SID-2 is not ready — its ADR is Proposed and its
-deployment layout is unvalidated.
+specification revision is missing.
 
 | Readiness check | SID-1 | SID-4 | SID-2 |
 | --- | --- | --- | --- |
@@ -122,15 +117,15 @@ deployment layout is unvalidated.
 | Non-goals and boundaries | Yes | Yes | Yes |
 | Accepted ADR | [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md) | [ADR-034 Amendment 1](../../../decisions/adr-034-sandboxed-image-publication.md#amendment-1-linux-confined-read), accepted 2026-12-13 | [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) is Proposed on 2026-12-13 and covers both Hosts; acceptance outstanding |
 | Accepted Specification revision | [Applied](../../../specifications/attachments-support.md#published-image-artifacts) | [Revision 2](specification.md), accepted 2026-12-13 and [applied](../../../specifications/attachments-support.md#published-image-artifacts) during delivery | Missing |
-| Spikes for remaining unknowns | None needed | [Complete](spike-results.md) | Complete for the proposed design: MXC grant behaviour measured on both Hosts on 2026-12-13 |
-| Named deployment layout for the first release | Not applicable | Not applicable | Drafted in ADR-036 clause 2; provisioning not yet validated |
+| Spikes for remaining unknowns | None needed | [Complete](spike-results.md) | Complete: MXC grant behaviour measured on both Hosts on 2026-12-13 |
+| Named deployment layout for the first release | Not applicable | Not applicable | Not applicable; the grant follows the resolved Agent Home |
 
 ## Plan items
 
 | Item | State | Outcome and gate |
 | --- | --- | --- |
 | SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
-| SID-2: Deliver the `exec` Session grant boundary | In Progress | Gate B. [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) is drafted and **Proposed**: one additive write root for the owning Session `files` on both Hosts through one new per-run input, limited to a provisioned Agent Home with protected ancestors, validated at grant time, withheld on conflict or ineligibility. Design only: implementation is not authorized until the owner accepts the ADR. |
+| SID-2: Deliver the `exec` Session grant boundary | In Progress | Gate B. [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) is drafted and **Proposed**: one additive write root for the owning Session `files` on both Hosts through one new per-run input, validated at grant time, withheld rather than fatal on conflict. Design only: implementation is not authorized until the owner accepts the ADR. |
 | SID-3: End-to-end acceptance | Completed | One real Windows Turn with Sandbox on, run on 2026-12-13 through the WebSocket client: `exec` generated the PNG, `publish_image` published it, Chrome previewed the artifact and its native download was byte-identical. Recorded [below](#live-windows-acceptance-turn-sid-3). The Turn reached the Session work directory through a configured `write` grant, because `exec` still has no per-run Session grant, so this satisfies the acceptance step without qualifying Gate B; the dependency on SID-2 is therefore narrowed to the automatic grant. |
 | SID-4: Publish an image on Linux | Completed | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). The live Linux acceptance Turn completed on 2026-12-13 and is recorded [below](#live-linux-acceptance-turn-sid-4); the Linux `PATH` parity it depends on moved to [Host PATH Parity](../../archive/host-path-parity/plan.md). |
 
