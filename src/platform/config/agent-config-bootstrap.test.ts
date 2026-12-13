@@ -42,7 +42,7 @@ describe('ensureAgentConfigDocument', () => {
     await expect(readFile(configPath, 'utf8')).resolves.toBe(content);
   });
 
-  it('preserves malformed, wrong-type, and symlinked existing paths', async () => {
+  it('preserves malformed and wrong-type existing paths', async () => {
     const root = await temporaryRoot();
 
     const malformedHome = join(root, 'malformed-home');
@@ -55,13 +55,19 @@ describe('ensureAgentConfigDocument', () => {
     await mkdir(join(wrongTypeHome, 'config.json'), { recursive: true });
     await ensureAgentConfigDocument({ agentHome: wrongTypeHome });
     expect((await stat(join(wrongTypeHome, 'config.json'))).isDirectory()).toBe(true);
+  });
 
+  it('preserves a config document reached through a file symlink', async (ctx) => {
+    const root = await temporaryRoot();
     const symlinkHome = join(root, 'symlink-home');
     const target = join(root, 'linked-config.json');
     await mkdir(symlinkHome);
     await writeFile(target, '{"host":{"mode":"headless"}}\n', 'utf8');
+    if (!await canCreateFileSymlink(root)) return ctx.skip();
+
     await symlink(target, join(symlinkHome, 'config.json'), 'file');
     await ensureAgentConfigDocument({ agentHome: symlinkHome });
+
     await expect(readFile(target, 'utf8')).resolves.toBe('{"host":{"mode":"headless"}}\n');
   });
 
@@ -140,6 +146,21 @@ async function temporaryRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'agent-config-bootstrap-'));
   roots.push(root);
   return root;
+}
+
+// Windows needs Developer Mode or elevation for a file symlink, and a junction covers directories only.
+async function canCreateFileSymlink(root: string): Promise<boolean> {
+  const probe = join(root, 'file-symlink-probe');
+  const link = `${probe}-link`;
+  await writeFile(probe, '', 'utf8');
+  try {
+    await symlink(probe, link, 'file');
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await Promise.all([rm(link, { force: true }), rm(probe, { force: true })]);
+  }
 }
 
 async function captureError(promise: Promise<unknown>): Promise<AgentConfigError> {
