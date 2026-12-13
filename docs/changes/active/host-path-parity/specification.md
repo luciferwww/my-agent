@@ -1,6 +1,6 @@
 # Specification Revision: Host `PATH` parity for sandboxed Exec
 
-> Status: Implemented; applied to `sandbox-execution.md` on 2026-12-13, validation recorded
+> Status: Implemented and Validated; applied to `sandbox-execution.md` on 2026-12-13
 > Type: Contract revision for a Stable Specification
 > Applies to: `docs/specifications/sandbox-execution.md`
 > Acceptance: The owner accepted this revision with [ADR-035](../../../decisions/adr-035-host-path-parity.md) on 2026-12-13. It was applied to the target specification, with the validation scope written from executed evidence, during HPP-1.
@@ -76,7 +76,7 @@ No statement; the value was a per-Host implementation detail.
 
 ## Validation for this revision
 
-To be run during HPP-1; the executed results are recorded in
+Executed during HPP-1; the results are recorded in
 [the plan](../plan.md#recorded-checks-hpp-1-delivery), and the Linux cases below
 are the contract they cover.
 
@@ -94,9 +94,9 @@ are the contract they cover.
 - Both Hosts: deny still wins over a `PATH`-derived grant.
 - Focused Sandbox suites on Windows and Linux, `npm run lint`, `npm run build`
   and `git diff --check`.
-- The owner's acceptance was design acceptance. The revision is applied to
+- The owner's acceptance was design acceptance. The revision was applied to
   `docs/specifications/sandbox-execution.md` during delivery of HPP-1, after
-  those checks pass, and that document's validation scope is then written from
-  the executed evidence.
+  those checks passed, and that document's validation scope was written from the
+  executed evidence.
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).

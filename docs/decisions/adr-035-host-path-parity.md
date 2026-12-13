@@ -1,6 +1,6 @@
 # ADR-035: Host `PATH` parity for sandboxed Exec
 
-> Status: Accepted; implemented in HPP-1 on 2026-12-13
+> Status: Accepted; implemented and validated in HPP-1 on 2026-12-13
 > Decision date: 2026-12-13
 > Owner: Project owner
 > Acceptance: The owner accepted this decision and its specification revision on 2026-12-13 and authorized HPP-1. Validation below runs during that item, so acceptance is design acceptance and does not claim those checks were executed.
