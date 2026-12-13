@@ -1,6 +1,6 @@
 # Sandbox Image Delivery
 
-> Status: Accepted; SID-1 completed, SID-4 in progress, SID-2 awaiting design
+> Status: Accepted; SID-1 completed, SID-4 completed, SID-2 awaiting design
 > Type: Architecture Slice
 > Origin: remaining gates recorded by [Session Work Files](../../archive/session-work-files/plan.md)
 > Owner: Project owner
@@ -83,9 +83,10 @@ in the ADR for this gate.
 
 After both gates pass, run one real Windows prompt through Sandbox-on generation,
 Session storage, publication, and browser preview/download. Pillow availability is
-not yet verified and belongs to this step. The Linux acceptance Turn belongs to
-SID-4 and runs after [Host PATH Parity](../host-path-parity/plan.md), because a
-realistic acceptance command depends on that parity.
+not yet verified and belongs to this step. The Linux acceptance Turn belonged to
+SID-4 and ran on 2026-12-13 after [Host PATH Parity](../host-path-parity/plan.md),
+because a realistic acceptance command depends on that parity; it is recorded
+[below](#live-linux-acceptance-turn-sid-4) with the CLI channel instead of a browser.
 
 ## Non-goals
 
@@ -119,7 +120,7 @@ delivery is in progress; SID-2 is not ready.
 | SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
 | SID-2: Deliver the `exec` Session grant boundary | Not Started | Gate B. Needs an Accepted ADR covering Home provisioning, the production lease and the Linux decision. |
 | SID-3: End-to-end acceptance | Not Started | Depends on SID-1 and SID-2. One real Windows Sandbox-on Turn from generation through browser preview/download. Linux acceptance belongs to SID-4. |
-| SID-4: Publish an image on Linux | In Progress | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). Live Linux acceptance Turn remains; the Linux `PATH` parity it depends on moved to [Host PATH Parity](../host-path-parity/plan.md). |
+| SID-4: Publish an image on Linux | Completed | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). The live Linux acceptance Turn completed on 2026-12-13 and is recorded [below](#live-linux-acceptance-turn-sid-4); the Linux `PATH` parity it depends on moved to [Host PATH Parity](../host-path-parity/plan.md). |
 
 ## Recorded checks (SID-4 delivery)
 
@@ -141,6 +142,29 @@ Parity](../host-path-parity/plan.md#recorded-checks-hpp-1-delivery), whose three
 now has no failing case on either Host.
 
 Live browser acceptance of the sandboxed path remains unverified on both Hosts.
+
+## Live Linux acceptance Turn (SID-4)
+
+Run on 2026-12-13 inside WSL Ubuntu 24.04 with `bubblewrap`, Node 24.21.0 and
+the built-in provider pointed at `http://127.0.0.1:4011/v1`
+(`deepseek-v4.1-flash`, `openai-chat-completions`). The agent home was started
+with `agents.sandbox = { enabled: true, network: 'none', read: [], write:
+["<agent home>/work"], deny: [] }`, so the Turn could reach only the Session
+work directory, the shared Exec temporary directory and the derived dependency
+reads.
+
+| Check | Result |
+| --- | --- |
+| The Turn really ran sandboxed | Inside `exec`, `readlink /proc/self/ns/pid` returned `pid:[4026532270]` against `pid:[4026532265]` on the same Host; `/tmp` listed only `my-agent-exec-*` and `my-agent-tmp`; `HOME` was `/tmp/my-agent-exec-…/home`; `/` was the trimmed sandbox root; `TMPDIR` was `/tmp/my-agent-tmp` per [ADR-033](../../../decisions/adr-033-exec-shared-temporary-directory.md) |
+| Agent Home is not mounted whole | `ls <agent home>` inside `exec` showed only the granted `work/` directory, and a script placed directly in the agent home was not readable there |
+| Generation | `exec` wrote `accept.png` into `work/<sessionId>/files/`; the file starts with `89 50 4e 47 0d 0a 1a 0a` and is 70 bytes |
+| Publication | `publish_image` with the relative path `accept.png` returned `Published image: "accept.png"` after Manual approval, and the Session record carries `image_attachment`, `image/png`, 70 bytes, 1×1 |
+| Committed bytes | The artifact under `attachments/<id>` is byte-identical to the work file (`cmp`) and starts with the same signature |
+| Not exercised | The Turn ran through the CLI channel, so Linux had no browser preview or download; that remains unverified on both Hosts and stays with SID-3 for Windows |
+
+The same probe showed that `exec` can read `/etc/shadow` as the runtime user.
+That is the OS baseline access the sandbox already reports rather than something
+this Change introduced.
 
 ## Related contracts
 
