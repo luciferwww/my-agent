@@ -1,6 +1,6 @@
 # Host PATH Parity
 
-> Status: Accepted; HPP-1 not started
+> Status: Accepted; HPP-1 in review on 2026-12-13
 > Type: Architecture Slice
 > Origin: the owner's principle of 2026-12-13 that Sandbox is a Tool-level boundary and the environment inside a Tool call must stay consistent with the environment outside it, at least for `PATH`. The item was carried by [Sandbox Image Delivery](../sandbox-image-delivery/plan.md) item SID-4 and is split out here because it changes the Exec environment and grant derivation rather than image publication.
 > Owner: Project owner
@@ -83,7 +83,28 @@ Recorded context already available for this decision:
 
 | Item | State | Outcome and gate |
 | --- | --- | --- |
-| HPP-1: Implement Linux `PATH` parity | Not Started | Linux inherits the Host `PATH` and gains the shared grant derivation, with the focused checks above. |
+| HPP-1: Implement Linux `PATH` parity | In Review | Linux inherits the Host `PATH` and gains the shared grant derivation, with the focused checks above recorded [below](#recorded-checks-hpp-1-delivery). `npm run build` could not complete in this environment, so closing the item is the owner's call on the recorded evidence. |
+
+## Recorded checks (HPP-1 delivery)
+
+Run on 2026-12-13 in WSL Ubuntu 24.04 with `bubblewrap` and Node 24.21.0, which
+is the Linux Host this environment provides. Windows was not re-executed:
+Node is unavailable in this environment, the Windows child value and derivation
+are unchanged by the implementation, and its existing assertion is retained.
+
+| Check | Result |
+| --- | --- |
+| `npm run lint` (all workspaces) | Passed: `tsc --noEmit`, then the `copilot-provider` and `websocket-channel` workspace checks including `vue-tsc` |
+| `npx tsc -p tsconfig.host.json --noEmit` | Passed |
+| `npm run build` | Not completed in this environment. It stops at `build:client`, where `vite`/`rolldown` cannot load its Linux optional native binding from the Windows-installed `node_modules`; that step bundles the websocket client, which this change does not touch, and the TypeScript steps of the same script pass in both configurations |
+| `npx vitest run --config vitest.unit.config.ts src/builtins/tools/environment/process/sandbox/dependencies.test.ts src/builtins/tools/environment/process/sandbox/mxc-runner.test.ts` | 19 passed, 5 skipped (24): the Windows-only cases skip on Linux, and the new Linux derivation, relocated-`TMPDIR` and Linux child-`PATH` cases pass. Removing the Linux `/tmp` term makes the relocated-`TMPDIR` case fail, so it covers that term |
+| `npx vitest run --config vitest.integration.config.ts src/builtins/tools/environment/process/sandbox/mxc.integration.test.ts` | 13 passed, 1 skipped (14), including a command installed in an eligible host `PATH` directory resolving by name inside a real `bubblewrap` sandbox |
+| `npx vitest run --config vitest.unit.config.ts src/runtime src/builtins/tools/environment src/core/session` | 730 passed, 6 skipped, 2 failed: both failures are pre-existing on Linux and unchanged by this work — `filesystem-plan.test.ts` "uses platform identity for grant deduplication", which compares a path with itself on non-Windows and was confirmed failing with this change stashed, and the `keeps scratch files out of Session files …` case recorded in [Sandbox Image Delivery](../sandbox-image-delivery/plan.md#recorded-checks-sid-4-delivery) |
+| `git diff --check` | Clean |
+
+The acceptance criterion for a clean `npm run build` is covered for its
+TypeScript steps only. The client bundle step cannot run in this environment, so
+closing HPP-1 is the owner's decision on this evidence or on a Windows build.
 
 ## Implementation note
 

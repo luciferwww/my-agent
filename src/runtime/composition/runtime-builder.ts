@@ -63,7 +63,7 @@ import { createMemoryToolsContribution } from '../../builtins/tools/memory/index
 import { createTaskToolContribution } from '../../builtins/tools/task/index.js';
 import { createSkillToolContribution } from '../../builtins/tools/skill/index.js';
 import { discoverSkills } from '../../core/skills/index.js';
-import { getWindowsPathReads } from '../../builtins/tools/environment/process/sandbox/dependencies.js';
+import { getHostPathReads } from '../../builtins/tools/environment/process/sandbox/dependencies.js';
 import {
   createEnvironmentContribution,
   createFilesystemPlan,
@@ -376,7 +376,7 @@ export async function buildRuntimeHandle(
     const sandbox = resolveSandboxConfig(bootstrap.resources.appConfig.agents.sandbox);
     const [dependencyReads, hostPathReads] = await Promise.all([
       sandbox.enabled ? getSandboxDependencyReads() : undefined,
-      getWindowsPathReads(process.env.PATH, options.agentHome, sandbox),
+      getHostPathReads(process.env.PATH, options.agentHome, sandbox),
     ]);
     // One host-visible temporary directory for sandboxed commands, authored in the same plan
     // the host file tools consume so a generated file can be handed over afterwards.

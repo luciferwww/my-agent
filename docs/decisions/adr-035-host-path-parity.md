@@ -1,6 +1,6 @@
 # ADR-035: Host `PATH` parity for sandboxed Exec
 
-> Status: Accepted; implementation pending in HPP-1
+> Status: Accepted; implemented in HPP-1 on 2026-12-13
 > Decision date: 2026-12-13
 > Owner: Project owner
 > Acceptance: The owner accepted this decision and its specification revision on 2026-12-13 and authorized HPP-1. Validation below runs during that item, so acceptance is design acceptance and does not claim those checks were executed.
@@ -104,10 +104,12 @@ Tool-level boundary should not do.
     or `deny` target, decided on resolved targets with the plan's identity
     rules. A candidate overlapping a `deny` is already dropped there, so no
     additional launch check is added.
-- Failure handling stays as it is today: a missing or non-directory candidate is
-  skipped, an unreadable one is skipped with one warning line for that entry,
-  and any other error still fails startup. No new error classification, cap or
-  retry is introduced.
+- Failure handling keeps today's classification: a missing or non-directory
+  candidate is skipped, an unreadable one is skipped with one warning line for
+  that entry, and any other error still fails startup. No new error
+  classification, cap or retry is introduced. Linux now reaches that path, so a
+  `PATH` entry that fails with any other code — a symbolic-link loop, for
+  example — fails Runtime startup there as it already does on Windows.
 - `PATH` remains a reserved caller environment name. Parity is about the Host
   value, not a caller override.
 - Nothing else changes: `HOME`, `TMPDIR`/`TEMP`, the private cache, offline npm
@@ -121,8 +123,9 @@ Tool-level boundary should not do.
 ### Positive
 
 - A command in an accepted host `PATH` directory is reachable by name inside
-  the Sandbox on Linux, without per-project configuration. Directories under
-  host `/tmp` or the temporary directory stay unreachable by design.
+  the Sandbox on Linux, without per-project configuration. The host `/tmp` root
+  itself is never granted, and the temporary directory with everything below it
+  stays unreachable by design.
 - One derivation replaces a Windows-only special case, so the two Hosts cannot
   drift on exclusion rules.
 - The excluded set stays the accepted one: Agent Home, host temp and configured
@@ -147,8 +150,9 @@ Tool-level boundary should not do.
 
 ## Validation
 
-To be executed during HPP-1 and recorded before that item is completed. The
-owner's acceptance was design acceptance and did not wait for them.
+Executed during HPP-1 and recorded in the plan's
+[Recorded checks](../changes/active/host-path-parity/plan.md#recorded-checks-hpp-1-delivery).
+The owner's acceptance was design acceptance and did not wait for them.
 
 - New Linux cases: the child `PATH` equals the Node directory plus the Host
   `PATH`; the value follows the launch-time `PATH` read rather than the policy

@@ -1,5 +1,5 @@
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createConnection, createServer } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,6 +14,7 @@ import { createMxcCommandRunner } from './mxc-runner.js';
 import { resolveExecTempDirectory } from '../../common/exec-temp.js';
 import { createFilesystemPlan } from '../../common/filesystem-plan.js';
 import { createFilesystemPolicy } from '../../common/filesystem-policy.js';
+import { getHostPathReads, getSandboxDependencyReads } from './dependencies.js';
 
 const supported = process.platform === 'win32' ? probe().tier === 'base-container'
   : process.platform === 'linux' && getPlatformSupport().availableMethods.includes('bubblewrap');
@@ -79,6 +80,32 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     await rm(output.temporary, { recursive: true, force: true });
     expect(await readFile(join(work, 'generated.txt'), 'utf8')).toBe('SYNTHETIC_GENERATED');
     expect(await readFile(join(work, 'private', 'secret.txt'), 'utf8')).toBe('SYNTHETIC_DENIED');
+  }, 10_000);
+
+  it.skipIf(process.platform !== 'linux')('resolves a command installed in an eligible host PATH directory', async () => {
+    // Fixtures must stay outside the host temporary directory, which the derivation excludes.
+    const bin = await mkdtemp(join(homedir(), 'mxc-path-bin-'));
+    const originalPath = process.env.PATH;
+    try {
+      await writeFile(join(bin, 'probe-command'), '#!/bin/sh\necho SYNTHETIC_PATH_OK\n', { mode: 0o755 });
+      process.env.PATH = `${bin}:${originalPath ?? ''}`;
+      const config = resolveSandboxConfig({ enabled: true, write: [work], deny: [join(work, 'private')] });
+      const reads = await getHostPathReads(process.env.PATH, home, config);
+      expect(reads).toContain(await realpath(bin));
+      const plan = createFilesystemPlan(
+        config, await getSandboxDependencyReads(), reads, await resolveExecTempDirectory(),
+      )!;
+      const pathRunner = await createMxcCommandRunner(
+        config, home, async () => import('@microsoft/mxc-sdk/v1'), [], plan,
+      );
+      const result = await createExecTool(home, pathRunner).execute({ command: 'probe-command', cwd: work }, context());
+      expect(result.outcome).toBe('success');
+      expect(result.content).toContain('SYNTHETIC_PATH_OK');
+    } finally {
+      if (originalPath === undefined) delete process.env.PATH;
+      else process.env.PATH = originalPath;
+      await rm(bin, { recursive: true, force: true });
+    }
   }, 10_000);
 
   it('keeps temporary files outside the shared directory unavailable to the host', async () => {

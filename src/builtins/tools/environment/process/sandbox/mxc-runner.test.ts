@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, stat, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContainerRequest, PlatformSupport } from '@microsoft/mxc-sdk/v1';
@@ -82,6 +82,37 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk))
       .rejects.toThrow('Linux bubblewrap is unavailable');
     expect(test.sdk.spawn).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform !== 'linux')('inherits the host PATH after the Node directory', async () => {
+    const test = fixture();
+    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+    const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
+    await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+    expect(test.request()?.environment?.PATH).toBe(`${dirname(process.execPath)}:${process.env.PATH}`);
+    test.native.standardOutput.write('{"type":"started","pid":123}\n');
+    await running.started;
+    test.finish();
+    expect((await running.completion).status).toBe('completed');
+  });
+
+  it.skipIf(process.platform !== 'linux')('falls back to the fixed PATH only when the host PATH is absent', async () => {
+    const original = process.env.PATH;
+    delete process.env.PATH;
+    try {
+      const test = fixture();
+      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+      const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
+      await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+      expect(test.request()?.environment?.PATH).toBe(`${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`);
+      test.native.standardOutput.write('{"type":"started","pid":123}\n');
+      await running.started;
+      test.finish();
+      expect((await running.completion).status).toBe('completed');
+    } finally {
+      if (original === undefined) delete process.env.PATH;
+      else process.env.PATH = original;
+    }
   });
 
   it.each(['none', 'outbound', 'outbound-and-loopback'] as const)(

@@ -79,7 +79,7 @@ function networkPolicy(mode: SandboxConfig['network']): NonNullable<ContainerReq
 function environment(root: string, network: SandboxConfig['network'], temp: string) {
   if (process.platform === 'linux') {
     return {
-      PATH: `${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
+      PATH: `${dirname(process.execPath)}:${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
       SHELL: '/bin/sh',
       HOME: join(root, 'home'),
       TMPDIR: temp,

@@ -8,6 +8,7 @@
 > Authority: Opt-in Builtin Exec containment and private lifecycle contract
 > Filesystem amendment: Validated for recorded automated checks and owner-reported Windows manual verification on 2026-11-25; plan/bridge unification validated by automated checks on 2026-12-05 without new native Linux MXC revalidation
 > Temporary-directory amendment: The Exec shared temporary directory (`exec-temp` grant, shared `TEMP`/`TMP`/`TMPDIR`, owner-only directory, Linux `/tmp` subdirectory rule) is accepted by the owner on 2026-12-13 per [ADR-033](../decisions/adr-033-exec-shared-temporary-directory.md); implementation and recorded validation cover Windows and Linux checks.
+> Host `PATH` amendment: Approved by the owner on 2026-12-13 per [ADR-035](../decisions/adr-035-host-path-parity.md) and implemented the same day; recorded validation covers the Linux derivation, the Linux child value and a real `bubblewrap` name resolution, with the Windows derivation unchanged and its existing assertions retained.
 
 ## Scope and configuration
 
@@ -107,8 +108,8 @@ does not remove confinement, and Tool-name deny stays final.
 ### Host file-tool policy
 
 With Sandbox enabled, Runtime builds one immutable `FilesystemPlan` from
-dependency reads plus configured read/write/deny, eligible Windows host
-`PATH` directories, and one `exec-temp` write grant for the shared Exec
+dependency reads plus configured read/write/deny, eligible host `PATH`
+directories, and one `exec-temp` write grant for the shared Exec
 temporary directory on Windows and Linux. The host file-tool
 `FilesystemPolicy` and `SandboxFsBridge` are derived from that plan, and the
 Exec adapter projects its MXC filesystem request from the same plan. Host
@@ -122,14 +123,22 @@ exception, authored in the plan so host tools and Exec consume one grant.
 Uncovered paths are denied. With Sandbox disabled, these tools
 and Exec use host permissions without a plan, policy, or bridge.
 
-On Windows, Runtime snapshots the host `PATH` when composing the Sandbox
-policy. Existing absolute directories on fixed local drives are candidates
-for read-only access. Drive roots, the user home and its ancestors, and paths
-overlapping Agent Home, host temp, or configured write or deny rules are not
-automatically granted; the checks use resolved targets. A command's own
-`env.PATH` cannot create filesystem grants. Configure any additional runtime
-dependencies under Sandbox Read and output destinations under Sandbox Write.
-Linux policy is unchanged.
+On both Hosts, Runtime reads the host `PATH` when composing the Sandbox policy,
+and existing resolved directories in it are candidates for read-only access.
+A Windows candidate must be on a fixed local drive and not a drive root; a
+Linux candidate must not be host `/tmp`, which is the only term the Linux
+predicate adds beyond the shared exclusions below. On both Hosts the user home
+and its ancestors, any directory under or containing Agent Home, any path under
+or containing host temp, and paths overlapping configured write or deny rules in
+either direction are not automatically granted, decided on resolved targets with
+the plan's identity rules; a directory inside the user home remains a candidate.
+`/` and any ancestor of host `/tmp` or of the temporary directory are excluded by
+that rule, not by a Host-specific term. A missing or non-directory candidate is
+skipped, an unreadable one is skipped with one warning line for that entry, and
+any other error still fails startup.
+A command's own `env.PATH` cannot create filesystem grants. Configure any
+additional runtime dependencies under Sandbox Read and output destinations
+under Sandbox Write.
 
 Directory rules cover descendants and new files; same canonical path uses
 deny > read > write, with most-specific child rules taking precedence.
@@ -242,6 +251,15 @@ value to `false`. npm configuration names are reserved case-insensitively on
 both platforms. Keep a private cache and disabled update notification. Never merge
 or log the entire Host environment or caller values.
 
+`PATH` is Host-selected on both Hosts: the Runtime Node directory followed by the
+host `PATH`, joined with the Host delimiter, falling back only when the host
+`PATH` is absent — to the `System32` directory under `SystemRoot` on Windows and
+to `/usr/local/bin:/usr/bin:/bin` on Linux. The value is read when the Exec
+environment is built, not from the policy snapshot, so the two reads may differ.
+The plan supplies read grants and never this value. `PATH` remains a reserved
+caller environment name, so parity follows the Host value and never a caller
+override.
+
 Launch original `cmd.exe /d /s /c` args with verbatim Windows arguments, without
 concatenating setup commands or rewriting original paths/command text.
 The private stdin envelope is not interactive command input; the user Shell has
@@ -303,7 +321,13 @@ deny precedence for that directory, and process-tree termination. Real Linux tes
 shared-directory behavior through `TMPDIR` and confirm that the remainder of
 `/tmp` stays namespace-private. An ungranted path is refused with an access-denied
 error on Windows and is simply absent under the private `/tmp` view on Linux;
-diagnostics must not describe one behavior as the other.
+diagnostics must not describe one behavior as the other. Real Linux tests also
+verify that a command installed in an eligible host `PATH` directory resolves by
+name inside `bubblewrap`, that the child `PATH` is the Node directory followed by
+the host value with the fixed list as the absent-`PATH` fallback, and that host
+`/tmp`, the host temporary directory and every shared exclusion stay ungranted;
+the Host-neutral derivation retains the existing Windows fixed-drive and
+exclusion assertions.
 
 Network-mode checks cover native policy mapping, reserved npm environment
 variants, configuration projection/preservation and unavailable capabilities.

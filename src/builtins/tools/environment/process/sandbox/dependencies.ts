@@ -1,6 +1,6 @@
 import { realpath, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Logger } from '../../../../../platform/logger/index.js';
 import { canonicalPath, containsPath, pathIdentity } from '../../common/filesystem-policy.js';
@@ -12,22 +12,34 @@ export const bootstrapPath = fileURLToPath(new URL(
   import.meta.url.endsWith('.ts') ? './bootstrap.ts' : './bootstrap.js', import.meta.url,
 ));
 
-export async function getWindowsPathReads(
-  hostPath: string | undefined, agentHome: string, config: SandboxConfig,
-): Promise<readonly string[]> {
-  if (process.platform !== 'win32' || !config.enabled || !hostPath) return [];
+// Windows rejects removable and network roots through the native drive type, which no other Host needs.
+async function windowsFixedDirectoryPath(): Promise<(path: string) => boolean> {
   const { default: ffi } = await import('koffi');
   const driveType = ffi.load('kernel32.dll').func('uint32_t __stdcall GetDriveTypeW(str16 path)');
+  return path => /^[a-z]:\\/iu.test(path)
+    && win32.parse(path).root !== path && driveType(win32.parse(path).root) === 3;
+}
+
+export async function getHostPathReads(
+  hostPath: string | undefined, agentHome: string, config: SandboxConfig,
+): Promise<readonly string[]> {
+  const platform = process.platform;
+  if ((platform !== 'win32' && platform !== 'linux') || !config.enabled || !hostPath) return [];
+  const windows = platform === 'win32';
+  const fixedDirectoryPath = windows ? await windowsFixedDirectoryPath() : () => true;
+  // Host /tmp is the only Linux-specific exclusion. The shared host temp target already covers the
+  // temporary directory and every ancestor of it, but tmpdir() follows TMPDIR and then leaves /tmp
+  // outside that target.
+  const hostTempRoot = windows ? undefined : pathIdentity(await canonicalPath('/tmp'));
   const [userHome, ...excluded] = await Promise.all(
     [homedir(), agentHome, tmpdir(), ...config.write, ...config.deny].map(path => canonicalPath(path)),
   );
   const reserved = excluded.map(pathIdentity);
   const reads = new Map<string, string>();
-  const fixedDirectoryPath = (path: string) => /^[a-z]:\\/iu.test(path)
-    && win32.parse(path).root !== path && driveType(win32.parse(path).root) === 3;
-  for (const entry of hostPath.split(win32.delimiter)) {
+  for (const entry of hostPath.split(windows ? win32.delimiter : delimiter)) {
     const raw = entry.trim().replace(/^"([^"]+)"$/u, '$1');
-    if (!/^[a-z]:\\/iu.test(raw) || !fixedDirectoryPath(win32.normalize(raw))) continue;
+    if (!raw || !(windows ? /^[a-z]:\\/iu.test(raw) : isAbsolute(raw))) continue;
+    if (windows && !fixedDirectoryPath(win32.normalize(raw))) continue;
     let path: string;
     try {
       path = await realpath(raw);
@@ -44,6 +56,7 @@ export async function getWindowsPathReads(
     }
     if (!fixedDirectoryPath(path)) continue;
     const key = pathIdentity(path);
+    if (key === hostTempRoot) continue;
     if (containsPath(key, pathIdentity(userHome)) || reserved.some(root => containsPath(key, root) || containsPath(root, key))) continue;
     reads.set(key, path);
   }

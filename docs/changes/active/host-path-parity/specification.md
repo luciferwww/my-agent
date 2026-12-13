@@ -1,9 +1,9 @@
 # Specification Revision: Host `PATH` parity for sandboxed Exec
 
-> Status: Accepted; applied to the specification during HPP-1
+> Status: Implemented; applied to `sandbox-execution.md` on 2026-12-13, validation recorded
 > Type: Contract revision for a Stable Specification
 > Applies to: `docs/specifications/sandbox-execution.md`
-> Acceptance: The owner accepted this revision with [ADR-035](../../../decisions/adr-035-host-path-parity.md) on 2026-12-13. It is applied to the target specification, with the validation scope written from executed evidence, during HPP-1.
+> Acceptance: The owner accepted this revision with [ADR-035](../../../decisions/adr-035-host-path-parity.md) on 2026-12-13. It was applied to the target specification, with the validation scope written from executed evidence, during HPP-1.
 > Related decision: [ADR-035](../../../decisions/adr-035-host-path-parity.md)
 > Related Plan: [plan.md](plan.md), item HPP-1
 > Revision: Host `PATH` parity, proposed on 2026-12-13 and, like the Exec shared temporary directory revision, applied without a number.
@@ -76,7 +76,9 @@ No statement; the value was a per-Host implementation detail.
 
 ## Validation for this revision
 
-To be run during HPP-1; nothing below has been executed for Linux yet.
+To be run during HPP-1; the executed results are recorded in
+[the plan](../plan.md#recorded-checks-hpp-1-delivery), and the Linux cases below
+are the contract they cover.
 
 - New Linux cases: the child `PATH` equals the Node directory plus the host
   `PATH`; the child value follows the host `PATH` read at launch rather than the
