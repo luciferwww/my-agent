@@ -5,10 +5,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { createFilesystemPlan, withSessionFilesGrant } from '../../builtins/tools/environment/common/filesystem-plan.js';
 import { resolveSandboxConfig } from '../../builtins/tools/environment/process/sandbox/config.js';
 import type { SessionManager } from '../../core/session/SessionManager.js';
+import type { SessionPermissionState } from '../../core/approval/index.js';
+import type { ResolvedModel } from '../../core/model-resolution/index.js';
 import type { ToolAuthorizationEvaluationPort } from '../../core/tools/authorization.js';
 import type { AuthorizationResult } from '../../core/tools/operation-authorization.js';
 import { TurnInteractionManager } from '../turn-interaction/TurnInteractionManager.js';
 import { createToolAuthorizationPort } from './tool-authorization.js';
+import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './smart-approval.js';
+import { createApplicationToolPolicy } from './tool-approval-policy.js';
 
 function fixture(resolveFilesystemPlan?: Parameters<typeof createToolAuthorizationPort>[0]['resolveFilesystemPlan']) {
   const manager = new TurnInteractionManager({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
@@ -172,6 +176,57 @@ describe('execution-bound tool authorization', () => {
     expect(f.results.map(result => result.code)).toEqual(['user_denied', 'approved']);
     expect(f.results[1]).toMatchObject({ source: 'user' });
     expect(f.closed).toHaveBeenCalledTimes(2);
+  });
+
+  it('settles a human approval in one decision after the permission mode changes', async () => {
+    const manager = new TurnInteractionManager({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() });
+    const delivered = vi.fn(() => ({ status: 'accepted' as const }));
+    const closed = vi.fn();
+    manager.onRequest(delivered);
+    manager.onClose(closed);
+    let mode: SessionPermissionState = { sessionId: 'root', mode: 'manual', changedAt: 0 };
+    const results: AuthorizationResult[] = [];
+    const managerPort = {
+      appendToolAuthorizationRequest: vi.fn(async () => {}),
+      finalizeToolAuthorization: vi.fn(async (_s: string, _i: unknown, finalize: (record: (result: AuthorizationResult) => void) => boolean) => finalize(result => { results.push(result); })),
+    };
+    const chat = vi.fn(async () => ({
+      content: [{ type: 'text' as const, text: '{"allow":false,"reason":"Needs the user"}' }],
+      toolCalls: [], stopReason: 'end_turn' as const, usage: { inputTokens: 10, outputTokens: 2 },
+    }));
+    const model: ResolvedModel = {
+      identity: { providerId: 'p', modelId: 'm' }, referenceSource: 'turn-explicit', protocol: 'test',
+      endpointId: 'e', facts: { effectiveContextLimit: 10000, maximumOutputTokens: 9000 },
+      invocationDefaults: {}, invocationPort: { chat, async *chatStream() {} },
+    };
+    const user = createRootUserAuthorization('Fix the project issue');
+    const port = createToolAuthorizationPort({
+      evaluator: createToolAuthorizationEvaluator({
+        model, agentHome: process.cwd(), sandboxEnabled: true, resourceConstraints: {},
+        policy: createApplicationToolPolicy({ deny: [] }), currentTask: 'Fix the project issue', child: false,
+        getMode: () => mode, getUserAuthorization: user.get,
+        sessionManager: { getMessages: () => [], getAsyncToolRecords: () => [] },
+      }),
+      approval: {
+        request: (request, signal) => manager.request({ request: { ...request, summary: 'Review operation' }, signal }),
+        complete: (id, result, before) => manager.settle(id, result, before),
+      },
+      canRequestApproval: () => true, sessionManager: managerPort as never,
+    });
+    const call = {
+      sessionId: 'session', turnId: 'turn', callId: 'call', executionId: 'execution',
+      toolName: 'read_file', unitId: 'builtin-environment', input: { path: 'one.txt' },
+    };
+    const request = { operations: [{ action: 'read' as const, targets: [{ type: 'file' as const, path: join(process.cwd(), 'one.txt') }] }] };
+    const pending = port.authorize(call, request, new AbortController().signal);
+    await vi.waitFor(() => expect(delivered).toHaveBeenCalledOnce());
+    const [approval] = manager.getPending();
+    mode = { sessionId: 'root', mode: 'smart', changedAt: 1 };
+    manager.resolve(approval!.id, 'allow');
+    await expect(pending).resolves.toBeUndefined();
+    expect(results).toEqual([{ code: 'approved', source: 'user' }]);
+    expect(delivered).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledOnce();
   });
 
   it('reassesses a candidate that becomes stale while awaiting the final journal slot', async () => {

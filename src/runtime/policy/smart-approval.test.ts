@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { join } from 'node:path';
 import type { ModelInvocationRequest, ModelInvocationResponse } from '../../core/model-invocation/index.js';
 import type { ResolvedModel } from '../../core/model-resolution/index.js';
+import type { SessionPermissionState } from '../../core/approval/index.js';
 import type { MessageRecord } from '../../core/session/types.js';
 import type { ValidatedToolAuthorizationCall } from '../../core/tools/authorization.js';
 import { normalizeExecRequest, toExecAuthorizationOperation } from '../../builtins/tools/environment/process/exec-tool.js';
@@ -27,7 +28,7 @@ function execCall(input: Record<string, unknown> = {
 function fixture(chat = vi.fn<(request: ModelInvocationRequest) => Promise<ModelInvocationResponse>>(async () => response())) {
   const user = createRootUserAuthorization('Fix the project issue');
   const history: MessageRecord[] = [];
-  let mode = { sessionId: 'root', mode: 'smart' as const, changedAt: 0 };
+  let mode: SessionPermissionState = { sessionId: 'root', mode: 'smart', changedAt: 0 };
   const model: ResolvedModel = {
     identity: { providerId: 'current-provider', modelId: 'current-model' },
     referenceSource: 'turn-explicit', protocol: 'test', endpointId: 'current-endpoint',
@@ -43,7 +44,10 @@ function fixture(chat = vi.fn<(request: ModelInvocationRequest) => Promise<Model
     sessionManager: { getMessages: () => history, getAsyncToolRecords: () => [] },
   });
   const call = execCall();
-  return { evaluator, call, chat, model, user, history, changeMode: () => { mode = { ...mode, changedAt: 1 }; } };
+  return {
+    evaluator, call, chat, model, user, history,
+    setMode: (next: 'manual' | 'smart' | 'allow_all') => { mode = { sessionId: 'root', mode: next, changedAt: 1 }; },
+  };
 }
 
 describe('bound Smart Reviewer', () => {
@@ -178,6 +182,26 @@ describe('bound Smart Reviewer', () => {
     expect(JSON.stringify(failed)).not.toContain('sensitive-error-body');
     expect(chat).toHaveBeenCalledTimes(3);
     expect(f.evaluator.getReviewerUsage().unknownUsageCalls).toBe(1);
+  });
+
+  it('keeps a pending human decision answerable after the permission mode changes', async () => {
+    const f = fixture();
+    f.setMode('manual');
+    const manual = await f.evaluator.evaluate(f.call, new AbortController().signal);
+    expect(manual).toMatchObject({ kind: 'requires_approval' });
+    expect(manual.isCurrent()).toBe(true);
+    f.setMode('smart');
+    expect(manual.isCurrent()).toBe(true);
+    f.user.append('Also clean the build output');
+    expect(manual.isCurrent()).toBe(false);
+  });
+
+  it('treats an automatic conclusion as stale once the permission mode changes', async () => {
+    const f = fixture();
+    const automatic = await f.evaluator.evaluate(f.call, new AbortController().signal);
+    expect(automatic).toMatchObject({ kind: 'allow' });
+    f.setMode('manual');
+    expect(automatic.isCurrent()).toBe(false);
   });
 
   it('rejects late context changes and never calls a cancelled request', async () => {

@@ -68,6 +68,9 @@ export function createToolAuthorizationEvaluator(options: {
       const mode = options.getMode();
       const user = options.getUserAuthorization();
       const isCurrent = () => options.getMode() === mode && options.getUserAuthorization() === user;
+      // A permission-mode change governs later authorization only; it does not
+      // consume or invalidate a decision the user is still expected to make.
+      const isHumanPromptCurrent = () => options.getUserAuthorization() === user;
       const failure = (message: string): ToolAuthorizationAssessment => ({ kind: 'review_failed', message, isCurrent });
       if (options.policy.isDenied(call.toolName)) {
         return { kind: 'blocked', outcome: 'denied', reason: 'Tool name is denied by Application policy.', isCurrent };
@@ -79,7 +82,7 @@ export function createToolAuthorizationEvaluator(options: {
         return { kind: 'allow', authorization: { source: 'session_allow_all' }, isCurrent };
       }
       if (mode.mode === 'manual' || call.operations.some(operation => operation.action === 'tool_call')) {
-        return { kind: 'requires_approval', isCurrent };
+        return { kind: 'requires_approval', isCurrent: isHumanPromptCurrent };
       }
       const actualExec = call.toolName === 'exec' && call.unitId === 'builtin-environment'
         ? normalizeExecRequest(call.input, options.agentHome) : undefined;

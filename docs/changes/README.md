@@ -14,6 +14,8 @@ retaining a Change record.
 ## Active
 
 
+- [Approval Mode Switch Keeps the Human Decision](active/approval-mode-switch-keeps-human-decision/plan.md) — Defect fix; scope confirmed by the owner on 2026-12-13. A pending manual approval stayed on screen but could not be answered after the Session switched to Smart, because the permission-mode object was part of the assessment's currency, so the human's decision was discarded and silently re-delivered under the same ID. `requires_approval` is now bound to the trusted user authorization only, which is what [approval-lifecycle.md](../specifications/approval-lifecycle.md) already requires; automatic conclusions keep the mode in their currency.
+
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Proposed presentation-only design for Classic colors, Chinese-friendly typography and chat-flow readability, with a [static visual prototype](active/classic-theme-refresh/mockup.html). Scope confirmed; design and Delivery not yet accepted.
 
 
