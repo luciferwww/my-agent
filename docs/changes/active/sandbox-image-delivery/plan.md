@@ -99,7 +99,7 @@ because a realistic acceptance command depends on that parity; it is recorded
 - Re-examining the shared Exec temporary directory, which is decided.
 - Granting `exec` any other Session, Fork, delegated-exchange or generic Agent
   Home path.
-- Enabling a Session grant for `exec` before Gate B holds.
+- Enabling a Session grant for `exec` beyond the one ADR-036 defines.
 - Changing `cwd`, approval semantics, network policy, or Host selection.
 - Adding file-identity binding to publication, which ADR-034 declined.
 
@@ -108,15 +108,15 @@ because a realistic acceptance command depends on that parity; it is recorded
 Per [Development Workflow](../../../governance/development-workflow.md), each
 item needs its own readiness. SID-1 is ready and delivered; SID-4 is ready, with
 its ADR amendment and specification revision accepted on 2026-12-13, and its
-delivery is in progress; SID-2 is not ready — its ADR is Proposed and its
-specification revision is missing.
+delivery is in progress; SID-2 is ready, with its ADR and specification revision
+accepted on 2026-12-13.
 
 | Readiness check | SID-1 | SID-4 | SID-2 |
 | --- | --- | --- | --- |
 | Plan Item with explicit acceptance criteria | Yes | Yes; the [Amendment 1 validation matrix](../../../decisions/adr-034-sandboxed-image-publication.md#amendment-1-linux-confined-read) | Yes |
 | Non-goals and boundaries | Yes | Yes | Yes |
-| Accepted ADR | [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md) | [ADR-034 Amendment 1](../../../decisions/adr-034-sandboxed-image-publication.md#amendment-1-linux-confined-read), accepted 2026-12-13 | [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) is Proposed on 2026-12-13 and covers both Hosts; acceptance outstanding |
-| Accepted Specification revision | [Applied](../../../specifications/attachments-support.md#published-image-artifacts) | [Revision 2](specification.md), accepted 2026-12-13 and [applied](../../../specifications/attachments-support.md#published-image-artifacts) during delivery | Missing |
+| Accepted ADR | [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md) | [ADR-034 Amendment 1](../../../decisions/adr-034-sandboxed-image-publication.md#amendment-1-linux-confined-read), accepted 2026-12-13 | [ADR-036](../../../decisions/adr-036-exec-session-files-write.md), accepted 2026-12-13 |
+| Accepted Specification revision | [Applied](../../../specifications/attachments-support.md#published-image-artifacts) | [Revision 2](specification.md), accepted 2026-12-13 and [applied](../../../specifications/attachments-support.md#published-image-artifacts) during delivery | [Revision 4](specification.md), accepted 2026-12-13 |
 | Spikes for remaining unknowns | None needed | [Complete](spike-results.md) | Complete: MXC grant behaviour measured on both Hosts on 2026-12-13 |
 | Named deployment layout for the first release | Not applicable | Not applicable | Not applicable; the grant follows the resolved Agent Home |
 
@@ -125,7 +125,7 @@ specification revision is missing.
 | Item | State | Outcome and gate |
 | --- | --- | --- |
 | SID-1: Qualify Sandbox-enabled publication | Completed | Gate A. Registration condition plus the contract tests above, per ADR-034; owner confirmed completion on 2026-12-13. |
-| SID-2: Deliver the `exec` Session grant boundary | In Progress | Gate B. [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) is drafted and **Proposed**: one additive write root for the owning Session `files` on both Hosts through one new per-run input, validated at grant time, withheld rather than fatal on conflict. Design only: implementation is not authorized until the owner accepts the ADR. |
+| SID-2: Deliver the `exec` Session grant boundary | In Progress | Gate B. [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) is **Accepted** and revision 4 of [Sandbox Execution](../../../specifications/sandbox-execution.md) is accepted: one additive write root for the owning Session `files` on both Hosts through one new per-run input, validated at grant time and withheld when validation fails. Implementation authorized; live Turns on each Host remain. |
 | SID-3: End-to-end acceptance | Completed | One real Windows Turn with Sandbox on, run on 2026-12-13 through the WebSocket client: `exec` generated the PNG, `publish_image` published it, Chrome previewed the artifact and its native download was byte-identical. Recorded [below](#live-windows-acceptance-turn-sid-3). The Turn reached the Session work directory through a configured `write` grant, because `exec` still has no per-run Session grant, so this satisfies the acceptance step without qualifying Gate B; the dependency on SID-2 is therefore narrowed to the automatic grant. |
 | SID-4: Publish an image on Linux | Completed | Same Gate A guarantee for Linux through a shared confined-read port. Spike completed on 2026-12-13; ADR-034 Amendment 1 and specification revision 2 accepted on 2026-12-13 and implemented: shared `readConfinedFile` port, POSIX walk selected by capability, Host-specific relative-path shape rule, dual-Host contract matrices; the checks executed for that delivery are recorded [below](#recorded-checks-sid-4-delivery). The live Linux acceptance Turn completed on 2026-12-13 and is recorded [below](#live-linux-acceptance-turn-sid-4); the Linux `PATH` parity it depends on moved to [Host PATH Parity](../../archive/host-path-parity/plan.md). |
 

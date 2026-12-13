@@ -41,6 +41,7 @@ This directory contains durable architectural decisions. It does not own current
 | [ADR-033](adr-033-exec-shared-temporary-directory.md) | Accepted; implemented and validated for recorded Windows/Linux checks plus an interactive Agent check | Host-visible shared `exec-temp` directory replacing the per-Exec private temporary directory |
 | [ADR-034](adr-034-sandboxed-image-publication.md) | Accepted; implemented and validated for recorded Windows and Linux contract checks | `publish_image` with Sandbox enabled on Windows and Linux: pathname-level admission with final deny, confined read as the byte boundary, one read port with a Host-selected primitive |
 | [ADR-035](adr-035-host-path-parity.md) | Accepted | Linux `PATH` parity with Windows: the Runtime Node directory plus the host `PATH`, with eligible host `PATH` directories derived as read-only plan grants under the existing exclusion set. Implemented and validated in HPP-1 on 2026-12-13 on both Hosts; the Windows derivation is unchanged |
+| [ADR-036](adr-036-exec-session-files-write.md) | Accepted | Per-run Session `files` write for Sandboxed `exec` on both Hosts as one additive native policy root, validated at grant time and withheld when validation fails; no handle or lease, and configured deny keeps its precedence |
 
 ## Authority rules
 

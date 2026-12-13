@@ -1,9 +1,9 @@
 # ADR-036: Per-run Session files write for sandboxed `exec`
 
-> Status: Proposed
+> Status: Accepted
 > Decision date: 2026-12-13
 > Owner: Project owner
-> Acceptance: Not accepted yet. Implementation stays unauthorized until the owner accepts this decision.
+> Acceptance: Accepted by the owner on 2026-12-13. Contract revision 4 of [Sandbox Execution](../specifications/sandbox-execution.md) records the grant in the authority document.
 > Related Plan: [Sandbox Image Delivery](../changes/active/sandbox-image-delivery/plan.md), item SID-2
 > Specifications: [Sandbox Execution](../specifications/sandbox-execution.md), [Tools and Hooks](../specifications/tools-and-hooks.md)
 

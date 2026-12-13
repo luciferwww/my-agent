@@ -9,6 +9,7 @@
 > Filesystem amendment: Validated for recorded automated checks and owner-reported Windows manual verification on 2026-11-25; plan/bridge unification validated by automated checks on 2026-12-05 without new native Linux MXC revalidation
 > Temporary-directory amendment: The Exec shared temporary directory (`exec-temp` grant, shared `TEMP`/`TMP`/`TMPDIR`, owner-only directory, Linux `/tmp` subdirectory rule) is accepted by the owner on 2026-12-13 per [ADR-033](../decisions/adr-033-exec-shared-temporary-directory.md); implementation and recorded validation cover Windows and Linux checks.
 > Host `PATH` amendment: Approved by the owner on 2026-12-13 per [ADR-035](../decisions/adr-035-host-path-parity.md) and implemented the same day; recorded validation covers the Linux derivation, the Linux child value and a real `bubblewrap` name resolution, with the Windows derivation unchanged and its existing assertions retained.
+> Session-files amendment: Approved by the owner on 2026-12-13 per [ADR-036](../decisions/adr-036-exec-session-files-write.md); Sandboxed `exec` receives the owning Session's `work/<sessionId>/files` as one additive per-run write root, validated at grant time and withheld when validation fails. Implementation and its live Turns are recorded by the Change that introduced it.
 
 ## Scope and configuration
 
@@ -178,7 +179,14 @@ contribution and bridge consume that plan. Dynamic Approval checks declared read
 and write operations against the same effective policy regardless of tool origin,
 before asking for consent. Approval does not replace enforcement by the I/O
 backend. The grant does not override configured read-only or denied paths,
-does not apply to delegated Turns, and is never projected into the `exec` plan.
+does not apply to delegated Turns. When Sandbox is enabled, `exec` for a
+root Chat Turn also receives that Session's `work/<sessionId>/files` as one
+additive write root for that run. Runtime resolves the root from Agent Home,
+requires that exact shape, and rejects a link, junction or other reparse point at
+any component. The rule applies for the launch only: nothing is recorded on the
+directory, and no handle or lease is held. If the root fails validation the grant
+is not applied, the command still runs under baseline policy, and the result
+reports that Session files were unavailable.
 The default `exec` working directory and existing permissions are unchanged.
 
 Tool approval no longer treats Home-external paths specially, including when
