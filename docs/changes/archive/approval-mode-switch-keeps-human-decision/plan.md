@@ -1,6 +1,6 @@
 # Approval Mode Switch Keeps the Human Decision
 
-> Status: Accepted; scope confirmed by the owner on 2026-12-13. Defect fix; delivered and validated on the same date.
+> Status: Accepted; scope confirmed by the owner on 2026-12-13. Defect fix; delivered, validated and archived on the same date.
 
 ## Requirement
 
