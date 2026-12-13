@@ -839,7 +839,7 @@ async function assembleLoadedRuntimeUnits(params: {
           },
         }
       : {}),
-    ...(process.platform === 'win32' && resources.appConfig.agents.sandbox?.enabled !== true
+    ...(process.platform === 'win32'
       ? { publishImage: createPublishImageTool(resources.sessionManager, params.activeParentTurns) }
       : {}),
   };

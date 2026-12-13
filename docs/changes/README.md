@@ -13,13 +13,13 @@ retaining a Change record.
 
 ## Active
 
-- [Sandbox Image Delivery](active/sandbox-image-delivery/plan.md) — Proposed Architecture Slice carrying the two remaining image-delivery gates split out of Session Work Files: qualifying Sandbox-enabled publish_image, and the protected Agent Home / per-run lease boundary before exec may write into the owning Session directory. Includes one end-to-end acceptance step and the open Linux decision. No implementation is authorized.
+- [Sandbox Image Delivery](active/sandbox-image-delivery/plan.md) — Accepted Architecture Slice carrying the two remaining image-delivery gates split out of Session Work Files. SID-1 (qualifying Sandbox-enabled `publish_image`) is in delivery under [ADR-034](../decisions/adr-034-sandboxed-image-publication.md) and its applied specification revision. SID-2 (the protected Agent Home / per-run lease boundary before `exec` may write into the owning Session directory) still needs an Accepted ADR and is not authorized. Includes one end-to-end acceptance step and the open Linux decision.
 
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Proposed presentation-only design for Classic colors, Chinese-friendly typography and chat-flow readability, with a [static visual prototype](active/classic-theme-refresh/mockup.html). Scope confirmed; design and Delivery not yet accepted.
 
 ## Archived
 
-- [Session Work Files](archive/session-work-files/plan.md) — Owner verified default saving on a real Windows Agent with Sandbox on and off and closed the delivered file-tool scope on 2026-12-13. The host Bridge grant, Fork isolation and Windows/Linux parity are delivered; `exec` still receives no Session grant and Sandbox-enabled `publish_image` stays disabled. The two remaining image-delivery gates moved to [Sandbox Image Delivery](active/sandbox-image-delivery/plan.md).
+- [Session Work Files](archive/session-work-files/plan.md) — Owner verified default saving on a real Windows Agent with Sandbox on and off and closed the delivered file-tool scope on 2026-12-13. The host Bridge grant, Fork isolation and Windows/Linux parity are delivered; at close, `exec` still received no Session grant and Sandbox-enabled `publish_image` was still disabled. The two remaining image-delivery gates moved to [Sandbox Image Delivery](active/sandbox-image-delivery/plan.md).
 
 - [Exec Shared Temporary Directory](archive/exec-shared-temp/plan.md), with its [Spike Results](archive/exec-shared-temp/spike-results.md) and [contract revision](archive/exec-shared-temp/specification.md) — Owner accepted [ADR-033](../decisions/adr-033-exec-shared-temporary-directory.md) and archived the Change on 2026-12-13 after an interactive Agent verification of the handoff. Sandboxed `exec` now uses one host-visible `<host temp>/my-agent-tmp` directory, created owner-only, delivered through the trusted bootstrap on Windows and Linux, and authored in the `FilesystemPlan` as an `exec-temp` write grant. Recorded evidence: 618 focused Unit cases, native Windows MXC integration (9 passed), native Linux bubblewrap integration (12 passed) and an interactive generate-then-deliver check.
 

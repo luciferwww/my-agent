@@ -127,6 +127,106 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       await app.close();
     }
   });
+  it.skipIf(process.platform !== 'win32')('publishes a Session work image with Sandbox enabled and rejects escaping paths', async () => {
+    let sessionId: string;
+    const filename = 'output.png';
+    const source = await sharp({
+      create: { width: 2, height: 3, channels: 3, background: '#2a70c0' },
+    }).png().toBuffer();
+    const requests: ModelInvocationRequest[] = [];
+    const { app, testChannel, agentEvents } = await buildApp(agentHome, {
+      useRealRunner: true,
+      publishPaths: ['../outside.png', 'C:\\Windows\\win.ini', filename],
+      sandboxFiles: {
+        config: { enabled: true, network: 'none', read: [], write: [], deny: [] },
+        calls: [],
+        production: true,
+      },
+      beforeModelRequest: async request => {
+        requests.push(request);
+        if (requests.length === 1) {
+          const output = request.system?.match(/^Write session files to: (.+)$/m)?.[1];
+          if (!output) throw new Error('The model was not given a Session output directory.');
+          await writeFile(join(output, filename), source);
+        }
+      },
+    });
+    try {
+      ({ sessionId } = await app.application.createSession());
+      processInboundMock.mockResolvedValue({ normalized: 'Publish the output image.', dropped: [] });
+      await testChannel.dispatch({ sessionId, message: 'Publish the output image.' });
+      await vi.waitFor(() => {
+        expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' }));
+      });
+      expect(requests[0].tools?.map(tool => tool.name)).toContain('publish_image');
+      expect(requests[0].system).toContain('To deliver an image, call publish_image');
+      const page = await app.application.getSessionHistory({ sessionId });
+      const blocks = page.items.flatMap(item => typeof item.content === 'string' ? [] : [...item.content]);
+      const tools = blocks.filter(block => block.type === 'tool_use' && block.name === 'publish_image');
+      expect(tools).toHaveLength(3);
+      expect(tools.filter(tool => 'status' in tool && tool.status === 'error')).toHaveLength(2);
+      expect(tools).toContainEqual(expect.objectContaining({ input: { path: '../outside.png' }, status: 'error' }));
+      expect(tools).toContainEqual(expect.objectContaining({ input: { path: 'C:\\Windows\\win.ini' }, status: 'error' }));
+      const artifacts = tools.flatMap(tool => 'artifact' in tool && tool.artifact ? [tool.artifact] : []);
+      expect(artifacts).toHaveLength(1);
+      const [artifact] = artifacts;
+      expect(artifact.reference.mediaType).toBe('image/png');
+      const downloaded = await app.application.withSessionArtifactRead({
+        sessionId, entryId: artifact.entryId, attachmentId: artifact.reference.attachmentId,
+      }, new AbortController().signal, async ({ chunks }) => {
+        const parts: Uint8Array[] = [];
+        for await (const part of chunks) parts.push(part);
+        return Buffer.concat(parts);
+      });
+      expect(downloaded).toEqual(source);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32')('refuses Sandbox-enabled publication when policy denies the Session work directory', async () => {
+    let sessionId: string;
+    const filename = 'output.png';
+    const source = await sharp({
+      create: { width: 2, height: 3, channels: 3, background: '#2a70c0' },
+    }).png().toBuffer();
+    const requests: ModelInvocationRequest[] = [];
+    const { app, testChannel, agentEvents } = await buildApp(agentHome, {
+      useRealRunner: true,
+      publishPaths: [filename],
+      sandboxFiles: {
+        config: { enabled: true, network: 'none', read: [], write: [], deny: [join(agentHome, 'work')] },
+        calls: [],
+        production: true,
+      },
+      beforeModelRequest: async request => {
+        requests.push(request);
+        if (requests.length === 1) {
+          const files = join(agentHome, 'work', sessionId, 'files');
+          await mkdir(files, { recursive: true });
+          await writeFile(join(files, filename), source);
+        }
+      },
+    });
+    try {
+      ({ sessionId } = await app.application.createSession());
+      processInboundMock.mockResolvedValue({ normalized: 'Publish the output image.', dropped: [] });
+      await testChannel.dispatch({ sessionId, message: 'Publish the output image.' });
+      await vi.waitFor(() => {
+        expect(agentEvents).toContainEqual(expect.objectContaining({ type: 'run_end' }));
+      });
+      expect(requests[0].tools?.map(tool => tool.name)).toContain('publish_image');
+      const page = await app.application.getSessionHistory({ sessionId });
+      const blocks = page.items.flatMap(item => typeof item.content === 'string' ? [] : [...item.content]);
+      const tools = blocks.filter(block => block.type === 'tool_use' && block.name === 'publish_image');
+      expect(tools).toHaveLength(1);
+      expect(tools).toContainEqual(expect.objectContaining({ status: 'error' }));
+      expect(tools.flatMap(tool => 'artifact' in tool && tool.artifact ? [tool.artifact] : [])).toHaveLength(0);
+      expect(JSON.stringify(requests.at(-1)?.messages)).toContain('Sandbox filesystem policy rejects read');
+    } finally {
+      await app.close();
+    }
+  });
 
   it.skipIf(process.platform !== 'win32' && process.platform !== 'linux').each([
     'unavailable directory', 'unregistered publisher',
@@ -1457,11 +1557,13 @@ async function buildApp(
     mediaKinds?: readonly ['image'] | readonly [] | null;
     reasoning?: ReasoningCapabilities | null;
     publishImage?: string;
+    publishPaths?: readonly string[];
     denyPublishImage?: boolean;
     omitPublishImage?: boolean;
     sandboxFiles?: {
       config: NonNullable<RuntimeBuiltinToolOptions['sandbox']>;
       calls: { name: string; input: Record<string, unknown> }[];
+      production?: boolean;
     };
   } = {},
 ): Promise<{
@@ -1502,9 +1604,11 @@ async function buildApp(
               yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
               return;
             }
-            if (options.publishImage && initial && request.tools?.some(tool => tool.name === 'publish_image')) {
+            const publishPaths = options.publishPaths
+              ?? (options.publishImage ? ['../outside.png', options.publishImage] : undefined);
+            if (publishPaths && initial && request.tools?.some(tool => tool.name === 'publish_image')) {
               initial = false;
-              for (const [index, path] of ['../outside.png', options.publishImage].entries()) {
+              for (const [index, path] of publishPaths.entries()) {
                 yield { type: 'tool_call', call: {
                   callId: `image-${index}`, name: 'publish_image', input: { state: 'ready', value: { path } },
                 } };
@@ -1577,7 +1681,7 @@ async function buildApp(
           }) as never,
         }),
     createMemoryManager: async () => null,
-    ...(options.publishImage || options.sandboxFiles
+    ...(options.publishImage || options.publishPaths || options.sandboxFiles
       ? {}
       : { createSystemPromptBuilder: () => ({ build: () => 'SYSTEM_PROMPT' }) as never }),
     createAgentRunner: (config: AgentRunnerConfig) => options.useRealRunner
@@ -1586,7 +1690,7 @@ async function buildApp(
           run: runnerRun,
           on: vi.fn(),
         }) as unknown as AgentRunner,
-    ...(options.omitPublishImage || options.sandboxFiles
+    ...(options.omitPublishImage || (options.sandboxFiles && !options.sandboxFiles.production)
       ? {
           getBuiltinContributionUnits: ({ agentHome, sandbox, filesystemPlan, resolveFilesystemPlan }) => [
             createEnvironmentContribution({
@@ -1595,12 +1699,14 @@ async function buildApp(
             }),
           ],
         }
-      : options.publishImage ? {} : { getBuiltinContributionUnits: () => [builtinUnit(builtinTool)] }),
+      : options.publishImage || options.publishPaths || options.sandboxFiles
+        ? {}
+        : { getBuiltinContributionUnits: () => [builtinUnit(builtinTool)] }),
   };
 
   const runtimeEvents: RuntimeEvent[] = [];
   const agentEvents: AgentEvent[] = [];
-  const testChannel = createTestChannel('intake-test', options.publishImage !== undefined || options.sandboxFiles !== undefined);
+  const testChannel = createTestChannel('intake-test', options.publishImage !== undefined || options.publishPaths !== undefined || options.sandboxFiles !== undefined);
 
   const app = await RuntimeApp.create({
     agentHome: agentHome,

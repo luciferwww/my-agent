@@ -1,9 +1,10 @@
 # Sandbox Image Delivery
 
-> Status: Proposed; awaiting owner approval
+> Status: Accepted; SID-1 in delivery, SID-2 awaiting design
 > Type: Architecture Slice
 > Origin: remaining gates recorded by [Session Work Files](../../archive/session-work-files/plan.md)
 > Owner: Project owner
+> Acceptance: The owner approved this Change on 2026-12-13 and authorized delivery of SID-1 after accepting [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md) and its specification revision.
 
 ## Problem
 
@@ -27,21 +28,29 @@ a narrower path: a sandboxed command writes into one host-visible shared
 temporary directory, and a host file tool moves that file into Session files.
 This unblocks the deliverable workflow for generated files. It is **not** a
 Session grant, and it does not close either gate below: `exec` still cannot
-write to Session files directly, and `publish_image` is still disabled with
-Sandbox enabled.
+write to Session files directly, and `publish_image` was still disabled with
+Sandbox enabled at that point.
 
 ## Gate A: publish an existing allowed Session file under Sandbox
 
-The publisher already declares the read, asks for tool authorization, and uses
-the handle-relative Windows reader. Before registration is enabled:
+**Decided.** [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md)
+keeps the pathname-level read preflight, declines object-identity binding, and
+lets the confined read's actual bytes decide what is published. No Spike was
+needed: the publisher, the policy check and the confined reader already exist,
+and the decision turned on whether to add machinery rather than on an unknown
+external behavior.
 
-- Prove the file opened for publication is the same source admitted by the
-  effective Turn policy, not merely a pathname that passed an earlier check.
-- Cover allowed files, explicit deny, sibling Session and Fork isolation, and
-  that a rejected attempt commits no artifact.
-- Do not substitute a generic host file read for the confined reader.
-- Keep `publish_image` unregistered with Sandbox enabled until all of the above
-  holds.
+Delivery therefore consists of one registration condition plus contract tests
+for:
+
+- An allowed file publishing with byte-identical round-trip.
+- A configured deny failing the call with `policy_denied` and committing no
+  artifact.
+- Absolute and escaping paths rejected before any read.
+- Unchanged behavior with Sandbox off.
+
+Reader boundaries (reparse traversal, `..`, byte limit) are already covered by
+the Session lifecycle test and are not repeated here.
 
 ## Gate B: grant `exec` access to the owning Session directory
 
@@ -67,7 +76,7 @@ Windows-scoped and are not repeated here.
 no equivalent per-run directory lease, and no evidence covers a Linux `exec`
 Session grant. Either state a Linux design with its own evidence, or keep Gate B
 Windows-only and record Linux as unsupported for this grant. That choice belongs
-in the ADR for this Change.
+in the ADR for this gate.
 
 ## Acceptance step
 
@@ -80,30 +89,29 @@ and Linux `PATH` parity are not yet verified and belong to this step.
 - Re-examining the shared Exec temporary directory, which is decided.
 - Granting `exec` any other Session, Fork, delegated-exchange or generic Agent
   Home path.
-- Enabling sandboxed image publication before Gate A holds, or enabling the
-  Session grant before Gate B holds.
+- Enabling a Session grant for `exec` before Gate B holds.
 - Changing `cwd`, approval semantics, network policy, or Host selection.
+- Adding file-identity binding to publication, which ADR-034 declined.
 
 ## Readiness before Delivery
 
-This Change is `Proposed` and authorizes nothing. Entering Delivery requires,
-per [Development Workflow](../../../governance/development-workflow.md):
+Per [Development Workflow](../../../governance/development-workflow.md), each
+item needs its own readiness. Gate A is ready; Gate B is not.
 
-- [ ] One Plan Item per gate with explicit acceptance criteria.
-- [ ] An Accepted ADR for the Session-grant boundary, including the Linux
-      decision above.
-- [ ] An Accepted Specification revision for the publisher contract and any
-      `exec` Session grant.
-- [ ] Spikes for the unknowns only: native source identity for the publisher,
-      and the production Agent Home / lease boundary for `exec`.
-- [ ] A named deployment layout for the first release, taken from the existing
-      eligibility analysis.
+| Readiness check | SID-1 | SID-2 |
+| --- | --- | --- |
+| Plan Item with explicit acceptance criteria | Yes | Yes |
+| Non-goals and boundaries | Yes | Yes |
+| Accepted ADR | [ADR-034](../../../decisions/adr-034-sandboxed-image-publication.md) | Missing; must include the Linux decision |
+| Accepted Specification revision | [Applied](../../../specifications/attachments-support.md#published-image-artifacts) | Missing |
+| Spikes for remaining unknowns | None needed | Native source identity and the production Home/lease boundary |
+| Named deployment layout for the first release | Not applicable | Missing |
 
 ## Plan items
 
 | Item | State | Outcome and gate |
 | --- | --- | --- |
-| SID-1: Qualify Sandbox-enabled publication | Not Started | Gate A. Needs an Accepted Spec revision and a Spike for native source identity. |
+| SID-1: Qualify Sandbox-enabled publication | In Progress | Gate A. Registration condition plus the contract tests above, per ADR-034. |
 | SID-2: Deliver the `exec` Session grant boundary | Not Started | Gate B. Needs an Accepted ADR covering Home provisioning, the production lease and the Linux decision. |
 | SID-3: End-to-end acceptance | Not Started | Depends on SID-1 and SID-2. One real Sandbox-on Turn from generation through browser preview/download. |
 
@@ -113,5 +121,6 @@ per [Development Workflow](../../../governance/development-workflow.md):
 - [Attachments Support](../../../specifications/attachments-support.md#published-image-artifacts)
 - [ADR-031 Shared Sandbox Filesystem Plan](../../../decisions/adr-031-shared-sandbox-filesystem-plan.md)
 - [ADR-033 Shared Exec Temporary Directory](../../../decisions/adr-033-exec-shared-temporary-directory.md)
+- [ADR-034 Sandboxed Image Publication](../../../decisions/adr-034-sandboxed-image-publication.md)
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).
