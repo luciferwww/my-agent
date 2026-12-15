@@ -4,6 +4,8 @@ export type {
   ExternalExtensionModule,
 } from './contracts.js';
 export { ChannelOperationError } from '../../core/channel/index.js';
+export { ATTACHMENT_RAW_MAX_BYTES } from '../../core/media/constants.js';
+export { sniffImage } from '../../core/media/image-metadata.js';
 export type {
   AgentEvent,
   ApprovalClosedResult,

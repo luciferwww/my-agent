@@ -1,9 +1,9 @@
 # Attachments Support Specification
 
 > Status: Stable Authority
-> Contract status: Implemented and Validated
-> Verified: 2026-12-13 (see validation scope below; revision 3 applied the two live Turns the same day)
-> Authority: Image uploads, published image Artifacts, and their storage, presentation, and model projection
+> Contract status: Superseded by [Session-Owned Image Files](session-owned-image-files.md)
+> Historical authority: Image uploads, published image Artifacts, and their former storage, presentation, and model projection
+> Superseded at cutover: [ADR-038](../decisions/adr-038-session-owned-image-files.md)
 
 ## Scope
 

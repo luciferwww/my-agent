@@ -1,13 +1,15 @@
 import { spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readFile } from 'node:fs/promises';
 import { createServer, type Server as HttpServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { isAbsolute, resolve, win32 } from 'node:path';
 
 import {
   ChannelOperationError,
+  ATTACHMENT_RAW_MAX_BYTES,
   projectApprovalRequest,
+  sniffImage,
   type AgentEvent,
   type ApprovalClosedResult,
   type ApprovalDecision,
@@ -36,21 +38,21 @@ import {
   loadBuiltClientResources,
 } from './client-assets.js';
 import type { WebSocketExtensionConfig } from './config.js';
-import { ARTIFACT_IMAGE_PATH_PREFIX, artifactImageExtension, WS_MAX_PAYLOAD_BYTES } from './websocket-constants.js';
+import {
+  LOCAL_IMAGE_PREVIEW_PATH,
+  WS_MAX_PAYLOAD_BYTES,
+} from './websocket-constants.js';
 
 const CLOSE_CODE_SUPERSEDED = 1000;
 const CLOSE_CODE_MAX_CLIENTS = 1008;
 const CLIENT_PATH_TOKEN = '__MY_AGENT_WEBSOCKET_PATH__';
-const MAX_CONCURRENT_ATTACHMENT_READS = 4;
-const ARTIFACT_TRANSFER_MS = 30_000;
-const MAX_ARTIFACT_READS = 4;
-const ARTIFACT_HEADERS = {
+const IMAGE_PREVIEW_TRANSFER_MS = 30_000;
+const IMAGE_PREVIEW_HEADERS = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
+  'content-disposition': 'inline',
 };
-
-type ArtifactQuery = Parameters<NonNullable<ChannelRuntimeCapabilities['sessionObservation']['withArtifactRead']>>[0];
 
 type ChannelErrorCode =
   | 'INVALID_JSON'
@@ -135,13 +137,6 @@ type ClientMessage =
       limit?: number;
     }
   | {
-      type: 'get_session_attachment';
-      requestId: string;
-      sessionId: string;
-      entryId: string;
-      attachmentId: string;
-    }
-  | {
       type: 'rename_session';
       requestId: string;
       sessionId: string;
@@ -216,8 +211,7 @@ export class WebSocketChannel implements Channel {
   private interactionResponseHandler?: (response: TurnInteractionResponse) => void;
 
   private readonly clients = new Map<string, WebSocket>();
-  private readonly attachmentReads = new Set<WebSocket>();
-  private readonly artifactReads = new Map<AbortController, Promise<void>>();
+  private readonly imagePreviewReads = new Map<AbortController, Promise<void>>();
   private readonly sessions = new Map<string, Set<string>>();
   private readonly clientSessions = new Map<string, Set<string>>();
   private readonly socketClientIds = new WeakMap<WebSocket, string>();
@@ -333,15 +327,13 @@ export class WebSocketChannel implements Channel {
     const httpServer = createServer((request, response) => {
       const url = new URL(request.url ?? '/', 'http://localhost');
       const requestPath = url.pathname;
-      if (requestPath.startsWith(ARTIFACT_IMAGE_PATH_PREFIX)) {
-        const extension = requestPath.slice(ARTIFACT_IMAGE_PATH_PREFIX.length);
-        const sessionId = url.searchParams.get('sessionId');
-        const entryId = url.searchParams.get('entryId');
-        const attachmentId = url.searchParams.get('attachmentId');
-        const query = request.method === 'GET' && /^(png|jpg|webp|gif)$/u.test(extension) && sessionId && entryId && attachmentId
-          && [sessionId, entryId, attachmentId].every(id => /^[A-Za-z0-9_-]{1,128}$/u.test(id))
-          ? { sessionId, entryId, attachmentId } : undefined;
-        this.handleArtifactGet(query, extension, url.searchParams.get('download') === '1', response);
+      if (requestPath === LOCAL_IMAGE_PREVIEW_PATH) {
+        const paths = url.searchParams.getAll('path');
+        this.handleImagePreviewGet(
+          request.method,
+          paths.length === 1 ? paths[0] : undefined,
+          response,
+        );
         return;
       }
       const resource = clientsByPath.get(requestPath);
@@ -457,8 +449,8 @@ export class WebSocketChannel implements Channel {
   async stop(): Promise<void> {
     if (this.stopRequested) return;
     this.stopRequested = true;
-    const artifactReads = [...this.artifactReads];
-    for (const [abort] of artifactReads) abort.abort();
+    const imagePreviewReads = [...this.imagePreviewReads];
+    for (const [abort] of imagePreviewReads) abort.abort();
     this.unsubscribePermissionModeChanged?.();
     this.unsubscribePermissionModeChanged = undefined;
     if (!this.server || !this.httpServer) {
@@ -494,7 +486,7 @@ export class WebSocketChannel implements Channel {
           });
         });
       }
-      await Promise.all(artifactReads.map(([, done]) => done));
+      await Promise.all(imagePreviewReads.map(([, done]) => done));
       this.settleCompletion({ outcome: 'closed', reason: 'stopped' });
     } catch (error) {
       const failure = error instanceof Error ? error : new Error(String(error));
@@ -608,9 +600,6 @@ export class WebSocketChannel implements Channel {
           return;
         case 'get_session_history':
           await this.handleSessionHistoryRequest(socket, message);
-          return;
-        case 'get_session_attachment':
-          await this.handleSessionAttachmentRequest(socket, message);
           return;
         case 'get_session_approvals':
           await this.handleSessionApprovalsRequest(socket, message);
@@ -783,17 +772,6 @@ export class WebSocketChannel implements Channel {
           beforeEntryId: readOptionalNonEmptyString(parsed.beforeEntryId, 'beforeEntryId'),
           limit: readOptionalBoundedPositiveInteger(parsed.limit, 'limit', 100),
         };
-      case 'get_session_attachment': {
-        assertOnlyKeys(parsed, ['type', 'requestId', 'sessionId', 'entryId', 'attachmentId'], type);
-        const requestId = readNonEmptyString(parsed.requestId, 'requestId');
-        const sessionId = readNonEmptyString(parsed.sessionId, 'sessionId');
-        const entryId = readNonEmptyString(parsed.entryId, 'entryId');
-        const attachmentId = readNonEmptyString(parsed.attachmentId, 'attachmentId');
-        if ([requestId, sessionId, entryId, attachmentId].some((id) => id.length > 128)) {
-          throw new ProtocolError('INVALID_MESSAGE', 'Attachment request identifiers must be at most 128 characters.');
-        }
-        return { type, requestId, sessionId, entryId, attachmentId };
-      }
       case 'rename_session':
         return {
           type,
@@ -1090,111 +1068,104 @@ export class WebSocketChannel implements Channel {
     }
   }
 
-  private async handleSessionAttachmentRequest(
-    socket: WebSocket,
-    message: Extract<ClientMessage, { type: 'get_session_attachment' }>,
-  ): Promise<void> {
-    const clientId = this.requireBoundClientId(socket);
-    const { requestId, sessionId, entryId, attachmentId } = message;
-    const isCurrent = () => socket.readyState === WebSocket.OPEN && this.clients.get(clientId) === socket;
-    const sendError = (code: ChannelErrorCode, description: string) => {
-      if (!isCurrent()) return;
-      const payload = JSON.stringify({
-        type: 'session_attachment_error', requestId, sessionId, code, message: description,
-      });
-      if (socket.bufferedAmount + Buffer.byteLength(payload) > WS_MAX_PAYLOAD_BYTES) {
-        socket.close(1013, 'Attachment response backpressure');
-        return;
-      }
-      socket.send(payload);
+  private handleImagePreviewGet(
+    method: string | undefined,
+    imagePath: string | undefined,
+    response: ServerResponse,
+  ): void {
+    const respond = (status: number, message: string) => {
+      if (response.headersSent || response.destroyed || response.writableEnded) return;
+      response.writeHead(status, { ...IMAGE_PREVIEW_HEADERS, 'content-type': 'text/plain; charset=utf-8' });
+      response.end(message);
     };
-
-    if (this.attachmentReads.has(socket) || this.attachmentReads.size >= MAX_CONCURRENT_ATTACHMENT_READS) {
-      sendError('SERVER_NOT_READY', 'Attachment reads are busy. Retry shortly.');
+    if (method !== 'GET') {
+      respond(405, 'Method not allowed');
       return;
     }
-    this.attachmentReads.add(socket);
-    try {
-      const result = await this.invokeSessionObservation(capability => {
-        if (!capability.readAttachment) {
-          throw new ProtocolError('SERVER_NOT_READY', 'Attachment reads are not available.');
-        }
-        return capability.readAttachment({ sessionId, entryId, attachmentId });
-      });
-      // A replacement socket must re-request and re-authorize the attachment.
-      if (!isCurrent()) return;
-      const encodedBytes = 4 * Math.ceil(result.bytes.byteLength / 3);
-      if (socket.bufferedAmount + encodedBytes > WS_MAX_PAYLOAD_BYTES) {
-        sendError('SERVER_NOT_READY', 'Attachment response exceeds the available send buffer.');
-        return;
-      }
-      const data = Buffer.from(result.bytes.buffer, result.bytes.byteOffset, result.bytes.byteLength).toString('base64');
-      const payload = JSON.stringify({
-        type: 'session_attachment', requestId, sessionId, entryId, attachmentId, mediaType: result.mediaType, data,
-      });
-      if (socket.bufferedAmount + Buffer.byteLength(payload) > WS_MAX_PAYLOAD_BYTES) {
-        sendError('SERVER_NOT_READY', 'Attachment response exceeds the available send buffer.');
-        return;
-      }
-      socket.send(payload);
-    } catch (error) {
-      if (!(error instanceof ProtocolError)) throw error;
-      sendError(error.code, error.message);
-    } finally {
-      this.attachmentReads.delete(socket);
+    if (!imagePath || this.stopRequested) {
+      respond(400, 'An absolute image path is required');
+      return;
     }
-  }
-
-  private handleArtifactGet(query: ArtifactQuery | undefined, extension: string, download: boolean, response: ServerResponse): void {
-    const capability = this.runtimeCapabilities?.sessionObservation;
-    const withRead = capability?.withArtifactRead?.bind(capability);
-    const notFound = () => {
-      if (response.headersSent || response.destroyed || response.writableEnded) return;
-      response.writeHead(404, { ...ARTIFACT_HEADERS, 'content-type': 'text/plain; charset=utf-8' });
-      response.end('Not found');
-    };
-    if (!query || !withRead || this.stopRequested || this.artifactReads.size >= MAX_ARTIFACT_READS) {
-      notFound();
+    const normalizedPath = normalizeAbsoluteImagePath(imagePath);
+    if (!normalizedPath) {
+      respond(400, 'An absolute image path is required');
       return;
     }
     const abort = new AbortController();
     const onClose = () => { if (!response.writableFinished) abort.abort(); };
     response.once('close', onClose);
-    const timer = setTimeout(() => abort.abort(), ARTIFACT_TRANSFER_MS);
+    const timer = setTimeout(() => abort.abort(), IMAGE_PREVIEW_TRANSFER_MS);
     const onAbort = () => {
       if (response.headersSent) response.destroy();
-      else notFound();
+      else respond(504, 'Image preview timed out');
     };
     abort.signal.addEventListener('abort', onAbort, { once: true });
 
     const done = (async () => {
       try {
-        await withRead(query, abort.signal, async ({ mediaType, byteLength, chunks, signal }) => {
-          if (signal.aborted || response.destroyed || extension !== artifactImageExtension(mediaType)) return;
-          const disposition = download ? 'attachment' : 'inline';
-          response.writeHead(200, {
-            ...ARTIFACT_HEADERS,
-            'content-type': mediaType,
-            'content-length': byteLength,
-            'content-disposition': `${disposition}; filename="artifact.${extension}"`,
-          });
-          await pipeline(Readable.from(chunks), response, { signal });
-        });
-        notFound();
-      } catch (error) {
-        if (!abort.signal.aborted && !(error instanceof ChannelOperationError && error.code === 'ATTACHMENT_UNAVAILABLE')) {
-          this.logger.warn('Artifact HTTP read failed', { channelId: this.id });
+        abort.signal.throwIfAborted();
+        const handle = await open(
+          normalizedPath,
+          process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NONBLOCK,
+        );
+        let bytes: Buffer;
+        try {
+          const stats = await handle.stat();
+          if (!stats.isFile()) {
+            respond(400, 'Image source must be a regular file');
+            return;
+          }
+          if (stats.size > ATTACHMENT_RAW_MAX_BYTES) {
+            respond(413, 'Image exceeds the byte limit');
+            return;
+          }
+          const buffer = Buffer.alloc(ATTACHMENT_RAW_MAX_BYTES + 1);
+          let length = 0;
+          while (length < buffer.length) {
+            abort.signal.throwIfAborted();
+            const result = await handle.read(buffer, length, buffer.length - length, length);
+            if (result.bytesRead === 0) break;
+            length += result.bytesRead;
+          }
+          abort.signal.throwIfAborted();
+          if (length > ATTACHMENT_RAW_MAX_BYTES) {
+            respond(413, 'Image exceeds the byte limit');
+            return;
+          }
+          bytes = buffer.subarray(0, length);
+        } finally {
+          await handle.close();
         }
-        if (response.headersSent && !response.writableFinished) response.destroy();
-        else notFound();
+
+        const inspected = sniffImage(bytes);
+        if (!inspected.ok) {
+          respond(415, 'Unsupported or unreadable image');
+          return;
+        }
+        if (!abort.signal.aborted && !response.destroyed) {
+          response.writeHead(200, {
+            ...IMAGE_PREVIEW_HEADERS,
+            'content-type': inspected.metadata.mediaType,
+            'content-length': bytes.length,
+          });
+          response.end(bytes);
+        }
+      } catch (error) {
+        if (!abort.signal.aborted) {
+          this.logger.warn('Image preview read failed', {
+            channelId: this.id,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          respond(404, 'Image is unavailable');
+        }
       }
     })().finally(() => {
       clearTimeout(timer);
       response.off('close', onClose);
       abort.signal.removeEventListener('abort', onAbort);
-      this.artifactReads.delete(abort);
+      this.imagePreviewReads.delete(abort);
     });
-    this.artifactReads.set(abort, done);
+    this.imagePreviewReads.set(abort, done);
   }
 
   private async handleSessionApprovalsRequest(
@@ -1616,6 +1587,15 @@ function toWireModelCatalog(snapshot: ModelCatalogSnapshot): Record<string, unkn
       })),
     })),
   };
+}
+
+function normalizeAbsoluteImagePath(value: string): string | undefined {
+  if (!value || value.includes('\0') || value.trim() !== value || !isAbsolute(value)) return undefined;
+  if (process.platform === 'win32') {
+    const root = win32.parse(value).root;
+    if (root.length === 1 || root.startsWith('\\\\')) return undefined;
+  }
+  return resolve(value);
 }
 
 function toWirePermissionMode(

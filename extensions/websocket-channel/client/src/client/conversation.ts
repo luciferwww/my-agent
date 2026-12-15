@@ -13,15 +13,6 @@ export interface LlmCallBoundary {
   readonly group: ToolCallGroup;
 }
 
-export interface ArtifactSummary {
-  readonly entryId: string;
-  readonly attachmentId: string;
-  readonly mediaType: string;
-  readonly byteLength: number;
-  readonly width: number;
-  readonly height: number;
-}
-
 export interface ConversationSegment {
   id: string | number;
   messageId?: string;
@@ -31,7 +22,6 @@ export interface ConversationSegment {
   expanded?: boolean;
   resultExpanded?: boolean;
   resultContent?: string;
-  artifact?: ArtifactSummary;
   input?: unknown;
   name?: string;
   callId?: string;
@@ -64,7 +54,6 @@ export interface ConversationItem {
   interrupted?: boolean;
   messageId?: string;
   segments?: ConversationSegment[];
-  imageReferences?: Array<{ id: string; name: string; sizeBytes: number }>;
   attachments?: Array<{
     id: string | number;
     previewUrl: string;
@@ -73,7 +62,6 @@ export interface ConversationItem {
     willResize: boolean;
   }>;
   attachmentSummaries?: Array<{
-    attachmentId?: string;
     type: string;
     mime?: string;
     bytes?: number;
@@ -551,10 +539,6 @@ export function applyAgentEvent(
       break;
 
     case 'user_message': {
-      const imageReferences = (event.attachmentSummaries ?? []).flatMap(summary =>
-        typeof summary.attachmentId === 'string'
-          ? [{ id: summary.attachmentId, name: 'Image', sizeBytes: summary.bytes ?? 0 }]
-          : []);
       if (event.originClientId === context.clientId) {
         state.isSending = false;
         const pendingLocal = state.chatItems.find(
@@ -562,8 +546,7 @@ export function applyAgentEvent(
         );
         if (pendingLocal) {
           pendingLocal.messageId = event.messageId;
-          pendingLocal.imageReferences = imageReferences;
-          if (imageReferences.length) pendingLocal.attachmentSummaries = undefined;
+          pendingLocal.attachmentSummaries = undefined;
         }
         break;
       }
@@ -577,8 +560,7 @@ export function applyAgentEvent(
         isSteer: false,
         messageId: event.messageId,
         turnId: null,
-        attachmentSummaries: (event.attachmentSummaries ?? []).filter(summary => !summary.attachmentId),
-        imageReferences,
+        attachmentSummaries: event.attachmentSummaries,
         reasoning: event.reasoning,
       }, context);
       break;

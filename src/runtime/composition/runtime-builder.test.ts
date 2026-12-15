@@ -111,7 +111,6 @@ function createHarness(options: {
   });
   const sessionSweep = vi.fn(async (signal: AbortSignal) => options.sessionSweep?.(signal));
   const workSweep = vi.fn(async () => undefined);
-  const attachmentSweep = vi.fn(async () => undefined);
   const processShutdown = vi.fn(options.processShutdown ?? (async () => {}));
   const optionalStop = vi.fn();
   const events: NonNullable<RuntimeAppOptions['onEvent']> extends (event: infer T) => void ? T[] : never[] = [];
@@ -142,7 +141,6 @@ function createHarness(options: {
         sweepExpiredSubagentTranscripts: sessionSweep,
         sweepOrphanedWorkDirectories: workSweep,
       },
-      attachmentStore: { sweep: attachmentSweep, drainPublications: vi.fn().mockResolvedValue(undefined) },
       managedProcessLifecycle: {
         cleanupSession: vi.fn(async () => undefined),
         shutdown: processShutdown,
@@ -231,8 +229,6 @@ function createHarness(options: {
       nextCursor: null,
       hasMore: false,
     })),
-    readSessionAttachment: vi.fn(),
-    withSessionArtifactRead: vi.fn(),
     renameSession: vi.fn(async (sessionId: string, title: string | null) => ({
       sessionId,
       createdAt: 1,
@@ -300,7 +296,6 @@ function createHarness(options: {
     sessionClose,
     sessionSweep,
     workSweep,
-    attachmentSweep,
     processShutdown,
     channelBindingsForTurn,
     presentationRouteForEvent,
@@ -657,15 +652,14 @@ describe('Runtime Builder', () => {
     }
   });
 
-  it('runs work-directory reclamation after Child expiry and still sweeps attachments if it fails', async () => {
+  it('runs work-directory reclamation after Child expiry even if the sweep fails', async () => {
     const harness = createHarness();
-    const { workSweep, attachmentSweep, sessionSweep } = harness;
+    const { workSweep, sessionSweep } = harness;
     workSweep.mockRejectedValueOnce(new Error('index read failed'));
     const handle = await buildRuntimeHandle(harness.runtimeOptions, harness.createApplication);
     try {
-      await vi.waitFor(() => expect(attachmentSweep).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(workSweep).toHaveBeenCalledOnce());
       expect(sessionSweep).toHaveBeenCalledBefore(workSweep);
-      expect(workSweep).toHaveBeenCalledBefore(attachmentSweep);
     } finally {
       await handle.close();
     }

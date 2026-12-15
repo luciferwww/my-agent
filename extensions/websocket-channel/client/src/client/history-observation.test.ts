@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import { AttachmentStore } from '../../../../../src/core/media/attachment-store.js';
 import type { SessionHistoryPage } from '../../../../../src/core/session/types.js';
 import { SessionManager } from '../../../../../src/core/session/SessionManager.js';
 import { WebSocketChannel } from '../../../WebSocketChannel.js';
@@ -42,12 +41,6 @@ describe('running History observation timing', () => {
       turnId: identity.turnId, callId: 'exec-call', executionId: 'execution', toolName: 'exec',
       authorization: { source: 'smart_reviewer', reason: 'Current synthetic task' },
     });
-    const snapshotBytes = Buffer.from('synthetic-snapshot');
-    const publication = await sessions.publishToolExecutionArtifact(identity.sessionId, {
-      executionId: 'execution', outcome: 'success', content: 'published',
-    }, { bytes: snapshotBytes, mediaType: 'image/png', dimensions: { width: 1, height: 1 } },
-    new AbortController().signal);
-    expect(publication.followUp.status).toBe('complete');
     await sessions.endSubagentPresentation({
       ...identity, outcome: 'ok', durationMs: 1, usage: { inputTokens: 1, outputTokens: 1 },
     });
@@ -68,13 +61,6 @@ describe('running History observation timing', () => {
           expect.objectContaining({
             type: 'tool_use', id: 'exec-call',
             authorization: { source: 'smart_reviewer', reason: 'Current synthetic task' },
-            artifact: {
-              entryId: expect.any(String),
-              reference: {
-                type: 'image_attachment', attachmentId: expect.any(String), byteLength: snapshotBytes.length,
-                mediaType: 'image/png', dimensions: { width: 1, height: 1 },
-              },
-            },
           }),
         ]),
       })]),
@@ -92,12 +78,6 @@ describe('running History observation timing', () => {
       .toBe('retained child');
     expect(presentation.itemsBySession[identity.sessionId][0].segments?.[1].authorization)
       .toEqual({ source: 'smart_reviewer', reason: 'Current synthetic task' });
-    expect(presentation.itemsBySession[identity.sessionId][0].segments?.[1].artifact)
-      .toEqual({
-        entryId: expect.not.stringMatching(publication.entryId),
-        attachmentId: expect.any(String),
-        mediaType: 'image/png', byteLength: snapshotBytes.length, width: 1, height: 1,
-      });
   });
 
   it('mounts retained Child content from a reloaded fork without a task-result handle', async () => {
@@ -155,7 +135,7 @@ describe('running History observation timing', () => {
 
   async function setup(getHistory?: ChannelRuntimeCapabilities['sessionObservation']['getHistory']) {
     directory = await mkdtemp(join(tmpdir(), 'my-agent-history-timing-'));
-    manager = new SessionManager(directory, { attachmentStore: new AttachmentStore(directory) });
+    manager = new SessionManager(directory);
     const sessions = manager;
     const sessionId = '823e4567-e89b-42d3-a456-426614174000';
     await sessions.materializeSession({ sessionId, createdAt: 1 });

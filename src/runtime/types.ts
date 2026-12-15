@@ -11,7 +11,6 @@ import type { ModelReference } from '../core/model-resolution/index.js';
 import type { BuiltinLlmProviderConfig } from '../builtins/providers/builtin/index.js';
 import type { FilesystemPlan, ResolveFilesystemPlan } from '../builtins/tools/environment/index.js';
 import type { MemoryManager } from '../core/memory/MemoryManager.js';
-import type { AttachmentStore } from '../core/media/attachment-store.js';
 import type { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
 import type { SessionManager, SessionManagerOptions } from '../core/session/SessionManager.js';
 import type { RuntimeContributionUnit } from '../core/registry/index.js';
@@ -19,7 +18,6 @@ import type { ContextFile } from '../core/agent-context/types.js';
 import type { AgentDefinitionSnapshot } from '../core/agent-context/index.js';
 import type { AgentEvent, AgentRunner, AgentRunnerConfig } from '../core/runner/index.js';
 import type { RunnerConfig } from '../core/runner/config.js';
-import type { Tool } from '../core/tools/types.js';
 import type { UserPromptBuilder } from '../core/prompt/UserPromptBuilder.js';
 import type {
   ExtensionAcquisitionOptions,
@@ -35,7 +33,6 @@ export interface RuntimeResourceSet {
   readonly resolvedConfig: AgentDefaults;
   readonly agentHome: string;
   readonly sessionManager: SessionManager;
-  readonly attachmentStore: AttachmentStore;
   readonly memoryManager: MemoryManager | null;
   readonly systemPromptBuilder: SystemPromptBuilder;
   readonly userPromptBuilder: UserPromptBuilder;
@@ -59,7 +56,6 @@ export interface RuntimeMemoryOptions {
 }
 
 export interface RuntimeBuiltinToolOptions {
-  readonly publishImage?: Tool;
   readonly filesystemPlan?: FilesystemPlan;
   readonly dependencyReads?: readonly string[];
   readonly resolveFilesystemPlan?: ResolveFilesystemPlan;

@@ -49,11 +49,22 @@ Each `runAttempt()` performs these steps before Model invocation:
 
 This delayed append keeps the initiating prompt out of summary input and prevents preemptive retries from duplicating it. Overflow later in an attempt can leave a trailing user; `compactHistory()` and the next attempt sanitize it before loading and re-appending, except for already-claimed steering awaiting Model acceptance.
 
-### 4.1 Tail sanitation
+### 4.1 Image projection and replay
+
+Persisted user image references point to files under their owning Session's
+work directory; image bytes are not stored in Transcript records. Runner reads
+and validates the referenced files when building Model input, projects
+request-only image bytes within the required-image budgets, and may replay
+eligible images from recent user Turns within the optional replay budget.
+Missing required images fail explicitly; unavailable optional replay images are
+omitted. `read_image` remains a separate authorized Tool for Model-directed
+local file reads.
+
+### 4.2 Tail sanitation
 
 Only a trailing `user` record is removed from the active branch. The JSONL record remains on disk because `branch()` changes only the in-memory leaf. A trailing `toolResult` is not discarded: Tool side effects may already have happened, so Runner logs and preserves it.
 
-### 4.2 Orphan Tool Use repair
+### 4.3 Orphan Tool Use repair
 
 Runner repairs two tail forms:
 

@@ -2,8 +2,8 @@
 
 > Status: Current Authority
 > Authority: Current implemented Channel behavior
-> Verified: 2026-11-18
-> Ownership: Channel contracts, Host-local CLI, Extension-delivered WebSocket protocol, interaction, attachment ingress, and client routing
+> Verified: 2026-12-15
+> Ownership: Channel contracts, Host-local CLI, Extension-delivered WebSocket protocol, interaction, image ingress, and client routing
 > Ownership key: channel-transport-and-ingress
 
 ---
@@ -17,7 +17,7 @@ entry. Canonical Channel and interaction contracts live in
 `src/core/channel/`; the Runtime-owned pending-interaction lifecycle lives in
 `src/runtime/turn-interaction/`.
 
-Channels own transport and wire validation. They pass accepted `ChannelRunRequest` values to the Runtime; they do not schedule Turns or call the Runner directly. Runtime owns per-session queueing, steering classification, Turn identity, generation capture, interaction routing, and event Fanout. [Media](media.md) owns attachment validation and canonical normalization after Channel ingress.
+Channels own transport and wire validation. They pass accepted `ChannelRunRequest` values to the Runtime; they do not schedule Turns or call the Runner directly. Runtime owns per-session queueing, steering classification, Turn identity, generation capture, interaction routing, and event Fanout. [Media](media.md) owns image validation and normalization after Channel ingress.
 
 Runtime Composition observes each successfully published Channel completion once. A failed completion produces one bounded Runtime warning containing only Channel ID and phase; raw transport errors are not logged at this boundary. Concrete Hosts retain process-liveness and exit policy but do not duplicate Channel failure logs or observe secondary completions only for logging.
 
@@ -111,7 +111,7 @@ RuntimeApp.handleInboundChannelMessage
 - `clientId` remains transport routing metadata in `MessageRouteContext`; it is not added to `RunTurnParams`.
 - `user_message` records accepted intake without predicting delivery. Standalone execution carries its ID as `originMessageId`; steering claim emits `user_message_bound`.
 - A user message may carry a strictly validated raw reasoning preference. Runtime validates it again, snapshots its resolved policy with the queued request, and includes the raw preference in `user_message` for presentation.
-- Any attachment failure rejects the complete inbound message before `user_message` emission or Runtime routing. WebSocket reports `ATTACHMENT_REJECTED`; no partial content is admitted.
+- Any image validation or Session-file write failure rejects the complete inbound message before `user_message` emission or Runtime routing. WebSocket reports `ATTACHMENT_REJECTED`; no partial content is admitted.
 - Text and multimodal input use the same FIFO. Claim compatibility uses the active resolved Model's media facts.
 - Root user messages are submitted through Channels. `RuntimeApplication` does not expose a direct `runTurn()` bypass.
 
@@ -144,10 +144,10 @@ descendants; this does not add membership or grant Child control. The route
 remains until terminal ancestor persistence and accepted Fanout settle.
 A queued `request_end` has no Session ID, so WebSocket resolves its audience
 from the earlier `user_message` through `originMessageId`; an uncorrelated
-event is not sent. `user_message.attachmentSummaries` may expose type, name, MIME,
-byte count, and Attachment ID, but never raw base64. WebSocket uses
-`get_session_attachment` for a separate correlated read through the Runtime
-Session observation boundary.
+event is not sent. `user_message.attachmentSummaries` exposes image type, name,
+MIME and byte count, but never raw Base64 or image bytes. The persisted
+Session-relative image reference is used for model projection, not a separate
+Channel attachment-read operation.
 
 ### 3.4 Runtime capabilities
 
@@ -244,7 +244,8 @@ as escaped plain text, expands live readable content, collapses completed
 Thinking before body/Tool output, restores History collapsed, removes empty
 cards, and converges unfinished cards to partial on terminal failure. Tool
 Result preview limits affect presentation only, never the result passed to the
-Model.
+Model. CLI input is text-only; it can display an image-summary count received
+from Runtime, but it does not upload or render images.
 
 ### 6.2 Commands, input gate, and lifecycle
 
@@ -313,13 +314,16 @@ may run elsewhere and connect to the endpoint directly. Authentication, TLS,
 Origin/Host policy, and public-network hardening are deliberately outside this
 Channel and belong to the operational proxy/gateway boundary.
 
-Published image previews and downloads use the same listener via
-`GET /_my_agent/artifact/image.png?sessionId=...&entryId=...&attachmentId=...`
-(the extension must match the stored image format).
-`download=1` switches the response to attachment disposition. The route uses
-Runtime to stream the exact snapshot referenced by a committed result, without
-a WebSocket handshake or an expiring grant. It does not accept local paths or
-serve upload objects. Its transfer deadline is not a link lifetime.
+The same listener serves Markdown image previews through
+`GET /_my_agent/preview/image?path=...`. The query must contain an absolute
+local path; relative paths and non-image bytes are rejected. The Channel reads
+under the service process's OS account, sniffs the actual image MIME, and
+returns the image to the same-origin bundled client. This is a user-facing
+preview relay, not an Agent Tool read: it does not use Tool authorization or
+Sandbox policy, and OS file permissions apply to the service account rather
+than the HTTP requester. Reads are bounded. The existing listener/deployment
+boundary remains responsible for who can reach the endpoint. There is no
+global AttachmentStore, published-image artifact route, or image download API.
 
 ### 7.1 Protocol and routing
 
@@ -367,7 +371,7 @@ require explicit reload. Persistence and credential editing belong to the
 omitted ID as an implicit create. It also emits acknowledgements, Catalog and
 History responses, correlated `AgentEvent` values, approval lifecycle
 messages, and requesting-socket errors. Wire validation owns JSON and
-transport shape; Media owns decoded attachment validation.
+transport shape; Media owns image-byte validation.
 
 The bundled client renders Child content recursively inside the actual Parent
 Tool Call, in the Parent's call order, reusing native per-source message,

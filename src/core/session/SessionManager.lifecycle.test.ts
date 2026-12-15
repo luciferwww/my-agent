@@ -3,7 +3,6 @@ import { access, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AttachmentStore, createAttachmentId } from '../media/attachment-store.js';
 import { ATTACHMENT_RAW_MAX_BYTES } from '../media/constants.js';
 import { SessionError } from './errors.js';
 import { withFileLock } from './lock.js';
@@ -69,6 +68,65 @@ describe('SessionManager lifecycle persistence', () => {
     await expect(manager.prepareExchangeDirectory(root, signal)).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
   });
 
+  it('stores image bytes under the owning Session and persists only a typed relative reference', async () => {
+    const sessionId = await materialize();
+    const messageId = randomUUID();
+    const bytes = Buffer.from('session-owned image bytes');
+    const [reference] = await manager.storeSessionImages(sessionId, messageId, [{
+      bytes,
+      mediaType: 'image/png',
+      dimensions: { width: 4, height: 3 },
+    }]);
+    if (!reference) throw new Error('Session image write returned no reference.');
+
+    await manager.appendMessage(sessionId, {
+      messageId,
+      turnId: 'image-turn',
+      role: 'user',
+      content: [reference],
+    });
+
+    expect(reference).toEqual({
+      type: 'image_file',
+      path: `work/${sessionId}/files/attachments/${messageId}-1.png`,
+      mediaType: 'image/png',
+      byteLength: bytes.byteLength,
+      dimensions: { width: 4, height: 3 },
+    });
+    await expect(manager.readSessionWorkFile(
+      sessionId, `attachments/${messageId}-1.png`, new AbortController().signal,
+    )).resolves.toEqual(bytes);
+
+    const transcript = await readFile(join(agentHome, 'sessions', `${sessionId}.jsonl`), 'utf8');
+    expect(transcript).toContain(JSON.stringify(reference));
+    expect(transcript).not.toContain(bytes.toString('base64'));
+    expect(manager.getMessages(sessionId).at(-1)?.message.content).toEqual([reference]);
+  });
+
+  it('keeps Fork image references owned by and readable from their source Session', async () => {
+    const sourceSessionId = await materialize();
+    const messageId = randomUUID();
+    const bytes = Buffer.from('source-owned image');
+    const [reference] = await manager.storeSessionImages(sourceSessionId, messageId, [{
+      bytes,
+      mediaType: 'image/png',
+      dimensions: { width: 2, height: 2 },
+    }]);
+    if (!reference) throw new Error('Session image write returned no reference.');
+    const message = await manager.appendMessage(sourceSessionId, {
+      messageId,
+      turnId: 'source-image-turn',
+      role: 'user',
+      content: [reference],
+    });
+
+    const fork = await manager.forkSession(sourceSessionId, message.id);
+
+    expect(manager.getMessages(fork.sessionId).at(-1)?.message.content).toEqual([reference]);
+    await expect(manager.readSessionImageFile(reference, new AbortController().signal)).resolves.toEqual(bytes);
+    await expect(manager.deleteSession(sourceSessionId)).rejects.toMatchObject({ code: 'SESSION_HAS_DESCENDANTS' });
+  });
+
   it('rejects a linked ancestor without creating an exchange at its target', async () => {
     const root = await materialize();
     const rootWork = join(agentHome, 'work', root);
@@ -79,6 +137,21 @@ describe('SessionManager lifecycle persistence', () => {
 
     await expect(manager.prepareExchangeDirectory(root, new AbortController().signal))
       .rejects.toMatchObject({ code: 'SESSION_PERSISTENCE_FAILED' });
+    await expect(readdir(outside)).resolves.toEqual([]);
+  });
+
+  it('rejects a linked attachments directory before writing image bytes', async () => {
+    const sessionId = await materialize();
+    const files = await manager.prepareSessionWorkDirectory(sessionId, new AbortController().signal);
+    const outside = join(agentHome, 'outside-attachments');
+    await mkdir(outside);
+    await symlink(outside, join(files, 'attachments'), process.platform === 'win32' ? 'junction' : 'dir');
+
+    await expect(manager.storeSessionImages(sessionId, randomUUID(), [{
+      bytes: Buffer.from('not written'),
+      mediaType: 'image/png',
+      dimensions: { width: 1, height: 1 },
+    }])).rejects.toMatchObject({ code: 'SESSION_PERSISTENCE_FAILED' });
     await expect(readdir(outside)).resolves.toEqual([]);
   });
 
@@ -633,58 +706,6 @@ describe('SessionManager lifecycle persistence', () => {
       createdAt: 100,
     })).rejects.toBeInstanceOf(SessionError);
     expect(manager.listSessions()).toEqual([]);
-  });
-
-  it('retains objects if an indexed Transcript cannot be scanned', async () => {
-    const sessionId = await materialize();
-    const attachmentStore = new AttachmentStore(agentHome);
-    const bytes = Buffer.from([1, 2, 3]);
-    const reference = await attachmentStore.storeOriginal(createAttachmentId(), bytes, {
-      mediaType: 'image/png', dimensions: { width: 1, height: 1 },
-    });
-    await writeFile(join(agentHome, 'sessions', `${sessionId}.jsonl`), '{invalid');
-
-    await expect(attachmentStore.sweep(
-      new AbortController().signal,
-      (retain, signal) => manager.collectRetainedAttachments(retain, signal),
-      (_id, error) => { throw error; },
-    )).rejects.toThrow('contains invalid JSON');
-    await expect(attachmentStore.readOriginal(reference)).resolves.toEqual(bytes);
-  });
-
-  it('invalidates a reclamation scan if a Fork publishes image references during that scan', async () => {
-    const store = new AttachmentStore(agentHome);
-    manager = new SessionManager(agentHome, { now: () => now, attachmentStore: store });
-    const sessionId = await materialize();
-    const bytes = Buffer.from([1, 2, 3]);
-    const metadata = { mediaType: 'image/png', dimensions: { width: 1, height: 1 } } as const;
-    const reference = await store.storeOriginal(createAttachmentId(), bytes, metadata);
-    const orphan = await store.storeOriginal(createAttachmentId(), bytes, metadata);
-    const message = await manager.appendMessage(sessionId, { turnId: 'with-image', role: 'user', content: [reference] });
-    const signal = new AbortController().signal;
-    const failure = vi.fn();
-    let scanned!: () => void;
-    let resume!: () => void;
-    const ready = new Promise<void>(resolve => { scanned = resolve; });
-    const paused = new Promise<void>(resolve => { resume = resolve; });
-    const pass = store.sweep(signal, async (retain, scanSignal) => {
-      await manager.collectRetainedAttachments(retain, scanSignal);
-      scanned();
-      await paused;
-    }, failure);
-    try {
-      await Promise.race([ready, pass.then(() => { throw new Error('Sweep did not reach its root scan.'); })]);
-      const fork = await manager.forkSession(sessionId, message.id);
-      expect(manager.findHistoryAttachment(fork.sessionId, message.id, reference.attachmentId)).toEqual(reference);
-    } finally {
-      resume();
-      await pass;
-    }
-    await expect(store.readOriginal(orphan)).resolves.toEqual(bytes);
-    await store.sweep(signal, (retain, scanSignal) => manager.collectRetainedAttachments(retain, scanSignal), failure);
-    expect(failure).not.toHaveBeenCalled();
-    await expect(store.readOriginal(orphan)).rejects.toMatchObject({ code: 'ENOENT' });
-    await expect(store.readOriginal(reference)).resolves.toEqual(bytes);
   });
 
   it('forks selected linear history and protects the source from deletion', async () => {

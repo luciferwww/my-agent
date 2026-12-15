@@ -53,20 +53,20 @@ describe('detectAttachmentAnimation', () => {
 });
 
 describe('WebSocket Client core', () => {
-  it('uses the retained attachment reference and observing entry when merging a realtime placeholder', () => {
+  it('preserves upload metadata when merging a realtime placeholder with Session image history', () => {
     const [historyItem] = buildHistoryItems([{
       entryId: 'observer-entry', sourceSessionId: 'child', sourceEntryId: 'child-entry',
       messageId: 'message', turnId: 'turn', role: 'user',
-      content: [{ type: 'image_attachment', attachmentId: 'image', byteLength: 32 }],
+      content: [{ type: 'image_file', path: 'work/session/files/attachments/image.png', mediaType: 'image/png', byteLength: 32 }],
     }], 'child');
+    expect(historyItem?.attachmentSummaries).toEqual([{ type: 'image', mime: 'image/png', bytes: 32 }]);
     const [merged] = mergeRealtimeWithHistory([historyItem!], [{
       id: 'local', kind: 'user', label: 'You', timestamp: 1, messageId: 'message',
       attachmentSummaries: [{ type: 'image', bytes: 32 }],
     }]);
     expect(merged).toMatchObject({
-      id: 'local', entryId: 'observer-entry', imageReferences: [{ id: 'image', sizeBytes: 32 }],
+      id: 'local', entryId: 'observer-entry', attachmentSummaries: [{ type: 'image', bytes: 32 }],
     });
-    expect(merged?.attachmentSummaries).toBeUndefined();
   });
 
   it.each([
@@ -391,6 +391,32 @@ describe('WebSocket Client core', () => {
     expect(renderAssistantMarkdown('[safe](https://example.com)')).toContain(
       'rel="noopener noreferrer"',
     );
+  });
+
+  it('renders only absolute local Markdown image paths through the Channel preview route', () => {
+    const windowsPath = renderAssistantMarkdown('![diagram](C:/Users/alice/diagram.png)');
+    expect(windowsPath).toContain(
+      '<img src="/_my_agent/preview/image?path=C%3A%2FUsers%2Falice%2Fdiagram.png" alt="diagram"',
+    );
+
+    const fileUrl = renderAssistantMarkdown('![photo](file:///C:/Users/alice/my%20photo.png)');
+    expect(fileUrl).toContain(
+      'src="/_my_agent/preview/image?path=C%3A%5CUsers%5Calice%5Cmy+photo.png"',
+    );
+    expect(fileUrl).not.toContain('file://');
+
+    for (const source of [
+      'relative.png',
+      '//example.com/image.png',
+      'file://server/share/image.png',
+      'https://example.com/image.png',
+      'data:image/png;base64,abc',
+    ]) {
+      const rendered = renderAssistantMarkdown(`![fallback](${source})`);
+      expect(rendered).not.toContain('<img');
+      expect(rendered).not.toContain('file://');
+      expect(rendered).toContain('fallback');
+    }
   });
 
   it('renders complete math while preserving incomplete and invalid formulas', () => {

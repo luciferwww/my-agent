@@ -40,7 +40,6 @@ export interface ActiveParentTurn {
   readonly signal: AbortSignal;
   readonly skills: readonly string[];
   readonly resolveFilesystemPlan?: () => Promise<FilesystemPlan | undefined>;
-  readonly artifactWorkDirectory?: string;
   readonly effectiveReference: ModelReference;
   readonly contextFiles: readonly ContextFile[];
   readonly registrySnapshot: RegistrySnapshot;

@@ -5,7 +5,6 @@ import { isCanonicalSessionId, SessionDataError } from './store.js';
 import { withFileLock } from './lock.js';
 import { isToolAuthorizationMetadata } from '../approval/index.js';
 import { captureToolAuthorizationRequest } from '../tools/operation-authorization.js';
-import { isAttachmentId } from '../media/attachment-store.js';
 import { ATTACHMENT_RAW_MAX_BYTES, SUPPORTED_IMAGE_MIME } from '../media/constants.js';
 import type { CompactionRecord, TranscriptEntry, TranscriptState } from './types.js';
 import {
@@ -240,8 +239,13 @@ function assertTranscriptEntry(
               );
             }
             assertThinkingBlock(block, entryId);
-          } else if (block.type === 'image_attachment') {
-            assertImageAttachmentBlock(block, entryId);
+          } else if (block.type === 'image_file') {
+            if (version !== 3) {
+              throw new SessionDataError(
+                `Session Transcript v${version} message "${entryId}" contains a Session image file.`,
+              );
+            }
+            assertSessionImageFileBlock(block, entryId);
           }
         }
         if (hasThinking && value.invocation === undefined) {
@@ -315,7 +319,6 @@ function assertTranscriptEntry(
       }
       return;
     case 'tool_execution_terminal':
-      assertTerminalArtifact(entry, id);
       assertNonEmptyString(
         entry.executionId,
         `terminal execution "${entry.id}" execution identity`,
@@ -537,26 +540,28 @@ function isJsonValue(value: unknown): boolean {
   return isRecord(value) && Object.values(value).every(isJsonValue);
 }
 
-export function assertTerminalArtifact(value: { artifact?: unknown; outcome?: unknown }, entryId: string): void {
-  const { artifact } = value;
-  if (artifact === undefined) return;
-  if (value.outcome !== 'success' || !isRecord(artifact) || artifact.type !== 'image_attachment') {
-    throw new SessionDataError(`Session terminal "${entryId}" has an invalid image artifact.`);
-  }
-  assertImageAttachmentBlock(artifact, entryId);
-}
-
-export function assertImageAttachmentBlock(block: Record<string, unknown>, entryId: string): void {
+export function assertSessionImageFileBlock(block: Record<string, unknown>, entryId: string): void {
   const dimensions = block.dimensions;
+  const match = typeof block.path === 'string'
+    ? /^work\/([0-9a-f-]+)\/files\/attachments\/([0-9a-f-]+)-([1-9][0-9]*)\.(png|jpg|webp|gif)$/u.exec(block.path)
+    : null;
+  const extensionByMime: Record<string, string> = {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+  };
   if (
-    Object.keys(block).some(key => !['type', 'attachmentId', 'mediaType', 'byteLength', 'dimensions'].includes(key))
-    || typeof block.attachmentId !== 'string' || !isAttachmentId(block.attachmentId)
+    Object.keys(block).some(key => !['type', 'path', 'mediaType', 'byteLength', 'dimensions'].includes(key))
+    || !match || !isCanonicalSessionId(match[1])
+    || !isCanonicalSessionId(match[2]) || !isPositiveInteger(Number(match[3]))
+    || extensionByMime[String(block.mediaType)] !== match[4]
     || !SUPPORTED_IMAGE_MIME.some(mime => block.mediaType === mime)
     || !isPositiveInteger(block.byteLength) || block.byteLength > ATTACHMENT_RAW_MAX_BYTES
     || !isRecord(dimensions) || Object.keys(dimensions).some(key => key !== 'width' && key !== 'height')
     || !isPositiveInteger(dimensions.width) || !isPositiveInteger(dimensions.height)
   ) {
-    throw new SessionDataError(`Session Transcript entry "${entryId}" has an invalid image attachment.`);
+    throw new SessionDataError(`Session Transcript entry "${entryId}" has an invalid Session image file.`);
   }
 }
 
@@ -653,9 +658,6 @@ export function assertPresentationBody(
             assertFields(block.source, ['type', 'media_type', 'data']);
             assertFields(block.dimensions, ['width', 'height']);
             break;
-          case 'image_attachment':
-            assertImageAttachmentBlock(block, entryId);
-            break;
           default:
             throw invalid();
         }
@@ -670,14 +672,13 @@ export function assertPresentationBody(
       if (Object.keys(value).some(key => !['type', 'turnId', 'callId', 'executionId', 'toolName', 'authorization'].includes(key))) throw invalid();
       return;
     case 'tool_execution_terminal':
-      assertTerminalArtifact(value, entryId);
       assertNonEmptyString(value.executionId, 'presentation executionId');
       if (!EXECUTION_OUTCOMES.has(String(value.outcome)) || typeof value.content !== 'string') throw invalid();
       if (
         ((value.outcome === 'success' || value.outcome === 'failed') && value.reason !== undefined)
         || (value.outcome === 'aborted' && !ABORTED_REASONS.has(String(value.reason)))
         || (value.outcome === 'outcome_unknown' && !OUTCOME_UNKNOWN_REASONS.has(String(value.reason)))
-        || Object.keys(value).some(key => !['type', 'executionId', 'outcome', 'content', 'reason', 'artifact'].includes(key))
+        || Object.keys(value).some(key => !['type', 'executionId', 'outcome', 'content', 'reason'].includes(key))
       ) throw invalid();
       return;
     case 'subagent_start':

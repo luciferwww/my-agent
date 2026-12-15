@@ -455,6 +455,9 @@
       .rich-text {
         display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; min-width: 0; white-space: normal;
       }
+      .rich-text img {
+        max-width: 100%; max-height: 60vh; object-fit: contain;
+      }
       .rich-text table {
         display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 0.95em;
       }

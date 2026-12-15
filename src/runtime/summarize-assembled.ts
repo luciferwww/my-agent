@@ -27,9 +27,9 @@ export function summarizeAssembled(
       continue;
     }
 
-    if (block.type === 'image_attachment') {
+    if (block.type === 'image_file') {
       attachmentSummaries.push({
-        type: 'image', mime: block.mediaType, bytes: block.byteLength, attachmentId: block.attachmentId,
+        type: 'image', mime: block.mediaType, bytes: block.byteLength, path: block.path,
       });
       continue;
     }

@@ -155,11 +155,11 @@ export class SystemPromptBuilder {
         'Unless the user specifies another output location, use a built-in file tool with an absolute path inside this directory for deliverables and files that need to be kept.',
         'The default exec working directory is Agent Home, not this directory. Using an explicit path or cwd does not change existing exec permissions.',
       );
-      if (params.toolNames?.includes('publish_image')) {
-        lines.push('To deliver an image, call publish_image with the file path relative to this directory.');
-      } else {
-        lines.push('Image publishing is unavailable for this turn.');
-      }
+    }
+    if (params.agentHome) {
+      lines.push(
+        'Use absolute filesystem paths in Markdown image references. Resolve an `Image file:` path relative to Agent Home against the Agent Home path above; do not guess a base for other relative paths.',
+      );
     }
     if (params.hostTempDirectory) {
       lines.push(

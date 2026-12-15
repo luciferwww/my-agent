@@ -3,12 +3,9 @@ import sharp from 'sharp';
 import { randomBytes } from 'node:crypto';
 import {
   prepareStoredImage,
-  processImageAttachment,
-  processInboundMessage,
   validateInboundMessage,
 } from './attachment-pipeline.js';
 import type { InboundContentBlock } from '../channel/index.js';
-import type { ChatContentBlock } from '../model-invocation/index.js';
 
 // ── Builders ────────────────────────────────────────────────────────────────
 
@@ -46,63 +43,6 @@ async function makeNoisePng(width: number, height: number): Promise<Uint8Array> 
 function toBase64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64');
 }
-
-// ── processImageAttachment ──────────────────────────────────────────────────
-
-describe('processImageAttachment', () => {
-  it('accepts a small valid PNG without resizing', async () => {
-    const png = buildMinimalPng(400, 300);
-    const r = await processImageAttachment(png, 'image/png');
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.block.type).toBe('image');
-      expect(r.resized).toBeUndefined();
-      const img = r.block as Extract<ChatContentBlock, { type: 'image' }>;
-      expect(img.source.media_type).toBe('image/png');
-      expect(img.dimensions).toEqual({ width: 400, height: 300 });
-    }
-  });
-
-  it('resizes oversized images and outputs JPEG', async () => {
-    // 1500×1500 noise PNG ≈ 2.5–3 MB, comfortably above the 2 MB inline threshold.
-    const png = await makeNoisePng(1500, 1500);
-    expect(png.byteLength).toBeGreaterThan(2 * 1024 * 1024);
-    const r = await processImageAttachment(png, 'image/png');
-    expect(r.ok).toBe(true);
-    if (r.ok) {
-      expect(r.resized).toBeDefined();
-      const img = r.block as Extract<ChatContentBlock, { type: 'image' }>;
-      expect(img.source.media_type).toBe('image/jpeg');
-      expect(img.dimensions.width).toBeGreaterThan(0);
-      expect(img.dimensions.height).toBeGreaterThan(0);
-    }
-  });
-
-  it('rejects unsupported MIME', async () => {
-    const r = await processImageAttachment(buildMinimalPng(10, 10), 'image/bmp');
-    expect(r).toEqual({ ok: false, reason: 'unsupported_mime' });
-  });
-
-  it('reports mime_mismatch when header does not match declared MIME', async () => {
-    const png = buildMinimalPng(10, 10);
-    const r = await processImageAttachment(png, 'image/jpeg');
-    expect(r).toEqual({ ok: false, reason: 'mime_mismatch' });
-  });
-
-  it('reports metadata_unreadable for garbage bytes', async () => {
-    const r = await processImageAttachment(new Uint8Array([1, 2, 3, 4, 5]), 'image/png');
-    expect(r).toEqual({ ok: false, reason: 'metadata_unreadable' });
-  });
-
-  it('reports resize_failed when sharp cannot decode an oversized blob', async () => {
-    // Valid PNG header so sniff succeeds, but body is zeros — sharp will fail to decode.
-    const fake = buildFakeLargePng(3 * 1024 * 1024);
-    const r = await processImageAttachment(fake, 'image/png');
-    expect(r).toEqual({ ok: false, reason: 'resize_failed' });
-  });
-});
-
-// ── processInboundMessage ───────────────────────────────────────────────────
 
 describe('prepareStoredImage', () => {
   it('preserves a still upload byte for byte even above the inline threshold', async () => {
@@ -154,16 +94,15 @@ describe('prepareStoredImage', () => {
   });
 });
 
-describe('processInboundMessage', () => {
+describe('validateInboundMessage', () => {
   it('passes plain text strings through unchanged', async () => {
-    const r = await processInboundMessage('hello world');
-    expect(r).toEqual({ normalized: 'hello world', dropped: [] });
+    expect(validateInboundMessage('hello world')).toEqual({ ok: true, message: 'hello world' });
   });
 
   it('returns an array (not a string) when input is an all-text array', async () => {
-    const r = await processInboundMessage([{ type: 'text', text: 'a' }]);
-    expect(Array.isArray(r.normalized)).toBe(true);
-    expect(r.dropped).toEqual([]);
+    const r = validateInboundMessage([{ type: 'text', text: 'a' }]);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(Array.isArray(r.message)).toBe(true);
   });
 
   it('rejects all content when one image is invalid', async () => {
@@ -177,9 +116,9 @@ describe('processInboundMessage', () => {
     ];
     // Force unsupported MIME by post-mutating (channel-side wire type is constrained).
     (msg[1] as { source: { mediaType: string } }).source.mediaType = 'image/bmp';
-    const r = await processInboundMessage(msg);
-    expect(r.normalized).toEqual([]);
-    expect(r.dropped).toEqual([{ blockIndex: 1, reason: 'unsupported_mime' }]);
+    expect(validateInboundMessage(msg)).toEqual({
+      ok: false, dropped: [{ blockIndex: 1, reason: 'unsupported_mime' }],
+    });
   });
 
   it('rejects valid attachments alongside one invalid attachment', async () => {
@@ -200,15 +139,14 @@ describe('processInboundMessage', () => {
       },
     } satisfies InboundContentBlock;
 
-    const r = await processInboundMessage([
+    const r = validateInboundMessage([
       valid,
       { type: 'text', text: 'both images are required' },
       invalid,
       valid,
     ]);
 
-    expect(r.normalized).toEqual([]);
-    expect(r.dropped).toEqual([{ blockIndex: 2, reason: 'metadata_unreadable' }]);
+    expect(r).toEqual({ ok: false, dropped: [{ blockIndex: 2, reason: 'metadata_unreadable' }] });
   });
 
   it('rejects the whole message when the image count is exceeded', async () => {
@@ -226,9 +164,9 @@ describe('processInboundMessage', () => {
         },
       });
     }
-    const r = await processInboundMessage(blocks);
-    expect(r.normalized).toEqual([]);
-    expect(r.dropped).toEqual([{ blockIndex: blocks.length - 1, reason: 'limit_exceeded' }]);
+    expect(validateInboundMessage(blocks)).toEqual({
+      ok: false, dropped: [{ blockIndex: blocks.length - 1, reason: 'limit_exceeded' }],
+    });
   });
 
   it('drops a single attachment whose raw decode exceeds 10 MB', async () => {
@@ -241,14 +179,11 @@ describe('processInboundMessage', () => {
         source: { type: 'base64', mediaType: 'image/png', data: toBase64(big) },
       },
     ];
-    const r = await processInboundMessage(msg);
-    expect(r.normalized).toEqual([]);
-    expect(r.dropped).toEqual([{ blockIndex: 0, reason: 'too_large' }]);
+    expect(validateInboundMessage(msg)).toEqual({ ok: false, dropped: [{ blockIndex: 0, reason: 'too_large' }] });
   });
 
   it('rejects all attachments when cumulative bytes exceed the total budget', async () => {
-    // 6 blocks × ~1.9 MB. All sniff-valid (header), all under inline threshold so
-    // optimizeImage is NEVER invoked. After 5 blocks totalBytes ≈ 9.5 MB; 6th tips over 10 MB.
+    // 6 blocks × ~1.9 MB. After 5 blocks totalBytes ≈ 9.5 MB; 6th tips over 10 MB.
     const SIZE = Math.floor(1.9 * 1024 * 1024);
     const blocks: InboundContentBlock[] = [];
     for (let i = 0; i < 6; i++) {
@@ -261,8 +196,6 @@ describe('processInboundMessage', () => {
         },
       });
     }
-    const r = await processInboundMessage(blocks);
-    expect(r.normalized).toEqual([]);
-    expect(r.dropped).toEqual([{ blockIndex: 5, reason: 'total_exceeded' }]);
+    expect(validateInboundMessage(blocks)).toEqual({ ok: false, dropped: [{ blockIndex: 5, reason: 'total_exceeded' }] });
   });
 });

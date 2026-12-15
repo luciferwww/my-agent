@@ -2,62 +2,52 @@
 
 > Status: Current Authority
 > Authority: Current implemented media behavior
-> Verified: 2026-12-08
-> Ownership: Inbound validation and normalization, immutable attachment bytes, and model image derivation
+> Verified: 2026-12-14
+> Ownership: Inbound image validation and normalization, and model image derivation
 > Ownership key: media-validation-and-normalization
 
 ---
 
 ## 1. Boundary
 
-`src/core/media/` owns upload validation, immutable attachment bytes, and model image derivation. Runtime owns admission and publication, Session owns authoritative references, and Runner owns model selection budgets. Provider adapters own wire conversion.
+`src/core/media/` owns inbound image validation, canonical normalization, and model image derivation. Session owns uploaded image files and their durable references. Runtime owns all-or-nothing intake and Session writes; Runner owns model selection, replay, and budgets. Provider adapters own wire conversion.
 
-Channel owns transport and wire shape. Runtime invokes Media and rejects any failed attachment before broadcast, queueing, persistence, or Provider invocation. On success it broadcasts summaries and chooses queued or steering delivery. [Prompt](prompt.md) owns Context Hook placement. [Model Resolution](model-resolution.md) validates the resulting requested media kinds. Provider adapters own wire conversion.
+Channel owns transport and wire shape. Runtime validates and writes the complete inbound image set before broadcasting or queueing a message; failure rejects the entire message. Successful messages persist Session-relative image references, never image bytes. [Prompt](prompt.md) owns Context Hook placement. [Model Resolution](model-resolution.md) validates the resulting requested media kinds.
 
 ## 2. Inbound pipeline
 
 ```text
-string | InboundContentBlock[]
-             |
-             v
-storeInboundMessage(...)
-├── text blocks pass through in order
-├── image-count and decoded-byte budgets
-├── MIME allowlist and header sniffing
-├── full-resolution PNG projection for animation
-└── store immutable image bytes and return references, or report failures
+Channel image blocks
+  -> validate count, encoded/decoded size, declared MIME and actual image bytes
+  -> normalize supported animated images to a still image
+  -> write the complete validated set under the owning Session's files/
+  -> return Session-relative image references and metadata for message persistence
 ```
 
-A string is returned unchanged. Array input remains a canonical block array even if it contains only text. Successful blocks keep relative order. If any image fails, the pipeline returns no admissible content and records each detected failure by original block index.
+Text and image order are preserved. If validation or writing fails, no user message is emitted or queued and no successful partial message is persisted.
 
-Image count ignores text blocks. The aggregate budget is charged after base64 decode and the per-item check, before MIME/metadata validation and optimization. Node base64 decoding may tolerate invalid characters; unreadable decoded bytes are rejected by metadata sniffing rather than accepted as an image.
+Image limits and supported formats are defined by the [Session-Owned Image Files Specification](../specifications/session-owned-image-files.md). Actual bytes are checked rather than trusting the declared MIME type.
 
 ## 3. Limits and supported formats
 
-`constants.ts` centralizes supported PNG/JPEG/WebP/GIF types and count, decoded-byte, optimization, and frame limits. `image-metadata.ts` verifies the declared type against sniffed bytes and extracts displayed dimensions. [Attachments Support](../specifications/attachments-support.md) owns exact limits and acceptance semantics.
+The media implementation centralizes supported PNG/JPEG/WebP/GIF types, upload limits, and image metadata inspection. [Session-Owned Image Files](../specifications/session-owned-image-files.md) owns the durable contract and exact model-projection budgets.
 
 ## 4. Image normalization and optimization
 
-The intake pipeline verifies image bytes and dimensions. Still uploads retain their original bytes; Sharp projects animation to one full-resolution PNG. `AttachmentStore` saves the resulting bytes under Agent Home and coordinates reservations and reads with reclamation. Runtime shares one store across intake, Session publication, Runner, reads, and background maintenance.
-
-`prepareModelImage()` projects separate request bytes without overwriting storage. It reuses compatible PNG/JPEG when within bounds; otherwise it derives a bounded image, preserving PNG alpha and using JPEG quality reduction for JPEG inputs.
+Inbound validation checks the image data and normalizes animated images to a still image before Session storage. The original Session file remains the reusable durable source. Runner derives request-only image bytes from the Session-owned file without overwriting it; compatible images can be reused, while other inputs are projected within the model image bounds.
 
 ## 5. Drop results
 
-The pipeline returns neutral Core failure reasons for
-unsupported/mismatched/unreadable media, size/count/aggregate limits, and
-failed conversion. Media does not own user-visible wording. Runtime rejects
-the message before queueing or successful presentation and reports the Channel-owned
-`ChannelOperationError` code `ATTACHMENT_REJECTED`.
+Media returns neutral validation failures for unsupported, mismatched, unreadable, oversized, or unconvertible images. Runtime rejects the message before queueing or successful presentation and reports the Channel-owned `ChannelOperationError` code `ATTACHMENT_REJECTED`.
 
 ## 6. Downstream use
 
-Runtime resolves upload reads through Session observation. For published images, it resolves the committed tool result or retained Presentation copy and streams the validated snapshot; current branch selection affects History, not reads of that committed record. Both paths use the same store. Maintenance first expires eligible Children, then scans all retained Transcript branches and ancestor copies; in-flight operations and incomplete or stale scans cannot permit unsafe reclamation. [Attachments Support](../specifications/attachments-support.md) owns exact read, retention, steering, and model-budget contracts.
+Runner reads Session-owned files for the current Model input and eligible recent-Turn image replay, then applies the required-image and optional replay budgets. Model-visible image reads through `read_image` remain subject to the existing Tool authorization. User-facing WebSocket Markdown previews are a separate Channel feature and use the service process's OS file permissions; they do not use Agent Tool authorization or Sandbox policy. The Channel preview contract is documented in [Channels](channels.md).
 
 ## 7. Evidence
 
 | Kind | Evidence |
 |---|---|
-| Source | [Attachment pipeline](../../src/core/media/attachment-pipeline.ts), [Attachment store](../../src/core/media/attachment-store.ts), [Model projection](../../src/core/media/model-image.ts), [Runtime intake](../../src/runtime/RuntimeApp.ts) |
-| Tests | [Attachment pipeline tests](../../src/core/media/attachment-pipeline.test.ts), [Runtime intake tests](../../src/runtime/RuntimeApp.intake.test.ts) |
-| Controlling authority | [Attachments Support Specification](../specifications/attachments-support.md), [Model Resolution Specification](../specifications/model-resolution.md) |
+| Source | [Media validation](../../src/core/media/attachment-pipeline.ts), [Model projection](../../src/core/media/model-image.ts), [Session file ownership](../../src/core/session/SessionManager.ts), [Runtime intake](../../src/runtime/RuntimeApp.ts) |
+| Tests | [Media validation tests](../../src/core/media/attachment-pipeline.test.ts), [Runtime intake tests](../../src/runtime/RuntimeApp.intake.test.ts), [Session tests](../../src/core/session/SessionManager.test.ts) |
+| Controlling authority | [Session-Owned Image Files Specification](../specifications/session-owned-image-files.md), [Model Resolution Specification](../specifications/model-resolution.md) |

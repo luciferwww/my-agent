@@ -33,6 +33,8 @@ export type {
   TranscriptEntry,
   TranscriptState,
   ContentBlock,
+  ImageFileReference,
+  SessionImageUpload,
   SessionHistoryContentBlock,
   SessionHistoryMessage,
   SessionHistoryPage,

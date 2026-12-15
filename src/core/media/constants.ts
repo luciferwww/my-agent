@@ -5,9 +5,6 @@
  * Imported by media/* modules.
  */
 
-/** Inline-vs-host threshold. Blocks larger than this MAY be hosted off-band in future. */
-export const ATTACHMENT_INLINE_THRESHOLD_BYTES = 2 * 1024 * 1024;
-
 /** Hard per-attachment cap on raw inbound bytes (post-base64-decode). */
 export const ATTACHMENT_RAW_MAX_BYTES = 10 * 1024 * 1024;
 

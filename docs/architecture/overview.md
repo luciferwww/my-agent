@@ -83,7 +83,7 @@ Agent Runner
 | Turn loop, Tool/Hook invocation, context budgeting, Compaction, and Runner events | [Runner](runner.md) |
 | Model references, Catalog projections, canonical identity, Model Facts/limits, capability validation, and resolution failures | [Model Resolution](model-resolution.md) |
 | Provider-neutral invocation plus unified Built-in multi-protocol and Copilot Relay behavior | [Providers](providers.md) |
-| Channel contract, CLI/WebSocket behavior, interactions, attachment ingress, and wire summary | [Channels](channels.md) |
+| Channel contract, CLI/WebSocket behavior, interactions, image ingress, and wire summary | [Channels](channels.md) |
 | Media validation, limits, MIME verification, optimization, drop reasons, and canonical normalization | [Media](media.md) |
 | Agent configuration, precedence, defaults, and policy fields | [Configuration](configuration.md) |
 | Extension packages, public API, Host Extension config, discovery, controlled loading, and Runtime handoff | [Extensions](extensions.md) |

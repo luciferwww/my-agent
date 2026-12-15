@@ -355,9 +355,9 @@ normalize media and assemble the accepted message
   -> schedule the Session if idle
 ```
 
-Media intake is atomic. Any attachment validation or optimization failure rejects the complete inbound message before `user_message`, queueing, persistence, model resolution, or Provider invocation; Runtime never removes a failed attachment and retries the remaining text or media.
+Image intake is atomic. Runtime validates and normalizes inbound image data, writes the complete image set under the owning Session's files, and builds Session-relative references before `user_message` or queueing. Runner persists those references with the accepted message. Any validation or write failure rejects the complete message before persistence, model resolution, or Provider invocation; Runtime never admits the text or remaining images alone.
 
-`user_message` carries a separate `messageId`, origin client, timestamp, text, and attachment summaries without raw Base64. It records acceptance, not predicted delivery. A standalone request later carries that ID as `originMessageId`; a steering claim emits `user_message_bound`. Degenerate assembled input emits no message and starts no Turn.
+`user_message` carries a separate `messageId`, origin client, timestamp, text, and image summaries without raw Base64 or image bytes. It records acceptance, not predicted delivery. A standalone request later carries that ID as `originMessageId`; a steering claim emits `user_message_bound`. Degenerate assembled input emits no message and starts no Turn.
 
 `handleInboundChannelMessage()` never calls the Turn body directly. The per-session scheduler starts only a queue head when that Session is idle. The request gate and Turn ID are generated when the item leaves the queue, then its origin Channel/client route is registered for that Turn. `RuntimeApplication` exposes no direct Root user-message execution API.
 

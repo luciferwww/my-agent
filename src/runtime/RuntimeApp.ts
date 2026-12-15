@@ -41,12 +41,10 @@ import type {
   TurnInteractionResponse,
 } from '../core/channel/index.js';
 import { ChannelOperationError } from '../core/channel/index.js';
-import type { SessionArtifactRead, SessionAttachmentReadQuery, SessionAttachmentReadResult } from '../core/channel/types.js';
 import { Logger } from '../platform/logger/index.js';
 import { loadContextFiles } from '../core/agent-context/index.js';
 import type { ContextFile } from '../core/agent-context/types.js';
 import { storeInboundMessage } from '../core/media/attachment-pipeline.js';
-import { isAttachmentId, type ImageAttachmentReference } from '../core/media/attachment-store.js';
 import type { ContentBlock } from '../core/session/types.js';
 import { classifyRuntimeError, createRuntimeError } from './errors.js';
 import {
@@ -79,7 +77,6 @@ import { SessionCoordinator } from './session/SessionCoordinator.js';
 import { SessionPermissionRegistry } from './session/SessionPermissionRegistry.js';
 import { PendingSessionRegistry } from './session/PendingSessionRegistry.js';
 import { SessionMessageScheduler } from './scheduling/session-message-scheduler.js';
-import { PUBLISH_IMAGE } from './session/publish-image.js';
 import { canGrantSessionFiles, createFilesystemPolicy, execTempGrantRoot, withSessionFilesGrant } from '../builtins/tools/environment/index.js';
 import type { ActiveParentTurn } from './subagent-orchestration.js';
 import { createRootUserAuthorization, createToolAuthorizationEvaluator } from './policy/smart-approval.js';
@@ -172,11 +169,7 @@ export class RuntimeApp {
   private readonly sessionCoordinator: SessionCoordinator;
   private readonly sessionPermissions = new SessionPermissionRegistry();
   private readonly inFlightRuns = new Set<Promise<unknown>>();
-  private readonly artifactReadShutdown = new AbortController();
-  private readonly artifactReads = new Set<Promise<unknown>>();
   private readonly messageScheduler = new SessionMessageScheduler();
-  private readonly liveAttachmentMessages = new Map<string, { item: QueuedUserMessage; release: () => void }>();
-  private readonly steeringAttachmentMessages = new Map<string, string[]>();
 
   /**
   * AbortController for each active Session Turn, used by abortTurn and shutdown.
@@ -313,61 +306,6 @@ export class RuntimeApp {
 
   getSessionHistory(query: SessionHistoryQuery): Promise<SessionHistoryPage> {
     return Promise.resolve(this.sessionCoordinator.getHistory(query));
-  }
-
-  async readSessionAttachment(query: SessionAttachmentReadQuery): Promise<SessionAttachmentReadResult> {
-    const unavailable = () => new ChannelOperationError('ATTACHMENT_UNAVAILABLE', 'Attachment is not available in this Session.');
-    const { sessionId, entryId, attachmentId } = query;
-    const { sessionManager } = this.resources;
-    if (!isAttachmentId(attachmentId)) throw unavailable();
-    const live = this.liveAttachmentMessages.get(entryId)?.item;
-    let reference = live?.sessionId === sessionId && Array.isArray(live.message)
-      ? live.message.find((block): block is ImageAttachmentReference =>
-          block.type === 'image_attachment' && block.attachmentId === attachmentId)
-      : undefined;
-    if (!reference && sessionManager.resolveSession(sessionId)?.entry) {
-      reference = sessionManager.findHistoryAttachment(sessionId, entryId, attachmentId)
-        ?? sessionManager.findActiveMessageAttachment(sessionId, entryId, attachmentId);
-    }
-    if (!reference) throw unavailable();
-
-    try {
-      const bytes = await this.resources.attachmentStore.readOriginal(reference);
-      return { mediaType: reference.mediaType, bytes };
-    } catch (error) {
-      log.warn('Unable to read a visible image attachment', { sessionId, entryId, attachmentId, error });
-      throw unavailable();
-    }
-  }
-
-  private requireSessionArtifact(query: SessionAttachmentReadQuery): ImageAttachmentReference {
-    const { sessionId, entryId, attachmentId } = query;
-    const { sessionManager } = this.resources;
-    const reference = this.acceptsNewTurns() && isAttachmentId(attachmentId) && sessionManager.resolveSession(sessionId)?.entry
-      ? sessionManager.findPublishedArtifact(sessionId, entryId, attachmentId)
-      : undefined;
-    if (!reference) throw new ChannelOperationError('ATTACHMENT_UNAVAILABLE', 'Artifact is not available in this Session.');
-    return reference;
-  }
-
-  async withSessionArtifactRead<T>(
-    query: SessionAttachmentReadQuery,
-    signal: AbortSignal,
-    consume: (read: SessionArtifactRead) => Promise<T>,
-  ): Promise<T> {
-    const reference = this.requireSessionArtifact(query);
-    const readSignal = AbortSignal.any([signal, this.artifactReadShutdown.signal]);
-    readSignal.throwIfAborted();
-    const read = this.resources.attachmentStore.withOriginalChunks(reference, readSignal, async chunks => {
-      this.requireSessionArtifact(query);
-      return consume({ mediaType: reference.mediaType, byteLength: reference.byteLength, chunks, signal: readSignal });
-    });
-    this.artifactReads.add(read);
-    try {
-      return await read;
-    } finally {
-      this.artifactReads.delete(read);
-    }
   }
 
   renameSession(sessionId: string, title: string | null): Promise<SessionEntry> {
@@ -840,26 +778,32 @@ export class RuntimeApp {
     });
     this.sessionCoordinator.assertLiveSession(req.sessionId);
     this.assertAcceptsIntake();
-    const finish = Array.isArray(req.message) && req.message.some(block => block.type === 'image')
-      ? this.resources.attachmentStore.beginPublication()
-      : undefined;
-    try {
-      const result = await storeInboundMessage(req.message, this.resources.attachmentStore).catch((error: unknown) => {
-        log.warn('Attachment preparation or storage failed', { sessionId: req.sessionId, error });
-        throw new ChannelOperationError('ATTACHMENT_REJECTED', 'Unable to prepare or save the uploaded image.', { cause: error });
-      });
-      if (result.dropped.length > 0) {
-        throw new ChannelOperationError(
-          'ATTACHMENT_REJECTED',
-          `Inbound message rejected because ${result.dropped.length} attachment validation failure(s) occurred.`,
-        );
-      }
-      const assembled = this.assembleInboundMessage(result.normalized);
-      if (assembled === undefined) return;
-      this.enqueueInboundMessage(channel, req, normalizedReasoning, assembled);
-    } finally {
-      finish?.();
+    const messageId = randomUUID();
+    const result = await storeInboundMessage(
+      req.message,
+      req.sessionId,
+      messageId,
+      this.resources.sessionManager,
+      async () => {
+        // A new Session can still be pending; the writer requires a persisted owner.
+        const titleContent = typeof req.message === 'string'
+          ? req.message
+          : req.message.filter((block): block is Extract<typeof block, { type: 'text' }> => block.type === 'text');
+        await this.sessionCoordinator.admitMessage(req.sessionId, titleContent);
+      },
+    ).catch((error: unknown) => {
+      log.warn('Attachment preparation or storage failed', { sessionId: req.sessionId, error });
+      throw new ChannelOperationError('ATTACHMENT_REJECTED', 'Unable to prepare or save the uploaded image.', { cause: error });
+    });
+    if (result.dropped.length > 0) {
+      throw new ChannelOperationError(
+        'ATTACHMENT_REJECTED',
+        `Inbound message rejected because ${result.dropped.length} attachment validation failure(s) occurred.`,
+      );
     }
+    const assembled = this.assembleInboundMessage(result.normalized);
+    if (assembled === undefined) return;
+    this.enqueueInboundMessage(channel, req, normalizedReasoning, assembled, messageId);
 
     const started = this.scheduleNextQueuedTurn(req.sessionId);
     if (started) {
@@ -872,15 +816,13 @@ export class RuntimeApp {
     req: ChannelRunRequest,
     normalizedReasoning: ReturnType<typeof normalizeReasoningPreference>,
     assembled: string | ContentBlock[],
+    messageId: string,
   ): void {
-    const { attachmentStore } = this.resources;
-
     const assembledMessageChars =
       typeof assembled === 'string' ? assembled.length : undefined;
     const assembledAttachmentCount = Array.isArray(assembled) ? assembled.length : 0;
 
     const { text: broadcastText, attachmentSummaries } = summarizeAssembled(assembled);
-    const messageId = randomUUID();
     const queuedMessage: QueuedUserMessage = {
       requestId: randomUUID(),
       sessionId: req.sessionId,
@@ -898,15 +840,7 @@ export class RuntimeApp {
 
     this.sessionCoordinator.assertLiveSession(req.sessionId);
     this.assertAcceptsIntake();
-    const references = typeof assembled === 'string' ? [] : assembled.filter(block => block.type === 'image_attachment');
-    const release = references.length ? attachmentStore.reserveReferences(references) : undefined;
-    try {
-      this.messageScheduler.enqueue(queuedMessage);
-    } catch (error) {
-      release?.();
-      throw error;
-    }
-    if (release) this.liveAttachmentMessages.set(messageId, { item: queuedMessage, release });
+    this.messageScheduler.enqueue(queuedMessage);
     void Promise.resolve(this.fanoutAgentEvent({
       type: 'user_message',
       sessionId: req.sessionId,
@@ -930,11 +864,6 @@ export class RuntimeApp {
       messageChars: assembledMessageChars,
       attachmentCount: assembledAttachmentCount,
     });
-  }
-
-  private releaseLiveAttachmentMessage(messageId: string): void {
-    this.liveAttachmentMessages.get(messageId)?.release();
-    this.liveAttachmentMessages.delete(messageId);
   }
 
   /**
@@ -973,7 +902,6 @@ export class RuntimeApp {
     item: QueuedUserMessage,
     reason: 'abort_queue_drop' | 'shutdown',
   ): Promise<void> | undefined {
-    this.releaseLiveAttachmentMessage(item.originMessageId);
     const gate = this.requestGates.get(item.requestId);
     if (gate && !gate.seal({ outcome: 'cancelled', reason })) return undefined;
     const event = Object.freeze({
@@ -1027,7 +955,6 @@ export class RuntimeApp {
         originMessageId: item.originMessageId,
       });
     } finally {
-      this.releaseLiveAttachmentMessage(item.originMessageId);
       this.routeContextByTurn.delete(turnId);
       log.debug('queued turn routing cleared', {
         sessionKey: item.sessionId,
@@ -1303,7 +1230,6 @@ export class RuntimeApp {
       ]));
 
       try {
-        this.artifactReadShutdown.abort(new Error('Runtime is shutting down.'));
         for (const sessionKey of this.messageScheduler.pendingSessionIds()
           .sort((left, right) => left.localeCompare(right))) {
           for (const item of this.messageScheduler.dropPending(sessionKey)) {
@@ -1381,17 +1307,6 @@ export class RuntimeApp {
             });
           } else if (fanout.outcome === 'failed') {
             failed.push({ resource: 'terminalFanout', message: fanout.message });
-          }
-        }
-
-        if (this.artifactReads.size > 0) {
-          const drain = await budget.raceRemaining(Promise.allSettled([...this.artifactReads]));
-          if (drain.outcome === 'deadline-exhausted') {
-            residuals.push({
-              owner: 'resource',
-              phase: 'artifact-read-drain',
-              message: 'Artifact reads did not close before the shutdown deadline.',
-            });
           }
         }
 
@@ -1477,7 +1392,6 @@ export class RuntimeApp {
   ): Promise<RunTurnResult> {
     const agentState = this.captureAgentState();
     const snapshot = generationPin.snapshot;
-    const builtinPublisher = snapshot.tools.resolve(PUBLISH_IMAGE)?.unitId === 'builtin-environment';
     const sandboxEnabled = this.resources.appConfig.agents.sandbox?.enabled === true;
     const supportsSessionFiles = process.platform === 'win32' || process.platform === 'linux';
     const sessionFilesPlan = sandboxEnabled && supportsSessionFiles
@@ -1514,12 +1428,7 @@ export class RuntimeApp {
           log.warn('Session files directory unavailable for this Turn', { sessionId: params.sessionId, error });
         }
       }
-      const toolPolicy = builtinPublisher && !sessionFilesDirectory
-        ? { isDenied: (name: string) => name === PUBLISH_IMAGE || agentState.rootToolPolicy.isDenied(name) }
-        : agentState.rootToolPolicy;
-      const visibleToolDefinitions = snapshot.tools.visibleDefinitions(
-        toolPolicy,
-      );
+      const visibleToolDefinitions = snapshot.tools.visibleDefinitions(agentState.rootToolPolicy);
       let outputDirectory = sessionFilesDirectory;
       if (outputDirectory) {
         const hasBuiltinWriter = visibleToolDefinitions.some(({ name }) =>
@@ -1535,7 +1444,7 @@ export class RuntimeApp {
         request: {
           tools: visibleToolDefinitions.length > 0,
           mediaKinds: Array.isArray(params.message)
-            && params.message.some((block) => block.type === 'image' || block.type === 'image_attachment')
+            && params.message.some((block) => block.type === 'image' || block.type === 'image_file')
             ? ['image']
             : [],
         },
@@ -1613,7 +1522,6 @@ export class RuntimeApp {
         signal: controller.signal,
         skills: agentState.rootSkills,
         resolveFilesystemPlan,
-        ...(builtinPublisher && sessionFilesDirectory ? { artifactWorkDirectory: sessionFilesDirectory } : {}),
         effectiveReference,
         contextFiles: Object.freeze([...this.resources.contextFiles]),
         registrySnapshot: snapshot,
@@ -1628,7 +1536,7 @@ export class RuntimeApp {
       });
       this.activeParentTurns.set(params.turnId, parentRecord);
       const evaluator = createToolAuthorizationEvaluator({
-        model: resolvedModel, policy: toolPolicy, agentHome: this.resources.agentHome,
+        model: resolvedModel, policy: agentState.rootToolPolicy, agentHome: this.resources.agentHome,
         sandboxEnabled,
         resourceConstraints: this.resources.appConfig.agents.sandbox,
         sessionManager: this.resources.sessionManager, currentTask: params.message, child: false,
@@ -1653,7 +1561,7 @@ export class RuntimeApp {
         turnId: params.turnId,
         toolProjection: snapshot.tools,
         hookProjection: snapshot.hooks,
-        toolPolicy,
+        toolPolicy: agentState.rootToolPolicy,
         toolAuthorization,
         canRequestToolApproval,
         getSessionPermissionMode: () =>
@@ -1693,10 +1601,6 @@ export class RuntimeApp {
         ...(result.reviewer === undefined ? {} : { reviewer: result.reviewer }),
       };
     } finally {
-      for (const messageId of this.steeringAttachmentMessages.get(params.turnId) ?? []) {
-        this.releaseLiveAttachmentMessage(messageId);
-      }
-      this.steeringAttachmentMessages.delete(params.turnId);
       if (parentRecord && this.activeParentTurns.get(params.turnId) === parentRecord) {
         this.activeParentTurns.delete(params.turnId);
       }
@@ -1739,11 +1643,6 @@ export class RuntimeApp {
     );
 
     for (const item of claimed) {
-      if (this.liveAttachmentMessages.has(item.originMessageId)) {
-        const tracked = this.steeringAttachmentMessages.get(turnId) ?? [];
-        tracked.push(item.originMessageId);
-        this.steeringAttachmentMessages.set(turnId, tracked);
-      }
       this.activeParentTurns.get(turnId)?.appendUserAuthorization?.(item.message);
       const event: AgentEvent = {
         type: 'user_message_bound',
@@ -1777,7 +1676,7 @@ export class RuntimeApp {
     resolvedModel: ResolvedModel,
   ): boolean {
     const mediaKinds = Array.isArray(item.message)
-      && item.message.some((block) => block.type === 'image' || block.type === 'image_attachment')
+      && item.message.some((block) => block.type === 'image' || block.type === 'image_file')
       ? ['image']
       : [];
     const supportedMediaKinds = resolvedModel.facts.mediaKinds;

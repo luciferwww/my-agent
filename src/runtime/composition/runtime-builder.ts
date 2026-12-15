@@ -75,7 +75,6 @@ import {
   processRegistry,
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
-import { createPublishImageTool, PUBLISH_IMAGE } from '../session/publish-image.js';
 import { getToolTurnAuthority } from '../../core/tools/execution.js';
 import type { ActiveParentTurn } from '../subagent-orchestration.js';
 import type { MessageRouteContext } from '../scheduling/queue-types.js';
@@ -338,19 +337,6 @@ export async function buildRuntimeHandle(
           const { application } = kernel;
           return invokeSessionCapability(() => application.getSessionHistory(query));
         },
-        readAttachment(query: import('../../core/channel/types.js').SessionAttachmentReadQuery) {
-          if (!kernel) {
-            return Promise.reject(new Error('Runtime Session observation capability is not ready.'));
-          }
-          const { application } = kernel;
-          return invokeSessionCapability(() => application.readSessionAttachment(query));
-        },
-        withArtifactRead(query: import('../../core/channel/types.js').SessionAttachmentReadQuery, signal: AbortSignal,
-          consume: (read: import('../../core/channel/types.js').SessionArtifactRead) => Promise<void>) {
-          if (!kernel) throw new Error('Runtime Session observation capability is not ready.');
-          const { application } = kernel;
-          return invokeSessionCapability(() => application.withSessionArtifactRead(query, signal, consume));
-        },
       }),
     }),
   });
@@ -545,7 +531,7 @@ export async function buildRuntimeHandle(
   let maintenancePass: Promise<void> | undefined;
   const scheduleMaintenance = (delay: number): void => {
     maintenanceTimer = setTimeout(() => {
-      const { attachmentStore, sessionManager } = bootstrap.resources;
+      const { sessionManager } = bootstrap.resources;
       const signal = maintenanceAbort.signal;
       maintenancePass = sessionManager.sweepExpiredSubagentTranscripts(signal)
         .then(() => sessionManager.sweepOrphanedWorkDirectories(
@@ -554,11 +540,6 @@ export async function buildRuntimeHandle(
         ).catch(error => {
           if (!signal.aborted) log.warn('Session work directory maintenance failed', { error: messageOf(error) });
         }))
-        .then(() => attachmentStore.sweep(
-          signal,
-          (retain, scanSignal) => sessionManager.collectRetainedAttachments(retain, scanSignal),
-          (attachmentId, error) => log.warn('Attachment reclamation failed', { attachmentId, error: messageOf(error) }),
-        ))
         .catch(error => {
           if (!signal.aborted) log.warn('Session maintenance failed', { error: messageOf(error) });
         })
@@ -593,7 +574,6 @@ export async function buildRuntimeHandle(
       const sessionCleanup = await budget.raceRemainingLazy(
         async () => {
           await maintenancePass;
-          await bootstrap.resources.attachmentStore.drainPublications();
           await bootstrap.resources.sessionManager.close();
         },
       );
@@ -839,12 +819,6 @@ async function assembleLoadedRuntimeUnits(params: {
           },
         }
       : {}),
-    // Publication needs a prepared Session work directory, which is prepared only on
-    // the Hosts that implement Session files. The confined read itself is selected by
-    // capability rather than by this name check.
-    ...(process.platform === 'win32' || process.platform === 'linux'
-      ? { publishImage: createPublishImageTool(resources.sessionManager, params.activeParentTurns) }
-      : {}),
   };
   const loadedUnits: LoadedRuntimeUnit[] = [
     ...(builtinProviderConfig
@@ -864,7 +838,7 @@ async function assembleLoadedRuntimeUnits(params: {
     agentHome: options.agentHome,
     resolveToolPolicy: (profile, canSpawn) => {
       return createApplicationToolPolicy({
-        deny: [...profile.tools?.deny ?? [], PUBLISH_IMAGE, ...canSpawn ? [] : ['task']],
+        deny: [...profile.tools?.deny ?? [], ...canSpawn ? [] : ['task']],
       });
     },
   });
@@ -965,7 +939,6 @@ function createRuntimeDependencies(
           filesystemPlan,
           dependencyReads,
           resolveFilesystemPlan: options.resolveFilesystemPlan,
-          publishImage: options.publishImage,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),
       ]);

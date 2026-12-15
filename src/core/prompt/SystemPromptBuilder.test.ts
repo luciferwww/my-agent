@@ -221,13 +221,14 @@ describe('SystemPromptBuilder', () => {
     const params = {
       agentHome: '/agent/home',
       sessionFilesDirectory: '/agent/home/work/session/files',
-      toolNames: ['publish_image', 'exec'],
+      toolNames: ['exec'],
     };
     for (const mode of ['full', 'minimal'] as const) {
       const prompt = builder.build({ ...params, mode });
       expect(prompt).toContain('# Environment\nAgent Home: /agent/home\nWrite session files to: /agent/home/work/session/files');
       expect(prompt).not.toMatch(/^# (Agent Home|Session files)$/m);
       expect(prompt).toContain('The default exec working directory is Agent Home, not this directory.');
+      expect(prompt).toContain('Use absolute filesystem paths in Markdown image references.');
       expect(prompt).toContain('inside this directory for deliverables and files that need to be kept');
       expect(prompt).toContain('Using an explicit path or cwd does not change existing exec permissions.');
       expect(prompt).toContain("For scratch files needed only within one exec call, use that command's temporary directory, not session files.");

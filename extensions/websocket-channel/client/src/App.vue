@@ -1,5 +1,5 @@
 <script>
-import { defineComponent, markRaw } from 'vue';
+import { defineComponent } from 'vue';
 
 import {
   detectAttachmentAnimation,
@@ -22,7 +22,6 @@ import {
 } from './client/history';
 import { applyExecutionHistoryPage, buildExecutionPresentation } from './client/execution';
 import { parseServerMessage } from './client/protocol';
-import { AttachmentReads } from './client/attachment-reads';
 import { configuredWebSocketUrl, SocketClient } from './client/socket';
 import { SettingsRequests } from './client/settings';
 import {
@@ -74,7 +73,6 @@ function createClientId() {
             },
             transport: null,
             settingsRequests: null,
-            attachmentReads: null,
             settingsOpen: false,
             connectionStatus: 'disconnected',
             helloAcknowledged: false,
@@ -112,10 +110,6 @@ function createClientId() {
         },
         mounted() {
           this.settingsRequests = new SettingsRequests(payload => this.sendJson(payload));
-          this.attachmentReads = markRaw(new AttachmentReads(payload => {
-            if (!this.isConnected) throw new Error('Attachment connection is not ready.');
-            this.sendJson(payload);
-          }));
           this.transport = new SocketClient(CLIENT_SOCKET_URL, {
             onStatusChange: status => { this.connectionStatus = status; },
             onConnecting: (url, isRetry) => {
@@ -367,7 +361,6 @@ function createClientId() {
           // ── Connection ────────────────────────────────────────
           clearTransientState() {
             this.settingsRequests?.interrupt();
-            this.attachmentReads?.interrupt();
             this.stopSessionRefresh();
             this.helloAcknowledged = false;
             this.modelCatalog = null;
@@ -392,7 +385,6 @@ function createClientId() {
           },
           stopConnection() {
             this.settingsRequests?.interrupt();
-            this.attachmentReads?.interrupt();
             this.stopSessionRefresh();
             this.transport?.stop();
           },
@@ -574,10 +566,6 @@ function createClientId() {
               ...(request.beforeEntryId ? { beforeEntryId: request.beforeEntryId } : {}),
               limit: 50,
             });
-          },
-          async readAttachment(query, signal) {
-            if (!this.attachmentReads) throw new Error('Attachment connection is not ready.');
-            return this.attachmentReads.read(query, signal);
           },
           loadEarlierHistory() {
             const state = this.activeSessionState;
@@ -990,10 +978,6 @@ function createClientId() {
             }
             const message = parsed.message;
             switch (message.type) {
-              case 'session_attachment':
-              case 'session_attachment_error':
-                this.attachmentReads?.receive(message);
-                break;
               case 'settings_action_result':
                 try {
                   if (!this.settingsRequests?.receive(message)) this.pushEvent('settings', 'Ignored an unmatched Settings result.');
@@ -1489,7 +1473,6 @@ function createClientId() {
       :history-status="historyStatus"
       :displayed-chat-items="displayedChatItems"
       :session-id="form.sessionId"
-      :read-attachment="readAttachment"
       :items-by-session="executionPresentation.itemsBySession"
       :scopes="executionPresentation.scopes"
       :history-has-more="historyHasMore"

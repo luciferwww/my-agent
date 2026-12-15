@@ -1,14 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdtemp, rm } from 'fs/promises';
+import { mkdtemp, readFile, rm, unlink, writeFile } from 'fs/promises';
+import { randomUUID } from 'node:crypto';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import sharp from 'sharp';
 import { AgentRunner as ProductionAgentRunner } from './AgentRunner.js';
 import { AgentExecutionFailure, ContextOverflowError } from './errors.js';
-import { DEFAULT_COMPACTION_CONFIG } from './compaction-config.js';
 import { ModelInvocationError } from '../model-invocation/index.js';
-import { AttachmentStore, createAttachmentId } from '../media/attachment-store.js';
 import { SessionManager } from '../session/SessionManager.js';
+import type { ImageFileReference } from '../session/types.js';
 import type { SessionMessageInput } from '../session/SessionManager.js';
 import { loadTranscript } from '../session/transcript.js';
 import type {
@@ -322,123 +322,167 @@ describe('AgentRunner', () => {
   // ── Basic conversation ──────────────────────────────
 
   describe('basic conversation', () => {
-    it.each(['smaller image fits', 'text turn counts', 'provider overflow'] as const)(
-      'projects only eligible history images: %s',
-      async (scenario) => {
-        const store = new AttachmentStore(agentHome);
-        const small = Buffer.from(TINY_PNG, 'base64');
-        const saveTiny = () => store.storeOriginal(createAttachmentId(), small, {
-          mediaType: 'image/png', dimensions: { width: 1, height: 1 },
-        });
-        const outsideWindow = await saveTiny();
-        const older = await saveTiny();
-        const large = await sharp({ create: { width: 1500, height: 1500, channels: 3, background: 'blue' } }).png().toBuffer();
-        const newer = await store.storeOriginal(createAttachmentId(), large, {
-          mediaType: 'image/png', dimensions: { width: 1500, height: 1500 },
-        });
-        for (const [id, content] of [
-          ['outside', [outsideWindow]],
-          ['older', [older]],
-          ['newer', [newer]],
-          ...(scenario === 'text turn counts' ? [['text', 'Previous text-only input'] as const] : []),
-        ] as const) {
-          await appendPersistedMessage(sessionManager, { role: 'user', content: typeof content === 'string' ? content : [...content] }, id);
-          await appendPersistedMessage(sessionManager, { role: 'assistant', content: [{ type: 'text', text: 'Reply' }] }, id);
-        }
-
-        const requests: ChatMessage[][] = [];
-        const events: AgentEvent[] = [];
-        const llmClient: ModelInvocationPort = {
-          async *chatStream(request) {
-            requests.push(structuredClone(request.messages));
-            if (scenario === 'provider overflow' && requests.length === 1) {
-              throw new ContextOverflowError('Provider reported context overflow', 'overflow');
-            }
-            yield { type: 'message_start' };
-            yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 1 } };
-          },
-          async chat() { throw new Error('Unexpected compaction'); },
-        };
-        const read = vi.spyOn(store, 'readOriginal');
-        await new AgentRunner({ sessionManager, llmClient, attachmentReader: store, onEvent: event => events.push(event) }).run({
-          sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'current',
-          message: 'Text-only current input', contextWindowTokens: 1200,
-          compaction: { ...DEFAULT_COMPACTION_CONFIG, reserveTokens: 0 },
-        });
-
-        const imagesIn = (messages: ChatMessage[]) => messages.flatMap(message =>
-          typeof message.content === 'string' ? [] : message.content.filter(block => block.type === 'image'));
-        expect(read.mock.calls.map(([reference]) => reference.attachmentId)).toEqual(
-          scenario === 'text turn counts' ? [newer.attachmentId] : [newer.attachmentId, older.attachmentId],
-        );
-        expect(imagesIn(requests[0]!)).toEqual(scenario === 'text turn counts' ? [] : [{
-          type: 'image', source: { type: 'base64', media_type: 'image/png', data: TINY_PNG },
-          dimensions: { width: 1, height: 1 },
-        }]);
-        expect(requests[0]?.at(-1)?.content).toBe('Text-only current input');
-        expect(requests).toHaveLength(scenario === 'provider overflow' ? 2 : 1);
-        if (scenario === 'provider overflow') expect(imagesIn(requests[1]!)).toEqual([]);
-        expect(events.some(event => event.type === 'compaction_start')).toBe(false);
-        expect(events.filter(event => event.type === 'history_images_omitted').map(event => event.count))
-          .toEqual(scenario === 'provider overflow' ? [1, 1] : [1]);
-        expect(sessionManager.getMessages(MAIN_SESSION_ID)[0]?.message.content).toEqual([outsideWindow]);
-      },
-    );
-
-    it('does not read or replay history images when model capabilities exclude images', async () => {
-      const store = new AttachmentStore(agentHome);
-      const image = await store.storeOriginal(createAttachmentId(), Buffer.from(TINY_PNG, 'base64'), {
-        mediaType: 'image/png', dimensions: { width: 1, height: 1 },
-      });
-      await appendPersistedMessage(sessionManager, { role: 'user', content: [
-        { type: 'text', text: 'Previous message' }, image,
-      ] }, 'previous');
+    it('projects Session image files from current input using actual bytes and includes their reusable path', async () => {
+      const originalBytes = Buffer.from(TINY_PNG, 'base64');
+      const currentBytes = await sharp({
+        create: { width: 2, height: 1, channels: 3, background: 'blue' },
+      }).png().toBuffer();
+      const messageId = randomUUID();
+      const [reference] = await sessionManager.storeSessionImages(MAIN_SESSION_ID, messageId, [{
+        bytes: originalBytes,
+        mediaType: 'image/png',
+        dimensions: { width: 99, height: 88 },
+      }]);
+      if (!reference) throw new Error('Session image write returned no reference.');
+      await writeFile(join(agentHome, reference.path), currentBytes);
       const llmClient = createMockLLMClient([[{ type: 'message_start' },
         { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } }]]);
       const call = vi.spyOn(llmClient, 'chatStream');
-      const read = vi.spyOn(store, 'readOriginal');
-      await new AgentRunner({ sessionManager, llmClient, attachmentReader: store }).run({
-        sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'current',
-        message: 'Text-only current input', mediaKinds: [],
-      });
-
-      expect(read).not.toHaveBeenCalled();
-      const messages = call.mock.calls[0]![0].messages;
-      expect(messages.some(message => Array.isArray(message.content) && message.content.some(block => block.type === 'image'))).toBe(false);
-    });
-
-    it('reads required images before appending and keeps references out of the Provider prompt', async () => {
-      const store = new AttachmentStore(agentHome);
-      const png = Buffer.from(TINY_PNG, 'base64');
-      const dims = { width: 1, height: 1 };
-      const image = await store.storeOriginal(createAttachmentId(), png, { mediaType: 'image/png', dimensions: dims });
-      const llmClient = createMockLLMClient([[{ type: 'message_start' }, { type: 'text_delta', text: 'answer' },
-        { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } }]]);
-      const call = vi.spyOn(llmClient, 'chatStream');
-      const runner = new AgentRunner({ sessionManager, llmClient, attachmentReader: store });
-      const params = { sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '' };
-
-      await expect(runner.run({
-        ...params, turnId: 'missing', message: [{ ...image, attachmentId: createAttachmentId() }],
-      })).rejects.toMatchObject({ code: 'ENOENT' });
-      expect(call).not.toHaveBeenCalled();
-      expect(sessionManager.getMessages(MAIN_SESSION_ID)).toHaveLength(0);
+      const runner = new AgentRunner({ sessionManager, llmClient });
 
       await runner.run({
-        ...params, turnId: 'present', message: [image], userPrompt: [{ type: 'text', text: 'model-only text' }, image],
+        sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'session-image',
+        message: [reference],
       });
-      expect(call.mock.calls[0]?.[0].messages.filter(message => message.role === 'user')).toEqual([{ role: 'user', content: [
-        { type: 'text', text: 'model-only text' },
-        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png.toString('base64') }, dimensions: dims },
-      ] }]);
-      expect(sessionManager.getMessages(MAIN_SESSION_ID)[0]?.message.content).toEqual([image]);
+
+      expect(call.mock.calls[0]?.[0].messages.filter(message => message.role === 'user')).toEqual([{
+        role: 'user',
+        content: [
+          {
+            type: 'image',
+            source: { type: 'base64', media_type: 'image/png', data: currentBytes.toString('base64') },
+            dimensions: { width: 2, height: 1 },
+          },
+          { type: 'text', text: `Image file: ${reference.path}` },
+        ],
+      }]);
+      expect(sessionManager.getMessages(MAIN_SESSION_ID)[0]?.message.content).toEqual([reference]);
+      const transcript = await readFile(join(agentHome, 'sessions', `${MAIN_SESSION_ID}.jsonl`), 'utf8');
+      expect(transcript).toContain(JSON.stringify(reference));
+      expect(transcript).not.toContain(originalBytes.toString('base64'));
+      expect(transcript).not.toContain(currentBytes.toString('base64'));
+    });
+
+    it('fails a required Session image read before persisting the current message', async () => {
+      const messageId = randomUUID();
+      const [reference] = await sessionManager.storeSessionImages(MAIN_SESSION_ID, messageId, [{
+        bytes: Buffer.from(TINY_PNG, 'base64'),
+        mediaType: 'image/png',
+        dimensions: { width: 1, height: 1 },
+      }]);
+      if (!reference) throw new Error('Session image write returned no reference.');
+      await unlink(join(agentHome, reference.path));
+      const llmClient = createMockLLMClient([[{ type: 'message_start' },
+        { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } }]]);
+      const call = vi.spyOn(llmClient, 'chatStream');
+
+      await expect(new AgentRunner({ sessionManager, llmClient }).run({
+        sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'missing-session-image',
+        message: [reference],
+      })).rejects.toThrow();
+      expect(call).not.toHaveBeenCalled();
+      expect(sessionManager.getMessages(MAIN_SESSION_ID)).toHaveLength(0);
+    });
+
+    it('replays only the two most recent user Turns containing Session image files', async () => {
+      const colors = ['red', 'green', 'blue'] as const;
+      const references: Array<{ reference: ImageFileReference; bytes: Buffer }> = [];
+      for (const [index, color] of colors.entries()) {
+        const bytes = await sharp({
+          create: { width: 2, height: 1, channels: 3, background: color },
+        }).png().toBuffer();
+        const [reference] = await sessionManager.storeSessionImages(MAIN_SESSION_ID, randomUUID(), [{
+          bytes,
+          mediaType: 'image/png',
+          dimensions: { width: 2, height: 1 },
+        }]);
+        if (!reference) throw new Error('Session image write returned no reference.');
+        references.push({ reference, bytes });
+        const turnId = `image-turn-${index}`;
+        await appendPersistedMessage(sessionManager, { role: 'user', content: [reference] }, turnId);
+        await appendPersistedMessage(sessionManager, { role: 'assistant', content: [
+          { type: 'text', text: 'Noted.' },
+        ] }, turnId);
+      }
+
+      const requests: ModelInvocationRequest[] = [];
+      const llmClient: ModelInvocationPort = {
+        async *chatStream(request) {
+          requests.push(structuredClone(request));
+          yield { type: 'message_start' };
+          yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+        },
+        async chat() { throw new Error('Not used'); },
+      };
+      await new AgentRunner({ sessionManager, llmClient }).run({
+        sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'current-image-turn',
+        message: 'Continue from those images.',
+      });
+
+      const projectedImages = requests[0]!.messages.flatMap(message => typeof message.content === 'string'
+        ? []
+        : message.content.filter(block => block.type === 'image'));
+      expect(projectedImages.map(image => image.type === 'image' ? image.source.data : '')).toEqual([
+        references[1]!.bytes.toString('base64'),
+        references[2]!.bytes.toString('base64'),
+      ]);
+      const replayedText = requests[0]!.messages.flatMap(message => typeof message.content === 'string'
+        ? []
+        : message.content.filter(block => block.type === 'text').map(block => block.text));
+      expect(replayedText).toContain(`Image file: ${references[1]!.reference.path}`);
+      expect(replayedText).toContain(`Image file: ${references[2]!.reference.path}`);
+      expect(JSON.stringify(requests[0])).not.toContain(references[0]!.bytes.toString('base64'));
+    });
+
+    it('leaves an unavailable optional Session image placeholder and emits an omission notice', async () => {
+      const [reference] = await sessionManager.storeSessionImages(MAIN_SESSION_ID, randomUUID(), [{
+        bytes: Buffer.from(TINY_PNG, 'base64'),
+        mediaType: 'image/png',
+        dimensions: { width: 1, height: 1 },
+      }]);
+      if (!reference) throw new Error('Session image write returned no reference.');
+      await appendPersistedMessage(sessionManager, { role: 'user', content: [reference] }, 'unavailable-image-turn');
+      await appendPersistedMessage(sessionManager, { role: 'assistant', content: [
+        { type: 'text', text: 'I will use this image later.' },
+      ] }, 'unavailable-image-turn');
+      await unlink(join(agentHome, reference.path));
+      const requests: ModelInvocationRequest[] = [];
+      const events: AgentEvent[] = [];
+      const llmClient: ModelInvocationPort = {
+        async *chatStream(request) {
+          requests.push(structuredClone(request));
+          yield { type: 'message_start' };
+          yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+        },
+        async chat() { throw new Error('Not used'); },
+      };
+
+      await new AgentRunner({
+        sessionManager,
+        llmClient,
+        onEvent: event => events.push(event),
+      }).run({
+        sessionId: MAIN_SESSION_ID, model: 'test', systemPrompt: '', turnId: 'after-unavailable-image',
+        message: 'Continue.',
+      });
+
+      const texts = requests[0]!.messages.flatMap(message => typeof message.content === 'string'
+        ? [message.content]
+        : message.content.filter(block => block.type === 'text').map(block => block.text));
+      expect(texts).toContain('[Image omitted from model context.]');
+      expect(requests[0]!.messages.some(message =>
+        Array.isArray(message.content) && message.content.some(block => block.type === 'image'),
+      )).toBe(false);
+      expect(events).toContainEqual(expect.objectContaining({ type: 'history_images_omitted', count: 1 }));
     });
 
     it('keeps the initiating and steering images together in the continuation', async () => {
-      const store = new AttachmentStore(agentHome);
-      const image = await store.storeOriginal(createAttachmentId(), Buffer.from(TINY_PNG, 'base64'), {
-        mediaType: 'image/png', dimensions: { width: 1, height: 1 },
-      });
+      const [image] = await sessionManager.storeSessionImages(MAIN_SESSION_ID, randomUUID(), [{
+        bytes: Buffer.from(TINY_PNG, 'base64'),
+        mediaType: 'image/png',
+        dimensions: { width: 1, height: 1 },
+      }]);
+      if (!image) throw new Error('Session image write returned no reference.');
       const response = [
         { type: 'message_start' },
         { type: 'text_delta', text: 'answer' },
@@ -446,7 +490,7 @@ describe('AgentRunner', () => {
       ] satisfies ModelStreamEvent[];
       const llmClient = createMockLLMClient([response, response]);
       const call = vi.spyOn(llmClient, 'chatStream');
-      const runner = new AgentRunner({ sessionManager, llmClient, attachmentReader: store });
+      const runner = new AgentRunner({ sessionManager, llmClient });
       const claimReady = vi.fn<() => SteeringMessage[]>().mockReturnValueOnce([
         { role: 'user', content: [image] },
       ]).mockReturnValue([]);
@@ -461,7 +505,11 @@ describe('AgentRunner', () => {
         type: 'image', source: { type: 'base64', media_type: 'image/png', data: TINY_PNG },
         dimensions: { width: 1, height: 1 },
       };
-      expect(userMessages?.map(message => message.content)).toEqual([[sentImage], [sentImage]]);
+      const pathHint = { type: 'text', text: `Image file: ${image.path}` };
+      expect(userMessages?.map(message => message.content)).toEqual([
+        [sentImage, pathHint],
+        [sentImage, pathHint],
+      ]);
       expect(sessionManager.getMessages(MAIN_SESSION_ID)
         .filter(record => record.message.role === 'user')
         .map(record => record.message.content)).toEqual([[image], [image]]);
@@ -1267,9 +1315,7 @@ describe('AgentRunner', () => {
       });
     });
 
-    it.each(['text', 'artifact'] as const)('recovers persisted %s executions without replay or duplicate Host completion', async (kind) => {
-      const store = new AttachmentStore(agentHome);
-      if (kind === 'artifact') sessionManager = new SessionManager(agentHome, { attachmentStore: store });
+    it('recovers persisted executions without replay or duplicate Host completion', async () => {
       await sessionManager.appendMessage(MAIN_SESSION_ID, {
         turnId: 'interrupted-turn',
         role: 'user',
@@ -1300,19 +1346,11 @@ describe('AgentRunner', () => {
         outcome: 'success' as const,
         content: 'persisted result',
       };
-      const artifact = kind === 'artifact'
-        ? await store.withNewSnapshot(Buffer.from(TINY_PNG, 'base64'), {
-            mediaType: 'image/png', dimensions: { width: 1, height: 1 },
-          }, async reference => {
-            await sessionManager.settleToolExecutionTerminal(MAIN_SESSION_ID, terminal, reference);
-            return reference;
-          })
-        : undefined;
-      if (!artifact) await sessionManager.appendToolExecutionTerminal(MAIN_SESSION_ID, terminal);
+      await sessionManager.appendToolExecutionTerminal(MAIN_SESSION_ID, terminal);
       expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).some(record => record.type === 'host_task_completion'))
         .toBe(false);
       await sessionManager.close();
-      sessionManager = new SessionManager(agentHome, { attachmentStore: store });
+      sessionManager = new SessionManager(agentHome);
       await sessionManager.initialize();
 
       const requests: ModelInvocationRequest['messages'][] = [];
@@ -1330,7 +1368,7 @@ describe('AgentRunner', () => {
         async chat() { throw new Error('Not used'); },
       };
       const toolExecutor = vi.fn(async () => ({ content: 'must not run' }));
-      const runner = new AgentRunner({ llmClient, sessionManager, toolExecutor, attachmentReader: store });
+      const runner = new AgentRunner({ llmClient, sessionManager, toolExecutor });
 
       await runner.run({
         sessionId: MAIN_SESSION_ID,
@@ -1393,15 +1431,6 @@ describe('AgentRunner', () => {
         origin: 'host',
         content: expect.stringContaining('persisted result'),
       }));
-      if (artifact) {
-        expect(lifecycle).toContainEqual(expect.objectContaining({
-          type: 'tool_execution_terminal', ...terminal, artifact,
-        }));
-        expect(JSON.stringify(lifecycle.filter(record => record.type === 'host_task_completion')))
-          .not.toContain(artifact.attachmentId);
-        expect(JSON.stringify(requests)).not.toContain(artifact.attachmentId);
-        expect(JSON.stringify(requests)).not.toContain(TINY_PNG);
-      }
     });
 
     it('repairs a max-call Tool exchange with unavailable results and never executes it', async () => {

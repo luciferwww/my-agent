@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { AttachmentStore } from '../../core/media/attachment-store.js';
 import {
   createDefaultAgentConfig,
   resolveAgentConfig,
@@ -122,9 +121,7 @@ export async function bootstrapRuntime(
       fileCount: contextFiles.length,
     });
 
-    const attachmentStore = new AttachmentStore(options.agentHome);
     sessionManager = deps.createSessionManager(options.agentHome, {
-      attachmentStore,
       toolResultHeadChars: resolvedConfig.compaction.toolResultHeadChars,
       toolResultTailChars: resolvedConfig.compaction.toolResultTailChars,
     });
@@ -158,7 +155,6 @@ export async function bootstrapRuntime(
 
     const agentRunner = deps.createAgentRunner({
       sessionManager,
-      attachmentReader: attachmentStore,
       onEvent: options.onAgentEvent,
     });
 
@@ -188,7 +184,6 @@ export async function bootstrapRuntime(
         resolvedConfig,
         agentHome: options.agentHome,
         sessionManager,
-        attachmentStore,
         memoryManager,
         systemPromptBuilder,
         userPromptBuilder,

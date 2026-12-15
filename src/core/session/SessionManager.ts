@@ -9,16 +9,13 @@ import type { AuthorizationResult } from '../tools/operation-authorization.js';
 import { isCanonicalSessionId, loadStore, loadStoreForMaintenance, updateStore } from './store.js';
 import {
   loadTranscript,
-  loadTranscriptForMaintenance,
   resolveLinearPath,
   appendToTranscript,
   findLastCompaction,
   replaceTranscript,
-  assertImageAttachmentBlock,
+  assertSessionImageFileBlock,
   assertPresentationBody,
-  assertTerminalArtifact,
 } from './transcript.js';
-import { createAttachmentId, type AttachmentStore, type ImageAttachmentReference } from '../media/attachment-store.js';
 import type {
   ExecutionTerminalFact,
   HostTaskCompletion,
@@ -38,7 +35,6 @@ import type {
   ContentBlock,
   SessionHistoryPage,
   SessionHistoryQuery,
-  SessionHistoryArtifact,
   SessionHistoryContentBlock,
   TranscriptEntry,
   ToolExecutionAcceptedRecord,
@@ -53,6 +49,8 @@ import type {
   SubagentPresentationIdentity,
   SubagentPresentationEnd,
   SessionHistoryScope,
+  ImageFileReference,
+  SessionImageUpload,
 } from './types.js';
 import {
   normalizeReasoningPreference,
@@ -60,9 +58,13 @@ import {
   type ReasoningPreference,
 } from '../model-invocation/index.js';
 import { Logger } from '../../platform/logger/index.js';
-import { bindDirectory, type DirectoryBinding } from '../../platform/filesystem/directory-binding.js';
+import {
+  assertDirectoryBinding,
+  bindDirectory,
+  type DirectoryBinding,
+} from '../../platform/filesystem/directory-binding.js';
 import { readConfinedFile } from '../../platform/filesystem/confined-read.js';
-import { ATTACHMENT_RAW_MAX_BYTES } from '../media/constants.js';
+import { ATTACHMENT_RAW_MAX_BYTES, SUPPORTED_IMAGE_MIME } from '../media/constants.js';
 
 const SESSIONS_DIR = 'sessions';
 const STORE_FILE = 'sessions.json';
@@ -83,35 +85,8 @@ async function lstatIfPresent(path: string) {
   }
 }
 
-function attachmentReferences(content: string | readonly (ContentBlock | SessionHistoryContentBlock)[]): ImageAttachmentReference[] {
-  return typeof content === 'string' ? [] : content.filter(block => block.type === 'image_attachment');
-}
-
-function transcriptAttachments(record: TranscriptEntry): ImageAttachmentReference[] {
-  if (record.type === 'message') return attachmentReferences(record.message.content);
-  const fact = record.type === 'presentation' ? record.body : record;
-  if (fact.type === 'message') return attachmentReferences(fact.content);
-  if (fact.type === 'tool_execution_terminal' && fact.artifact) return [fact.artifact];
-  return [];
-}
-
-function committedArtifact(record: TranscriptEntry): SessionHistoryArtifact | undefined {
-  const terminal = record.type === 'presentation' ? record.body : record;
-  if (terminal.type !== 'tool_execution_terminal' || terminal.outcome !== 'success' || !terminal.artifact) return undefined;
-  return { entryId: record.id, reference: terminal.artifact };
-}
-
-function projectHistoryArtifact(
-  record: TranscriptEntry | undefined,
-  activeIds: ReadonlySet<string> | undefined,
-): SessionHistoryArtifact | undefined {
-  if (!record || record.parentId === null || !activeIds?.has(record.parentId)) return undefined;
-  return committedArtifact(record);
-}
-
 /** SessionManager construction options. */
 export interface SessionManagerOptions {
-  attachmentStore?: Pick<AttachmentStore, 'publishReferences' | 'storeOriginal' | 'withPublication'>;
   /** Maximum number of leading tool-result characters to retain. */
   toolResultHeadChars?: number;
   /** Maximum number of trailing tool-result characters to retain. */
@@ -160,11 +135,6 @@ type ToolExecutionTerminalSettlement = {
   readonly followUp:
     | { readonly status: 'complete' }
     | { readonly status: 'failed'; readonly phase: 'source_metadata' | 'ancestor_presentation'; readonly error: unknown };
-};
-
-type NewArtifact = {
-  readonly signal: AbortSignal;
-  readonly save: () => Promise<ImageAttachmentReference>;
 };
 
 export interface HostTaskCompletionInput {
@@ -456,17 +426,6 @@ export class SessionManager {
     }
   }
 
-  async collectRetainedAttachments(retain: (id: string) => void, signal: AbortSignal): Promise<void> {
-    const store = await loadStoreForMaintenance(this.storePath, signal);
-    for (const sessionId of Object.keys(store.sessions)) {
-      if (signal.aborted) return;
-      const state = await loadTranscriptForMaintenance(this.resolveTranscriptPathUnchecked(sessionId), signal);
-      for (const record of state.byId.values()) {
-        for (const reference of transcriptAttachments(record)) retain(reference.attachmentId);
-      }
-    }
-  }
-
   async sweepOrphanedWorkDirectories(
     signal: AbortSignal,
     hasActiveExecutionTree: (sessionId: string) => boolean,
@@ -515,6 +474,69 @@ export class SessionManager {
 
   prepareSessionWorkDirectory(sessionId: string, signal: AbortSignal): Promise<string> {
     return this.prepareWorkDirectories(sessionId, signal, files => files, false);
+  }
+
+  storeSessionImages(
+    sessionId: string,
+    messageId: string,
+    images: readonly SessionImageUpload[],
+  ): Promise<ImageFileReference[]> {
+    this.assertSessionId(sessionId);
+    if (!isCanonicalSessionId(messageId)) {
+      throw new SessionError('SESSION_PERSISTENCE_FAILED', 'Invalid inbound message identity.');
+    }
+    const signal = new AbortController().signal;
+    return this.prepareWorkDirectories(sessionId, signal, async files => {
+      const directory = join(files, 'attachments');
+      let entry = await lstatIfPresent(directory);
+      if (!entry) {
+        await mkdir(directory).catch((error: unknown) => {
+          if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+        });
+        entry = await lstat(directory);
+      }
+      if (!entry.isDirectory()) {
+        throw new SessionWorkDirectoryError(`Session work path is not a regular directory: ${directory}`);
+      }
+      // Rechecks detect directory replacement but do not pin the path for writes.
+      const binding = await bindDirectory(directory);
+
+      // Each rename publishes one complete file. If a later write fails, earlier
+      // files remain unreferenced until normal Session work-directory cleanup.
+      const references: ImageFileReference[] = [];
+      for (const [index, image] of images.entries()) {
+        signal.throwIfAborted();
+        if (!SUPPORTED_IMAGE_MIME.includes(image.mediaType)
+          || image.bytes.byteLength < 1 || image.bytes.byteLength > ATTACHMENT_RAW_MAX_BYTES
+          || !Number.isSafeInteger(image.dimensions.width) || image.dimensions.width < 1
+          || !Number.isSafeInteger(image.dimensions.height) || image.dimensions.height < 1) {
+          throw new SessionError('SESSION_PERSISTENCE_FAILED', 'Invalid Session image upload.');
+        }
+        const extension = image.mediaType === 'image/jpeg' ? 'jpg' : image.mediaType.slice('image/'.length);
+        const ordinal = index + 1;
+        const fileName = `${messageId}-${ordinal}.${extension}`;
+        const finalPath = join(directory, fileName);
+        const temporaryPath = join(directory, `.${fileName}.${randomUUID()}.tmp`);
+        try {
+          await assertDirectoryBinding(binding);
+          await writeFile(temporaryPath, image.bytes, { flag: 'wx', mode: 0o600 });
+          signal.throwIfAborted();
+          await assertDirectoryBinding(binding);
+          await rename(temporaryPath, finalPath);
+        } catch (error) {
+          await unlink(temporaryPath).catch(() => undefined);
+          throw error;
+        }
+        references.push({
+          type: 'image_file',
+          path: `work/${sessionId}/files/attachments/${fileName}`,
+          mediaType: image.mediaType,
+          byteLength: image.bytes.byteLength,
+          dimensions: { ...image.dimensions },
+        });
+      }
+      return references;
+    }, false);
   }
 
   private prepareWorkDirectories<T>(
@@ -567,6 +589,21 @@ export class SessionManager {
         join(this.workDir, sessionId, 'files'), relativePath, ATTACHMENT_RAW_MAX_BYTES, signal,
       );
     });
+  }
+
+  async readSessionImageFile(
+    reference: ImageFileReference,
+    signal: AbortSignal,
+  ): Promise<Buffer> {
+    // Forks keep source-owned paths, so the owning Session ID comes from the reference.
+    assertSessionImageFileBlock({ ...reference }, 'model input');
+    const match = /^work\/([0-9a-f-]+)\/files\/attachments\/([0-9a-f-]+-[1-9][0-9]*\.(?:png|jpg|webp|gif))$/u.exec(reference.path);
+    if (!match) {
+      throw new SessionError('SESSION_DATA_INVALID', 'Session image path is invalid.');
+    }
+    const [, ownerSessionId, fileName] = match;
+    this.assertSessionId(ownerSessionId!);
+    return this.readSessionWorkFile(ownerSessionId!, `attachments/${fileName}`, signal);
   }
 
   async deleteTransientSubagentTranscript(sessionId: string): Promise<void> {
@@ -768,11 +805,6 @@ export class SessionManager {
       const message = copiesById.get(record.id);
       if (message) return [message];
       if (lifecycleIds.has(record.id)) {
-        if (index > cut && record.type === 'tool_execution_terminal' && record.artifact) {
-          // Keep the execution fact needed for recovery, but not an artifact published after the cut.
-          const { artifact: _artifact, ...terminal } = record;
-          return [terminal];
-        }
         return [record];
       }
       if (index > cut || record.type !== 'presentation'
@@ -783,8 +815,7 @@ export class SessionManager {
       }
       return [record];
     });
-    await this.publishAttachments(records.flatMap(transcriptAttachments), () =>
-      this.persistNewSession(entry, [root, ...records]));
+    await this.persistNewSession(entry, [root, ...records]);
     return entry;
   }
 
@@ -846,20 +877,12 @@ export class SessionManager {
     sessionId: string,
     message: SessionMessageInput,
   ): Promise<MessageRecord> {
-    return this.publishAttachments(attachmentReferences(message.content), async () => {
-      const record = await this.withTranscriptWrite(
-        sessionId,
-        () => this.appendMessageUnlocked(sessionId, message),
-      );
-      await this.copySourceRecord(sessionId, record);
-      return record;
-    });
-  }
-
-  private publishAttachments<T>(references: readonly ImageAttachmentReference[], publish: () => Promise<T>): Promise<T> {
-    return this.options.attachmentStore
-      ? this.options.attachmentStore.publishReferences(references, publish)
-      : publish();
+    const record = await this.withTranscriptWrite(
+      sessionId,
+      () => this.appendMessageUnlocked(sessionId, message),
+    );
+    await this.copySourceRecord(sessionId, record);
+    return record;
   }
   private async appendMessageUnlocked(
     sessionId: string,
@@ -910,7 +933,7 @@ export class SessionManager {
     };
     if (Array.isArray(persistedMessage.content)) {
       for (const block of persistedMessage.content) {
-        if (block.type === 'image_attachment') assertImageAttachmentBlock({ ...block }, record.id);
+        if (block.type === 'image_file') assertSessionImageFileBlock({ ...block }, record.id);
       }
     }
 
@@ -932,61 +955,6 @@ export class SessionManager {
   getMessages(key: string): MessageRecord[] {
     const state = this.ensureTranscriptLoaded(key);
     return resolveLinearPath(state, state.leafId) as MessageRecord[];
-  }
-
-  /** Resolves only references visible through the observing Session's active History. */
-  findHistoryAttachment(
-    sessionId: string,
-    entryId: string,
-    attachmentId: string,
-  ): ImageAttachmentReference | undefined {
-    const record = this.ensureTranscriptLoaded(sessionId).byId.get(entryId);
-    if (!record) return undefined;
-    const activeEntryId = record.type === 'message' ? record.id : record.parentId;
-    if (activeEntryId === null || !this.getMessages(sessionId).some(message => message.id === activeEntryId)) {
-      return undefined;
-    }
-    // Presentation belongs to the observer after it is copied; the source may be gone.
-    const content = record.type === 'message' ? record.message.content
-      : record.type === 'presentation' && record.body.type === 'message' ? record.body.content
-      : undefined;
-    return Array.isArray(content)
-      ? content.find((block): block is ImageAttachmentReference =>
-          block.type === 'image_attachment' && block.attachmentId === attachmentId)
-      : undefined;
-  }
-
-  /** Resolves an Artifact by the observing Session's local terminal or Presentation entry ID. */
-  findHistoryArtifact(sessionId: string, entryId: string, artifactId: string): ImageAttachmentReference | undefined {
-    const state = this.ensureTranscriptLoaded(sessionId);
-    const record = state.byId.get(entryId);
-    if (!record) return undefined;
-    const activeIds = new Set(resolveLinearPath(state, state.leafId).map(message => message.id));
-    const artifact = projectHistoryArtifact(record, activeIds);
-    if (!artifact || artifact.reference.attachmentId !== artifactId) return undefined;
-    if (record.type === 'tool_execution_terminal') {
-      // A pending execution can settle after the leaf moves to another branch.
-      const hasVisibleCall = [...state.byId.values()].some(fact =>
-        fact.type === 'tool_execution_accepted' && fact.executionId === record.executionId
-        && fact.parentId !== null && activeIds.has(fact.parentId));
-      if (!hasVisibleCall) return undefined;
-    }
-    return artifact.reference;
-  }
-
-  findPublishedArtifact(sessionId: string, entryId: string, artifactId: string): ImageAttachmentReference | undefined {
-    const record = this.ensureTranscriptLoaded(sessionId).byId.get(entryId);
-    const reference = record && committedArtifact(record)?.reference;
-    return reference?.attachmentId === artifactId ? reference : undefined;
-  }
-
-  findActiveMessageAttachment(sessionId: string, messageId: string, attachmentId: string): ImageAttachmentReference | undefined {
-    const record = this.getMessages(sessionId).find(item => item.messageId === messageId && item.message.role === 'user');
-    const content = record?.message.content;
-    return Array.isArray(content)
-      ? content.find((block): block is ImageAttachmentReference =>
-          block.type === 'image_attachment' && block.attachmentId === attachmentId)
-      : undefined;
   }
 
   getHistory(query: SessionHistoryQuery): SessionHistoryPage {
@@ -1042,8 +1010,8 @@ export class SessionManager {
       candidates.filter(item => item.localTurnId === turnId));
     const lifecycle = this.getAsyncToolRecords(query.sessionId);
     const items = selected.map(({ record }) => record.type === 'message'
-      ? this.projectHistoryMessage(record, lifecycle, activeIds)
-      : this.projectPresentationMessage(record, presentation, activeIds));
+      ? this.projectHistoryMessage(record, lifecycle)
+      : this.projectPresentationMessage(record, presentation));
     const scopes = new Map<string, SessionHistoryScope>();
     for (const record of presentation) {
       const anchor = record.parentId === null ? undefined : state.byId.get(record.parentId);
@@ -1211,48 +1179,16 @@ export class SessionManager {
   async settleToolExecutionTerminal(
     sessionId: string,
     input: ToolExecutionTerminalInput,
-    artifact?: ImageAttachmentReference,
   ): Promise<ToolExecutionTerminalSettlement> {
-    if (!artifact) return this.writeToolExecutionTerminal(sessionId, input, true);
-    assertTerminalArtifact({ outcome: input.outcome, artifact }, input.executionId);
-    const store = this.options.attachmentStore;
-    if (!store) throw this.lifecycleConflict('Cannot settle an image artifact without an attachment store.');
-    return store.publishReferences([artifact], () =>
-      this.writeToolExecutionTerminal(sessionId, input, true, artifact));
-  }
-
-  /** Internal entry for already authorized and prepared image bytes; not a file reader or a retry API. */
-  async publishToolExecutionArtifact(
-    sessionId: string,
-    input: ToolExecutionTerminalInput,
-    snapshot: Pick<ImageAttachmentReference, 'mediaType' | 'dimensions'> & { readonly bytes: Uint8Array },
-    signal: AbortSignal,
-  ): Promise<ToolExecutionTerminalSettlement> {
-    if (input.outcome !== 'success') throw this.lifecycleConflict('An image artifact requires a successful terminal.');
-    signal.throwIfAborted();
-    const store = this.options.attachmentStore;
-    if (!store) throw this.lifecycleConflict('Cannot publish an image artifact without an attachment store.');
-    const settlement = await store.withPublication(() => this.writeToolExecutionTerminal(sessionId, input, true, {
-      signal,
-      save: () => store.storeOriginal(createAttachmentId(), snapshot.bytes, snapshot),
-    }));
-    if (settlement.followUp.status === 'failed') {
-      log.warn('Artifact committed but terminal follow-up failed', {
-        sessionId, executionId: input.executionId, error: settlement.followUp.error,
-      });
-    }
-    return settlement;
+    return this.writeToolExecutionTerminal(sessionId, input, true);
   }
 
   private async writeToolExecutionTerminal(
     sessionId: string,
     input: ToolExecutionTerminalInput,
     reconcileAppend: boolean,
-    artifactInput?: ImageAttachmentReference | NewArtifact,
   ): Promise<ToolExecutionTerminalSettlement> {
     const source = await this.withTranscriptWrite(sessionId, async () => {
-      const newArtifact = artifactInput && 'save' in artifactInput ? artifactInput : undefined;
-      const existingArtifact = artifactInput && 'attachmentId' in artifactInput ? artifactInput : undefined;
       const state = this.ensureTranscriptLoaded(sessionId);
       const records = this.asyncToolRecords(state);
       const accepted = records.find(
@@ -1275,11 +1211,9 @@ export class SessionManager {
       );
       if (existing) {
         if (
-          !newArtifact
-          && existing.outcome === input.outcome
+          existing.outcome === input.outcome
           && existing.content === input.content
           && existing.reason === input.reason
-          && isDeepStrictEqual(existing.artifact, existingArtifact)
         ) {
           return { record: existing, followUp: { status: 'complete' } } as const;
         }
@@ -1288,22 +1222,12 @@ export class SessionManager {
         );
       }
 
-      let artifact = existingArtifact;
-      if (newArtifact) {
-        // Check the terminal under its write queue before allocating a snapshot.
-        newArtifact.signal.throwIfAborted();
-        artifact = await newArtifact.save();
-        assertTerminalArtifact({ outcome: input.outcome, artifact }, input.executionId);
-        // Once the append starts, reconcile its durable outcome rather than racing cancellation.
-        newArtifact.signal.throwIfAborted();
-      }
       const record: ToolExecutionTerminalRecord = {
         type: 'tool_execution_terminal',
         id: randomUUID(),
         parentId: state.leafId,
         timestamp: this.nowIso(),
         ...input,
-        ...(artifact === undefined ? {} : { artifact }),
       };
       try {
         await this.appendAsyncToolFact(sessionId, state, record);
@@ -1711,7 +1635,6 @@ export class SessionManager {
   private projectHistoryMessage(
     record: MessageRecord,
     lifecycle: readonly AsyncToolTranscriptRecord[],
-    activeIds?: ReadonlySet<string>,
   ): import('./types.js').SessionHistoryMessage {
     const content = typeof record.message.content === 'string'
       ? record.message.content
@@ -1742,7 +1665,7 @@ export class SessionManager {
               }];
             case 'image':
               return [];
-            case 'image_attachment':
+            case 'image_file':
               return [block];
           }
           const tool: Extract<SessionHistoryContentBlock, { type: 'tool_use' }> = {
@@ -1762,7 +1685,7 @@ export class SessionManager {
               && candidate.executionId === accepted.executionId
             ),
           );
-          return [this.projectToolHistory(tool, accepted, terminal, projectHistoryArtifact(terminal, activeIds))];
+          return [this.projectToolHistory(tool, accepted, terminal)];
         });
     return {
       entryId: record.id,
@@ -1786,7 +1709,6 @@ export class SessionManager {
   private projectPresentationMessage(
     record: PresentationRecord,
     facts: readonly PresentationRecord[],
-    activeIds: ReadonlySet<string>,
   ): import('./types.js').SessionHistoryMessage {
     const body = record.body;
     if (body.type !== 'message') throw this.lifecycleConflict('History candidate is not a message.');
@@ -1800,8 +1722,7 @@ export class SessionManager {
         && fact.body.type === 'tool_execution_terminal'
         && fact.body.executionId === accepted.executionId);
       return this.projectToolHistory(block, accepted,
-        terminal?.body.type === 'tool_execution_terminal' ? terminal.body : undefined,
-        projectHistoryArtifact(terminal, activeIds));
+        terminal?.body.type === 'tool_execution_terminal' ? terminal.body : undefined);
     });
     const { type: _type, ...message } = body;
     return {
@@ -1814,7 +1735,6 @@ export class SessionManager {
     block: Extract<SessionHistoryContentBlock, { type: 'tool_use' }>,
     accepted: Pick<ToolExecutionAcceptedRecord, 'executionId' | 'authorization'>,
     terminal: Pick<ToolExecutionTerminalRecord, 'outcome' | 'content'> | undefined,
-    artifact: SessionHistoryArtifact | undefined,
   ): SessionHistoryContentBlock {
     return {
       ...block, execution_id: accepted.executionId,
@@ -1824,7 +1744,6 @@ export class SessionManager {
           : terminal.outcome === 'failed' ? 'error' as const : 'aborted' as const,
         result_content: terminal.content,
       }),
-      ...(artifact === undefined ? {} : { artifact }),
     };
   }
 

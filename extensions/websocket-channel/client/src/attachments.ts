@@ -4,7 +4,6 @@ export const SUPPORTED_IMAGE_MIME = new Set([
   'image/webp',
   'image/gif',
 ]);
-export const ATTACHMENT_INLINE_THRESHOLD_BYTES = 2 * 1024 * 1024;
 export const ATTACHMENT_RAW_MAX_BYTES = 10 * 1024 * 1024;
 export const ATTACHMENT_TOTAL_MAX_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 20;

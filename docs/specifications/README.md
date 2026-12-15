@@ -8,7 +8,8 @@ These documents define durable contracts that must remain true across implementa
 ## Interaction and transport
 
 - [Approval Lifecycle](approval-lifecycle.md) — implemented [operation authorization](approval-lifecycle.md#smart-operation-authorization) amendment; bounded validation and delivery acceptance, not all-scenario certification
-- [Attachments Support](attachments-support.md)
+- [Attachments Support](attachments-support.md) — superseded by Session-Owned Image Files
+- [Session-Owned Image Files](session-owned-image-files.md) — implemented and validated on the recorded Windows/Linux and browser scope
 - [Channel](channel.md), including [bundled WebSocket tool readability](channel.md#bundled-websocket-tool-readability) and the implemented [Approval protocol](channel.md#approval-protocol)
 - [Multi-client User Messages](multi-client-user-messages.md)
 

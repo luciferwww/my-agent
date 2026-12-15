@@ -13,11 +13,11 @@ import {
 } from '../model-invocation/index.js';
 import { AgentExecutionFailure } from './errors.js';
 import { prepareModelImage } from '../media/model-image.js';
-import type { ImageAttachmentReference } from '../media/attachment-store.js';
 import type { ResolvedModel } from '../model-resolution/index.js';
 import type { SessionManager } from '../session/SessionManager.js';
 import type {
   ContentBlock,
+  ImageFileReference,
   MessageRecord,
   ToolExecutionAcceptedRecord,
 } from '../session/types.js';
@@ -95,6 +95,7 @@ const MAX_COMPACTION_RETRIES = 3;
  * Framework boundary.
  */
 const INNER_LOOP_OVERFLOW_THRESHOLD = 0.9;
+type ModelImageReference = ImageFileReference;
 
 interface ImmediateToolAdmission {
   readonly kind: 'immediate';
@@ -156,13 +157,11 @@ function isEmptyAbortedAssistant(record: MessageRecord): boolean {
  */
 export class AgentRunner {
   private sessionManager: SessionManager;
-  private readonly attachmentReader: AgentRunnerConfig['attachmentReader'];
   private readonly toolExecutionRuntimeState: ToolExecutionRuntimeState;
   private onEvent?: (event: AgentEvent) => void;
 
   constructor(config: AgentRunnerConfig) {
     this.sessionManager = config.sessionManager;
-    this.attachmentReader = config.attachmentReader;
     this.toolExecutionRuntimeState = config.toolExecutionRuntimeState
       ?? processToolExecutionRuntimeState;
     this.onEvent = config.onEvent;
@@ -540,16 +539,22 @@ export class AgentRunner {
     const resumingSteering = pendingSteering.size > 0;
     const visibleTools = () => [...params.toolProjection.visibleDefinitions(params.toolPolicy)]
       .filter(tool => tool.name !== 'read_image' || supportsModelReadImage(params));
-    const historyImages = this.attachmentReader && (params.resolvedModel.facts.mediaKinds?.includes('image') ?? true)
-      ? { currentTurnId: params.turnId, candidates: new Map<ChatContentBlock, ImageAttachmentReference>() }
+    const historyImages = (params.resolvedModel.facts.mediaKinds?.includes('image') ?? true)
+      ? { currentTurnId: params.turnId, candidates: new Map<ChatContentBlock, ModelImageReference>() }
       : undefined;
     let messages = filterIncompatibleThinking(
-      await this.loadHistory(params.sessionId, pendingSteering, resumingSteering ? params.turnId : undefined, historyImages),
+      await this.loadHistory(
+        params.sessionId,
+        pendingSteering,
+        resumingSteering ? params.turnId : undefined,
+        historyImages,
+        turnSignal,
+      ),
       params.resolvedModel,
     );
     const currentPrompt = resumingSteering
       ? undefined
-      : await this.projectRequiredImages(params.userPrompt ?? params.message);
+      : await this.projectRequiredImages(params.userPrompt ?? params.message, turnSignal);
 
     // Layer 1 prunes individual historical tool results, not the current message.
     if (compaction.enabled) {
@@ -618,12 +623,10 @@ export class AgentRunner {
       }
     };
 
-    const preflightImageCount = this.attachmentReader
-      ? assertModelImageBudget(
-          currentPrompt === undefined ? messages : [...messages, { role: 'user', content: currentPrompt }],
-          params.resolvedModel.protocol,
-        ).count
-      : 0;
+    const preflightImageCount = assertModelImageBudget(
+      currentPrompt === undefined ? messages : [...messages, { role: 'user', content: currentPrompt }],
+      params.resolvedModel.protocol,
+    ).count;
     // Keep the initiating input outside persisted history until preflight fits.
     if (compaction.enabled || preflightImageCount > 0) {
       applyContextBudget(
@@ -683,9 +686,7 @@ export class AgentRunner {
         }
 
         const tools = visibleTools();
-        const imageUsage = this.attachmentReader || supportsModelReadImage(params)
-          ? assertModelImageBudget(messages, params.resolvedModel.protocol)
-          : { count: 0, bytes: 0 };
+        const imageUsage = assertModelImageBudget(messages, params.resolvedModel.protocol);
         if (compaction.enabled && llmCallCount > 0 && !toolFramework.hasUnsettledWork()) {
           applyContextBudget(tools, undefined, Math.floor(inputBudgetTokens * INNER_LOOP_OVERFLOW_THRESHOLD));
         } else if (!compaction.enabled && llmCallCount > 0 && imageUsage.count > 0) {
@@ -699,6 +700,7 @@ export class AgentRunner {
             previouslySelected: selectedHistoryImages,
             imageUsage,
             protocol: params.resolvedModel.protocol,
+            signal: turnSignal,
             fitsContext: (modelMessages) => checkContextBudget({
               messages: modelMessages,
               systemPrompt: params.systemPrompt,
@@ -1194,7 +1196,8 @@ export class AgentRunner {
     sessionKey: string,
     pendingSteering?: ReadonlyMap<string, ChatMessage>,
     requiredTurnId?: string,
-    historyImages?: { currentTurnId: string; candidates: Map<ChatContentBlock, ImageAttachmentReference> },
+    historyImages?: { currentTurnId: string; candidates: Map<ChatContentBlock, ModelImageReference> },
+    signal?: AbortSignal,
   ): Promise<ChatMessage[]> {
     const records = this.sessionManager.getMessages(sessionKey);
     const lifecycleRecords = this.sessionManager.getAsyncToolRecords(sessionKey);
@@ -1250,7 +1253,7 @@ export class AgentRunner {
         role: record.message.role,
         content: record.message.role === 'user'
           ? record.turnId === requiredTurnId
-            ? await this.projectRequiredImages(record.message.content, true)
+            ? await this.projectRequiredImages(record.message.content, signal, true)
             : this.projectHistoryBaseline(
                 record.message.content,
                 optionalTurns.has(record.turnId) ? historyImages?.candidates : undefined,
@@ -2018,34 +2021,43 @@ export class AgentRunner {
     };
   }
 
-  private async projectRequiredImages(content: string | ContentBlock[], fromHistory = false): Promise<string | ChatContentBlock[]> {
+  private async projectRequiredImages(
+    content: string | ContentBlock[],
+    signal: AbortSignal = new AbortController().signal,
+    fromHistory = false,
+  ): Promise<string | ChatContentBlock[]> {
     if (typeof content === 'string') return content;
     const projected: ChatContentBlock[] = [];
     for (const block of content) {
       if (fromHistory && block.type === 'image') continue;
-      if (block.type !== 'image_attachment') {
-        projected.push(block);
+      if (block.type === 'image_file') {
+        projected.push(await this.readModelImage(block, signal));
+        // Keep the reusable local path visible to the Model without persisting image bytes.
+        projected.push({ type: 'text', text: `Image file: ${block.path}` });
         continue;
       }
-      projected.push(await this.readModelImage(block));
+      projected.push(block);
     }
     return projected;
   }
 
-  private async readModelImage(reference: ImageAttachmentReference): Promise<ModelImageBlock> {
-    if (!this.attachmentReader) throw new Error('Cannot read image attachment: no attachment reader.');
-    return prepareModelImage(await this.attachmentReader.readOriginal(reference), reference);
+  private async readModelImage(
+    reference: ImageFileReference,
+    signal: AbortSignal,
+  ): Promise<ModelImageBlock> {
+    const bytes = await this.sessionManager.readSessionImageFile(reference, signal);
+    return prepareModelImage(bytes);
   }
 
   private projectHistoryBaseline(
     content: string | ContentBlock[],
-    candidates?: Map<ChatContentBlock, ImageAttachmentReference>,
+    candidates?: Map<ChatContentBlock, ModelImageReference>,
   ): string | ChatContentBlock[] {
     if (typeof content === 'string') return content;
     return content.flatMap((block): ChatContentBlock[] => {
       if (block.type === 'image') return [];
-      if (block.type !== 'image_attachment') return [block];
-      const placeholder = { type: 'text', text: '[Image attachment omitted from model context.]' } as const;
+      if (block.type !== 'image_file') return [block];
+      const placeholder = { type: 'text', text: '[Image omitted from model context.]' } as const;
       candidates?.set(placeholder, block);
       return [placeholder];
     });
@@ -2053,13 +2065,16 @@ export class AgentRunner {
 
   private async selectHistoryImages(options: {
     messages: ChatMessage[];
-    candidates: ReadonlyMap<ChatContentBlock, ImageAttachmentReference>;
+    candidates: ReadonlyMap<ChatContentBlock, ModelImageReference>;
     previouslySelected: ReadonlyMap<ChatContentBlock, ModelImageBlock>;
     imageUsage: { count: number; bytes: number };
     protocol: string;
+    signal: AbortSignal;
     fitsContext: (messages: ChatMessage[]) => boolean;
   }) {
-    const { messages, candidates, previouslySelected, imageUsage, protocol, fitsContext } = options;
+    const {
+      messages, candidates, previouslySelected, imageUsage, protocol, fitsContext, signal,
+    } = options;
     const projected = [...messages];
     const selected = new Map<ChatContentBlock, ModelImageBlock>();
     const skipped: string[] = [];
@@ -2069,36 +2084,46 @@ export class AgentRunner {
       const message = messages[index]!;
       if (typeof message.content === 'string') continue;
       let content = message.content;
+      let insertedPathHints = 0;
       for (const [blockIndex, placeholder] of message.content.entries()) {
         const reference = candidates.get(placeholder);
         if (!reference) continue;
         if (!baselineFits || count >= MODEL_REQUEST_MAX_IMAGES || bytes + 4 > MODEL_REQUEST_MAX_ENCODED_BYTES) {
-          skipped.push(reference.attachmentId);
+          skipped.push(this.modelImageReferenceKey(reference));
           continue;
         }
         let image: ModelImageBlock;
         try {
-          image = previouslySelected.get(placeholder) ?? await this.readModelImage(reference);
+          image = previouslySelected.get(placeholder) ?? await this.readModelImage(reference, signal);
         } catch (error) {
-          logger.warn('Unable to project optional history image', { attachmentId: reference.attachmentId, error });
+          skipped.push(this.modelImageReferenceKey(reference));
+          logger.warn('Unable to project optional history image', {
+            imageReference: this.modelImageReferenceKey(reference), error,
+          });
           continue;
         }
         const nextBytes = bytes + modelImageEncodedBytes(image, protocol);
         if (nextBytes > MODEL_REQUEST_MAX_ENCODED_BYTES) {
-          skipped.push(reference.attachmentId);
+          skipped.push(this.modelImageReferenceKey(reference));
           continue;
         }
         const next = content.slice();
-        next[blockIndex] = image;
+        const projectedIndex = blockIndex + insertedPathHints;
+        next[projectedIndex] = image;
+        if (reference.type === 'image_file') {
+          // Optional replay should retain the path so the Model can reread it later.
+          next.splice(projectedIndex + 1, 0, { type: 'text', text: `Image file: ${reference.path}` });
+        }
         const previous = projected[index]!;
         projected[index] = { ...message, content: next };
         // Test the projection without invoking any pruning or compaction.
         if (!fitsContext(projected)) {
           projected[index] = previous;
-          skipped.push(reference.attachmentId);
+          skipped.push(this.modelImageReferenceKey(reference));
           continue;
         }
         content = next;
+        if (reference.type === 'image_file') insertedPathHints++;
         selected.set(placeholder, image);
         count++;
         bytes = nextBytes;
@@ -2107,12 +2132,16 @@ export class AgentRunner {
     return { messages: selected.size ? projected : messages, selected, skipped };
   }
 
+  private modelImageReferenceKey(reference: ModelImageReference): string {
+    return reference.path;
+  }
+
   private requireModelContent(content: string | ContentBlock[]): string | ChatContentBlock[] {
     if (typeof content === 'string') return content;
     return content.map((block) => {
       // Transcript references are not Provider blocks and must be projected before replay.
-      if (block.type === 'image_attachment') {
-        throw new Error('Image attachment has not been projected for model input.');
+      if (block.type === 'image_file') {
+        throw new Error('Session image file has not been projected for model input.');
       }
       return block;
     });
@@ -2141,11 +2170,12 @@ export class AgentRunner {
       if (message.origin === 'host') {
         throw new TypeError('Trusted Host messages cannot enter through steering injection.');
       }
-      const content = await this.projectRequiredImages(userPrompt ?? message.content);
+      const content = await this.projectRequiredImages(
+        userPrompt ?? message.content,
+        params.signal ?? new AbortController().signal,
+      );
       batch.push({ persisted: { ...message, reasoning, messageId }, modelMessage: { ...message, content } });
-      if (this.attachmentReader) {
-        assertModelImageBudget([...targetMessages, ...batch.map(entry => entry.modelMessage)], params.resolvedModel.protocol);
-      }
+      assertModelImageBudget([...targetMessages, ...batch.map(entry => entry.modelMessage)], params.resolvedModel.protocol);
     }
     if (params.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 

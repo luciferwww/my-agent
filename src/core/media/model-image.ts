@@ -1,7 +1,6 @@
 import sharp from 'sharp';
 import type { ChatContentBlock } from '../model-invocation/index.js';
-import type { ImageAttachmentReference } from './attachment-store.js';
-import { isAnimatedPng } from './image-metadata.js';
+import { isAnimatedPng, sniffImage } from './image-metadata.js';
 
 const MAX_SIDE = 2000;
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -9,9 +8,12 @@ const JPEG_QUALITIES = [85, 75, 65, 55, 45];
 
 export async function prepareModelImage(
   original: Buffer,
-  reference: Pick<ImageAttachmentReference, 'mediaType' | 'dimensions'>,
 ): Promise<Extract<ChatContentBlock, { type: 'image' }>> {
-  const { mediaType, dimensions } = reference;
+  // Persisted metadata can be stale because Session image paths remain mutable.
+  const result = sniffImage(original);
+  if (!result.ok) throw new Error(`Image bytes are not a supported image: ${result.reason}.`);
+  const { mediaType, width, height } = result.metadata;
+  const dimensions = { width, height };
   const jpeg = mediaType === 'image/jpeg';
   const png = mediaType === 'image/png';
   const animatedPng = png && isAnimatedPng(original);
@@ -41,7 +43,7 @@ export async function prepareModelImage(
 function imageBlock(
   bytes: Buffer,
   mediaType: 'image/jpeg' | 'image/png',
-  dimensions: ImageAttachmentReference['dimensions'],
+  dimensions: { width: number; height: number },
 ): Extract<ChatContentBlock, { type: 'image' }> {
   return { type: 'image', source: { type: 'base64', media_type: mediaType, data: bytes.toString('base64') }, dimensions };
 }

@@ -1,12 +1,18 @@
 import katex from 'katex';
 import { Marked, type MarkedExtension, type Tokens } from 'marked';
 
+import { LOCAL_IMAGE_PREVIEW_PATH } from '../../../websocket-constants.js';
+
 const renderer = {
   html({ text }: { text: string }): string {
     return escapeHtml(text);
   },
-  image({ text }: { text: string }): string {
-    return escapeHtml(text);
+  image(token: { href: string; text: string; title?: string | null }): string {
+    const imagePath = localImagePath(token.href);
+    if (!imagePath) return escapeHtml(token.text);
+    const query = new URLSearchParams({ path: imagePath });
+    const title = token.title ? ` title="${escapeHtml(token.title)}"` : '';
+    return `<img src="${LOCAL_IMAGE_PREVIEW_PATH}?${query}" alt="${escapeHtml(token.text)}"${title} loading="lazy" referrerpolicy="no-referrer">`;
   },
   link(
     this: { parser: { parseInline(tokens: unknown[]): string } },
@@ -41,6 +47,33 @@ function isSafeLink(href: string): boolean {
   } catch {
     return false;
   }
+}
+
+function localImagePath(href: string): string | undefined {
+  if (/^file:/iu.test(href)) {
+    try {
+      const url = new URL(href);
+      if (url.protocol !== 'file:' || url.username || url.password || url.search || url.hash) return undefined;
+      if (url.hostname && url.hostname !== 'localhost') return undefined;
+      const decodedPath = decodeURIComponent(url.pathname);
+      if (/^\/[A-Za-z]:\//u.test(decodedPath)) {
+        return decodedPath.slice(1).replace(/\//gu, '\\');
+      }
+      return decodedPath.startsWith('/') ? decodedPath : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (
+    !href.startsWith('//')
+    && (
+    href.startsWith('/')
+    || /^[A-Za-z]:[\\/]/u.test(href)
+    )
+  ) {
+    return href;
+  }
+  return undefined;
 }
 
 function canonicalLatexExtension(): MarkedExtension {
