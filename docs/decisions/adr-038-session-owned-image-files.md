@@ -4,7 +4,7 @@
 > Decision date: 2026-12-14
 > Owner: Project owner
 > Acceptance: Design accepted after re-review; Delivery was subsequently authorized on 2026-12-14.
-> Related Plan/Specification: [Session-Owned Image Files Plan](../changes/active/session-owned-image-files/plan.md), [Session-Owned Image Files Specification](../specifications/session-owned-image-files.md)
+> Related Plan/Specification: [Session-Owned Image Files Plan](../changes/archive/session-owned-image-files/plan.md), [Session-Owned Image Files Specification](../specifications/session-owned-image-files.md)
 > Supersedes at cutover: [ADR-032](adr-032-immutable-image-attachments.md) and [ADR-034](adr-034-sandboxed-image-publication.md)
 
 ## Context

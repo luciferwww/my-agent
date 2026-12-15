@@ -3,7 +3,7 @@
 > Status: Stable Authority
 > Contract status: Implemented and validated on the recorded Windows, Ubuntu WSL, and browser scope
 > Owner: Project owner
-> Related: [Plan](../changes/active/session-owned-image-files/plan.md), [ADR-038](../decisions/adr-038-session-owned-image-files.md)
+> Related: [Plan](../changes/archive/session-owned-image-files/plan.md), [ADR-038](../decisions/adr-038-session-owned-image-files.md)
 > Current implementation: This specification describes the current implementation; [Attachments Support](attachments-support.md) is superseded.
 
 ## Purpose and observable outcome
@@ -220,12 +220,12 @@ absolute filesystem path.
 ## Acceptance and validation
 
 See the acceptance criteria and validation scope in the
-[Plan](../changes/active/session-owned-image-files/plan.md).
+[Plan](../changes/archive/session-owned-image-files/plan.md).
 Detailed focused tests will be attached to each Plan Item before Delivery.
 
 ## Remaining acceptance gates
 
-The [Plan](../changes/active/session-owned-image-files/plan.md) records the
+The [Plan](../changes/archive/session-owned-image-files/plan.md) records the
 focused tests and the Ubuntu WSL browser upload, live-preview, and history
 reload smoke test. All acceptance gates for this Change were validated and
 owner-approved for closeout on 2026-12-15; none remain open.

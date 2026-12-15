@@ -1,6 +1,6 @@
 # Session-Owned Image Files
 
-> Status: Accepted; Architecture Slice delivered and closed on 2026-12-15; not archived.
+> Status: Accepted; Architecture Slice delivered, closed, and archived on 2026-12-15.
 > Owner: Project owner
 > Accepted design: [ADR-038](../../../decisions/adr-038-session-owned-image-files.md)
 > Accepted contract: [Specification](../../../specifications/session-owned-image-files.md)
@@ -151,7 +151,7 @@ deletion checklist. Delivery must rerun symbol searches and follow callers.
 | SIF-3: Preserve model projection, budget, token estimate, and recent replay | Completed (2026-12-14) | Runner projects current and recent Session image files from confined reads, validates actual bytes, and preserves budget/replay behavior. |
 | SIF-4: Deliver Channel-resolved Markdown previews | Completed (2026-12-14) | Absolute OS-readable local images can be served inside or outside Session files; relative paths are rejected; live/history WebSocket replies render through the same-origin Channel route with MIME sniffing and bounded reads. |
 | SIF-5: Remove AttachmentStore and `publish_image` paths | Completed (2026-12-14) | Legacy store, publication, attachment-read, artifact, and inline-image compatibility paths are removed; callers use Session-owned image files. |
-| SIF-6: Validate cutover and synchronize authority | Completed (2026-12-15) | Windows-focused upload, Session lifecycle, CLI, and WebSocket server/client tests passed (229 passed, 1 skipped); authority docs are aligned; a local browser smoke test verified previews in reloaded History and a live reply through the actual WebSocket Channel and route. Isolated Ubuntu WSL with Node 24 and Linux Koffi passed Session image write/read, symlink/hardlink/path rejection, abort and deletion/orphan-cleanup checks. A subsequent Ubuntu WSL smoke test installed dependencies with Linux npm, loaded Koffi's Linux native module, and passed the production build and Host audit (446 files). The built standalone Host served the client (HTTP 200), accepted a WebSocket image upload, persisted the Session-owned image reference without Base64 in history, and projected the image through the Linux confined-read path to a local OpenAI-compatible mock endpoint; the mock returned a response. An additional browser-driven WSL test uploaded a 320x180 PNG through the client UI; the Assistant's live Markdown preview loaded at 320x180, and the same preview loaded after reloading the page and reopening the Session. The Host shut down cleanly on SIGINT (exit code 0). WSL Host and browser smoke tests used a local mock endpoint; the owner separately confirmed the Windows manual upload and preview using the Windows Agent. Full unit, integration, and fitness regressions passed on rerun: 2260 passed/12 skipped, 53 passed/5 skipped, and 16 passed. One initial run had transient 5-second timeouts; isolated retries and the complete reruns passed. Owner approved closeout; Change remains unarchived. |
+| SIF-6: Validate cutover and synchronize authority | Completed (2026-12-15) | Windows-focused upload, Session lifecycle, CLI, and WebSocket server/client tests passed (229 passed, 1 skipped); authority docs are aligned; a local browser smoke test verified previews in reloaded History and a live reply through the actual WebSocket Channel and route. Isolated Ubuntu WSL with Node 24 and Linux Koffi passed Session image write/read, symlink/hardlink/path rejection, abort and deletion/orphan-cleanup checks. A subsequent Ubuntu WSL smoke test installed dependencies with Linux npm, loaded Koffi's Linux native module, and passed the production build and Host audit (446 files). The built standalone Host served the client (HTTP 200), accepted a WebSocket image upload, persisted the Session-owned image reference without Base64 in history, and projected the image through the Linux confined-read path to a local OpenAI-compatible mock endpoint; the mock returned a response. An additional browser-driven WSL test uploaded a 320x180 PNG through the client UI; the Assistant's live Markdown preview loaded at 320x180, and the same preview loaded after reloading the page and reopening the Session. The Host shut down cleanly on SIGINT (exit code 0). WSL Host and browser smoke tests used a local mock endpoint; the owner separately confirmed the Windows manual upload and preview using the Windows Agent. Full unit, integration, and fitness regressions passed on rerun: 2260 passed/12 skipped, 53 passed/5 skipped, and 16 passed. One initial run had transient 5-second timeouts; isolated retries and the complete reruns passed. Owner approved closeout; Change was archived on 2026-12-15. |
 
 Dependencies: SIF-2 precedes SIF-3 and SIF-4. SIF-5 follows both migrations.
 SIF-6 follows all implementation items. Items remain independent of unrelated
@@ -202,8 +202,7 @@ Extension manifest and client assets; `npm run verify:package` passed with
 All acceptance gates were validated and owner-approved for closeout on
 2026-12-15. The full standalone Host and browser upload/live-preview/history
 reload path was smoke-tested under Ubuntu WSL with a local mock model endpoint;
-the Host shut down cleanly afterward. This Change is closed and remains
-unarchived.
+the Host shut down cleanly afterward. This Change was archived on 2026-12-15.
 
 ## Compatibility, rollback, and non-goals
 
