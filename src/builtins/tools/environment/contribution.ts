@@ -3,7 +3,7 @@ import { createApplyPatchTool } from './filesystem/apply-patch-tool.js';
 import { createEditFileTool } from './filesystem/edit-file-tool.js';
 import { createListDirTool } from './filesystem/list-dir-tool.js';
 import { createReadFileTool } from './filesystem/read-file-tool.js';
-import { createModelReadImageTool } from './filesystem/read-image-tool.js';
+import { createReadImageTool } from './filesystem/read-image-tool.js';
 import { createWriteFileTool } from './filesystem/write-file-tool.js';
 import { createFileSearchTool } from './search/file-search-tool.js';
 import { createGrepSearchTool } from './search/grep-search-tool.js';
@@ -50,7 +50,7 @@ export function createEnvironmentContribution(
     register(api: ExtensionRegistrationApi) {
       api.registerTool(createListDirTool(options.agentHome, policy, bridge, resolveAccess));
       api.registerTool(createReadFileTool(options.agentHome, policy, bridge, resolveAccess));
-      api.registerTool(createModelReadImageTool(options.agentHome, bridge, resolveAccess));
+      api.registerTool(createReadImageTool(options.agentHome, bridge, resolveAccess));
       api.registerTool(createFileSearchTool(options.agentHome, policy, bridge, resolveAccess));
       api.registerTool(createGrepSearchTool(options.agentHome, policy, bridge, resolveAccess));
       api.registerTool(createApplyPatchTool(options.agentHome, policy, bridge, resolveAccess));

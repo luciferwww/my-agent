@@ -47,10 +47,6 @@ export class SessionPermissionRegistry {
     return this.states.get(sessionId);
   }
 
-  entries(): IterableIterator<[string, SessionPermissionState]> {
-    return this.states.entries();
-  }
-
   set(
     sessionId: string,
     mode: SessionPermissionMode,

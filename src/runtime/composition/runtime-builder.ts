@@ -366,55 +366,35 @@ export async function buildRuntimeHandle(
   try {
     const activeParentTurns = new Map<string, ActiveParentTurn>();
     const routeContextByTurn = new Map<string, MessageRouteContext>();
-    const sandbox = resolveSandboxConfig(bootstrap.resources.appConfig.agents.sandbox);
-    const [dependencyReads, hostPathReads] = await Promise.all([
-      sandbox.enabled ? getSandboxDependencyReads() : undefined,
-      getHostPathReads(process.env.PATH, options.agentHome, sandbox),
-    ]);
-    // One host-visible temporary directory for sandboxed commands, authored in the same plan
-    // the host file tools consume so a generated file can be handed over afterwards.
-    const execTempDirectory = sandbox.enabled
-      ? await ensureExecTempDirectory(await resolveExecTempDirectory())
-      : undefined;
-    const filesystemPlan = createFilesystemPlan(sandbox, dependencyReads, hostPathReads, execTempDirectory);
-    if (sandbox.enabled && !filesystemPlan) throw new Error('Enabled Sandbox requires a filesystem plan.');
-    const commandRunner = filesystemPlan
-      ? await bootstrap.dependencies.createSandboxCommandRunner(sandbox, options.agentHome, dependencyReads, filesystemPlan)
-      : undefined;
-    const sandboxState = new SandboxRuntimeState({
-      config: sandbox, filesystemPlan, commandRunner, dependencyReads, execTempDirectory,
-    });
+    const prepareSandboxRuntime = async (config: SandboxConfig): Promise<Omit<SandboxRuntime, 'generation'>> => {
+      const [dependencyReads, hostPathReads] = await Promise.all([
+        config.enabled ? getSandboxDependencyReads() : undefined,
+        getHostPathReads(process.env.PATH, options.agentHome, config),
+      ]);
+      // Share the Exec temporary directory through the plan so file tools can read command output files.
+      const execTempDirectory = config.enabled
+        ? await ensureExecTempDirectory(await resolveExecTempDirectory())
+        : undefined;
+      const filesystemPlan = createFilesystemPlan(config, dependencyReads, hostPathReads, execTempDirectory);
+      if (config.enabled && !filesystemPlan) throw new Error('Enabled Sandbox requires a filesystem plan.');
+      const commandRunner = filesystemPlan
+        ? await bootstrap.dependencies.createSandboxCommandRunner(
+          config, options.agentHome, dependencyReads, filesystemPlan,
+        )
+        : undefined;
+      return { config, filesystemPlan, commandRunner, dependencyReads, execTempDirectory };
+    };
+    const initialSandboxRuntime = await prepareSandboxRuntime(
+      resolveSandboxConfig(bootstrap.resources.appConfig.agents.sandbox),
+    );
+    const sandboxState = new SandboxRuntimeState(initialSandboxRuntime);
     const applySandboxConfiguration = async (configuration: SandboxConfig) => {
       if (isDeepStrictEqual(sandboxState.capture().config, configuration)) {
         return { outcome: 'already-equal' as const };
       }
       let candidate: Omit<SandboxRuntime, 'generation'>;
       try {
-        const [candidateDependencyReads, candidateHostPathReads] = await Promise.all([
-          configuration.enabled ? getSandboxDependencyReads() : undefined,
-          getHostPathReads(process.env.PATH, options.agentHome, configuration),
-        ]);
-        const candidateExecTempDirectory = configuration.enabled
-          ? await ensureExecTempDirectory(await resolveExecTempDirectory())
-          : undefined;
-        const candidateFilesystemPlan = createFilesystemPlan(
-          configuration, candidateDependencyReads, candidateHostPathReads, candidateExecTempDirectory,
-        );
-        if (configuration.enabled && !candidateFilesystemPlan) {
-          throw new Error('Enabled Sandbox requires a filesystem plan.');
-        }
-        const candidateCommandRunner = candidateFilesystemPlan
-          ? await bootstrap.dependencies.createSandboxCommandRunner(
-            configuration, options.agentHome, candidateDependencyReads, candidateFilesystemPlan,
-          )
-          : undefined;
-        candidate = {
-          config: configuration,
-          filesystemPlan: candidateFilesystemPlan,
-          commandRunner: candidateCommandRunner,
-          dependencyReads: candidateDependencyReads,
-          execTempDirectory: candidateExecTempDirectory,
-        };
+        candidate = await prepareSandboxRuntime(configuration);
       } catch (error) {
         return { outcome: 'failed' as const, error };
       }
@@ -434,7 +414,7 @@ export async function buildRuntimeHandle(
           : [],
       };
     };
-    const resources = { ...bootstrap.resources, filesystemPlan };
+    const resources = { ...bootstrap.resources, filesystemPlan: initialSandboxRuntime.filesystemPlan };
     let agentPolicies!: AgentPolicyState;
     const assembly = await assembleLoadedRuntimeUnits({
       options,

@@ -1,6 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { ATTACHMENT_RAW_MAX_BYTES, type SupportedImageMime } from '../../../../core/media/constants.js';
-import { sniffImage } from '../../../../core/media/image-metadata.js';
+import { ATTACHMENT_RAW_MAX_BYTES } from '../../../../core/media/constants.js';
 import { prepareModelImage } from '../../../../core/media/model-image.js';
 import type { Tool, ToolExecutionContext } from '../../../../core/tools/types.js';
 import { resolveEnvironmentPath } from '../common/path-policy.js';
@@ -14,31 +13,7 @@ const inputSchema = {
   additionalProperties: false,
 };
 
-interface ImageResult {
-  readonly content: readonly [{
-    readonly type: 'image';
-    readonly data: string;
-    readonly mimeType: SupportedImageMime;
-  }];
-}
-
-/** Direct-call form preserves the original image bytes. */
-export function createReadImageTool(agentHome: string, bridge: SandboxFsBridge) {
-  return {
-    name,
-    description: 'Read one authorized local image as an MCP image block.',
-    inputSchema,
-    async execute(
-      input: Readonly<Record<string, unknown>>,
-      context: Pick<ToolExecutionContext, 'authorize' | 'signal'>,
-    ): Promise<ImageResult> {
-      const { bytes, metadata } = await readAuthorizedImage(agentHome, bridge, input.path, context);
-      return { content: [{ type: 'image', data: bytes.toString('base64'), mimeType: metadata.mediaType }] };
-    },
-  };
-}
-
-export function createModelReadImageTool(
+export function createReadImageTool(
   agentHome: string, bridge?: SandboxFsBridge, resolveAccess?: ResolveFileAccess,
 ): Tool {
   return {
@@ -75,7 +50,5 @@ async function readAuthorizedImage(
     : await readBoundedRegularFile(hostPath, maxBytes);
   context.signal.throwIfAborted();
   if (bytes.length > ATTACHMENT_RAW_MAX_BYTES) throw new Error('Image exceeds the byte limit.');
-  const inspected = sniffImage(bytes);
-  if (!inspected.ok) throw new Error(`Unsupported or unreadable image: ${inspected.reason}.`);
-  return { bytes, metadata: inspected.metadata, displayPath };
+  return { bytes, displayPath };
 }

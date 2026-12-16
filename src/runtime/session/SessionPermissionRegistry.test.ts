@@ -52,7 +52,6 @@ describe('SessionPermissionRegistry', () => {
     expect(registry.get('session-1', false)).toBe(manual);
     expect(registry.get('session-1', true)).toBe(declared);
     expect(registry.peek('session-1')).toBe(declared);
-    expect([...registry.entries()]).toEqual([['session-1', declared]]);
     expect(changes.mock.calls.map(([state]) => state.mode)).toEqual(['smart', 'manual']);
 
     registry.setSandboxEnabled(true);
