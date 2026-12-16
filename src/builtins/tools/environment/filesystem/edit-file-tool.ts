@@ -56,7 +56,9 @@ export function createEditFileTool(
     },
     execute: async (params, context) => {
       try {
-        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
+        const access = await resolveAccess?.(context);
+        const policy = access === undefined ? basePolicy : access.policy;
+        const bridge = access === undefined ? baseBridge : access.bridge;
         if (typeof params.oldText !== 'string' || params.oldText.length === 0) {
           return {
             content: 'Invalid input for tool "edit_file": "oldText" must be a non-empty string',

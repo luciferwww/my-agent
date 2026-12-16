@@ -132,9 +132,9 @@ export class TurnInteractionManager {
     return entry !== undefined && !entry.proposed;
   }
 
-  authorizeSession(sessionId: string): number {
+  authorizeSession(sessionId: string, isTurnEligible: (turnId: string) => boolean): number {
     const matchingIds = [...this.pending]
-      .filter(([, entry]) => entry.request.sessionId === sessionId)
+      .filter(([, { request }]) => request.sessionId === sessionId && isTurnEligible(request.turnId))
       .map(([id]) => id);
     for (const id of matchingIds) {
       this.propose(id, { code: 'approved', source: 'session_allow_all' });

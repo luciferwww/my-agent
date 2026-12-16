@@ -29,6 +29,7 @@ import { SettingsManager } from '../../src/runtime/settings/index.js';
 import type { RuntimeReloadResult } from '../../src/runtime/composition/runtime-composition.js';
 import { createBuiltinLlmProviderUnit } from '../../src/builtins/providers/builtin/index.js';
 import { RuntimeDeadlineBudget, DEFAULT_RUNTIME_DEADLINE_POLICY, createSystemRuntimeDeadlineDriver } from '../../src/runtime/runtime-deadline.js';
+import { SessionPermissionRegistry } from '../../src/runtime/session/SessionPermissionRegistry.js';
 import { object, parseSection } from './client/src/client/settings.js';
 
 const CLIENT_FILE_PATH = fileURLToPath(
@@ -519,6 +520,7 @@ describe('WebSocketChannel', () => {
         createBuiltinProviderUnit: (config) => createBuiltinLlmProviderUnit(config, {
           createClient: () => ({ chat, chatStream: () => { throw new Error('Unexpected stream.'); } }),
         }),
+        applySandboxConfiguration: async () => ({ outcome: 'already-equal' as const }),
         applyLlmConfiguration: async (): Promise<RuntimeReloadResult> => {
           const common = { requestId: 'apply', change: { operation: 'configure-llm' as const, unitId: 'builtin-llm-provider' }, warnings: [] };
           if (rejectNext) {
@@ -1324,40 +1326,26 @@ describe('WebSocketChannel', () => {
 
       const runPermissionProtocolTest = async () => {
         const sessionId = '123e4567-e89b-42d3-a456-426614174000';
-        let changedHandler: ((state: {
-          sessionId: string;
-          mode: 'manual' | 'allow_all';
-          changedAt: number;
-          changedByClientId?: string;
-        }) => void) | undefined;
-        const unsubscribe = vi.fn();
+        let changedAt = 0;
+        const permissions = new SessionPermissionRegistry({ now: () => ++changedAt });
+        permissions.setSandboxEnabled(true);
         const createSession = vi.fn(async (input) => ({
           sessionId,
-          permission: {
-            sessionId,
-            mode: input?.permissionMode ?? 'manual',
-            changedAt: 1,
-            changedByClientId: input?.originClientId,
-          },
+          permission: permissions.initialize(sessionId, true, input?.permissionMode, input?.originClientId),
         }));
-        const getPermissionMode = vi.fn(() => ({
-          sessionId,
-          mode: 'allow_all' as const,
-          changedAt: 2,
-        }));
-        const setPermissionMode = vi.fn(({ mode, originClientId }) => ({
-          sessionId,
-          mode,
-          changedAt: 3,
-          changedByClientId: originClientId,
-        }));
+        const setPermissionMode = vi.fn(({ sessionId, mode, originClientId }) =>
+          permissions.set(sessionId, mode, true, originClientId));
+        const unsubscribe = vi.fn();
         const sessionCapability = sessionCapabilities({
           createSession,
-          getPermissionMode,
+          getPermissionMode: id => permissions.get(id, true),
           setPermissionMode,
           onPermissionModeChanged: (handler) => {
-            changedHandler = handler;
-            return unsubscribe;
+            const stop = permissions.onChange(handler);
+            return () => {
+              stop();
+              unsubscribe();
+            };
           },
         });
         channel = createChannel({ port: 0 });
@@ -1399,23 +1387,23 @@ describe('WebSocketChannel', () => {
           type: 'session_permission_mode_changed',
           sessionId,
           mode: 'allow_all',
-          changedAt: 2,
+          changedAt: 1,
         });
 
         client.send(JSON.stringify({
           type: 'set_session_permission_mode',
           sessionId,
-          mode: 'manual',
+          mode: 'smart',
         }));
         await expectMessage(client, {
           type: 'session_permission_mode_changed',
           sessionId,
-          mode: 'manual',
-          changedAt: 3,
+          mode: 'smart',
+          changedAt: 2,
         });
         expect(setPermissionMode).toHaveBeenCalledWith({
           sessionId,
-          mode: 'manual',
+          mode: 'smart',
           originClientId: 'permission-client',
         });
         expect(sessionAudience(channel, sessionId)).toEqual(['permission-client']);
@@ -1432,13 +1420,14 @@ describe('WebSocketChannel', () => {
           sessionId,
         });
 
-        changedHandler?.({ sessionId, mode: 'allow_all', changedAt: 4 });
-        await expectMessage(client, {
-          type: 'session_permission_mode_changed',
-          sessionId,
-          mode: 'allow_all',
-          changedAt: 4,
-        });
+        const updates: unknown[] = [];
+        client.on('message', raw => updates.push(JSON.parse(raw.toString('utf-8'))));
+        permissions.setSandboxEnabled(false);
+        permissions.setSandboxEnabled(true);
+        await vi.waitFor(() => expect(updates).toEqual([
+          { type: 'session_permission_mode_changed', sessionId, mode: 'manual', changedAt: 2 },
+          { type: 'session_permission_mode_changed', sessionId, mode: 'smart', changedAt: 2 },
+        ]));
 
         await channel.stop();
         expect(unsubscribe).toHaveBeenCalledTimes(1);

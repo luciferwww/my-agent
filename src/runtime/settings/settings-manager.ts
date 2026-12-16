@@ -33,12 +33,18 @@ interface SettingsManagerOptions {
   readonly document: AgentConfigDocument;
   readonly startupMemoryEnabled: boolean;
   readonly startupSandboxConfig?: SandboxConfig;
+  readonly getAppliedSandboxConfig?: () => SandboxConfig;
   readonly agentPolicies?: AgentPolicyState;
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly extensionMetadata?: Readonly<Pick<ExtensionAcquisitionResult, 'discovery' | 'diagnostics'>>;
   readonly getModelCatalog: () => Promise<ModelCatalogSnapshot>;
   readonly getProviderUnitId?: (providerId: string) => string | undefined;
   readonly applyLlmConfiguration: (configuration: LLMConfig) => Promise<RuntimeReloadResult>;
+  readonly applySandboxConfiguration: (configuration: SandboxConfig) => Promise<
+    | { readonly outcome: 'applied'; readonly warnings: readonly { readonly code: string; readonly message: string }[] }
+    | { readonly outcome: 'failed'; readonly error: unknown }
+    | { readonly outcome: 'already-equal' }
+  >;
   readonly snapshotAccess?: RuntimeSnapshotAccess;
   readonly createBuiltinProviderUnit?: typeof createBuiltinLlmProviderUnit;
   readonly deadlineDriver?: RuntimeDeadlineDriver;
@@ -63,6 +69,7 @@ export class SettingsManager implements SettingsCapability {
   private active?: { requestId: string; phase: string };
   private fileStateUnknown = false;
   private applicationState: SettingsApplicationState = 'current';
+  private sandboxApplicationState: SettingsApplicationState = 'current';
   private readonly environment: Readonly<Record<string, string | undefined>>;
   private readonly modelTests: ModelTestRunner;
   private readonly startupSandboxConfig: SandboxConfig;
@@ -174,10 +181,14 @@ export class SettingsManager implements SettingsCapability {
     const tests = await testConvergence;
     failed.push(...tests.failed);
     residuals.push(...tests.residuals);
-    if (!this.active && (this.applicationState !== 'current' || this.fileStateUnknown)) {
+    if (!this.active && (
+      this.applicationState !== 'current'
+      || this.sandboxApplicationState !== 'current'
+      || this.fileStateUnknown
+    )) {
       failed.push({
         resource: 'settings',
-        message: 'Saved LLM configuration and Runtime application are not confirmed consistent.',
+        message: 'Saved configuration and Runtime application are not confirmed consistent.',
       });
     }
     return { failed, residuals };
@@ -253,6 +264,38 @@ export class SettingsManager implements SettingsCapability {
     this.document = committed.document;
     this.fileStateUnknown = false;
     this.revisions.set(id, randomUUID());
+    if (sandboxSection) {
+      const configuration = resolveSandboxConfig(committed.document.agents?.sandbox);
+      this.sandboxApplicationState = 'not_applied';
+      if (this.closing) {
+        return this.rollbackSandbox(request, committed.previous, 'runtime_closing');
+      }
+      this.active = { requestId: request.requestId, phase: 'settings-applying' };
+      let application: Awaited<ReturnType<SettingsManagerOptions['applySandboxConfiguration']>>;
+      try {
+        application = await this.options.applySandboxConfiguration(configuration);
+      } catch (error) {
+        this.sandboxApplicationState = 'unknown';
+        log.error('Sandbox publication threw without a confirmed outcome; file rollback was not attempted', {
+          code: errorCode(error),
+        });
+        return settingsFailure(request, 'application_state_unknown', 'Configuration was saved, but Runtime publication could not be confirmed. No rollback was attempted.', {
+          section: this.section(id), fileState: 'saved', rollback: 'not_attempted', applicationState: 'unknown',
+        });
+      }
+      if (application.outcome === 'already-equal') {
+        this.sandboxApplicationState = 'current';
+        return success(request, { section: this.section(id), applicationOutcome: 'already-equal' });
+      }
+      if (application.outcome === 'applied') {
+        this.sandboxApplicationState = 'current';
+        return success(request, {
+          section: this.section(id), applicationOutcome: 'applied', warnings: application.warnings,
+        });
+      }
+      log.error('Sandbox candidate failed before publication', { code: errorCode(application.error) });
+      return this.rollbackSandbox(request, committed.previous, errorCode(application.error));
+    }
     if (id !== 'llm') return success(request, {
       section: this.section(id, catalog),
       ...(agentSection || executionSection ? {
@@ -316,6 +359,7 @@ export class SettingsManager implements SettingsCapability {
         section: this.section('llm'), fileState: 'saved', rollback: 'not_started', applicationFailure,
       });
     }
+
     this.active = { requestId: request.requestId, phase: 'settings-rollback' };
     try {
       this.document = await (this.options.restoreSection ?? restoreAgentConfigSection)(this.options.agentHome, previous);
@@ -341,6 +385,41 @@ export class SettingsManager implements SettingsCapability {
     }
     return settingsFailure(request, 'application_failed_rolled_back', 'Runtime application failed; the saved LLM section was restored.', {
       section: this.section('llm'), modelCatalog,
+      fileState: 'restored', rollback: 'completed', applicationFailure,
+    });
+  }
+
+  private async rollbackSandbox(
+    request: SettingsActionRequest,
+    previous: Awaited<ReturnType<typeof saveAgentConfigSection>>['previous'],
+    applicationFailure: string,
+  ): Promise<SettingsActionResult> {
+    if (this.budget && this.budget.remaining() <= 0) {
+      log.error('Sandbox rollback could not start before the shared shutdown deadline', { applicationFailure });
+      return settingsFailure(request, 'rollback_deadline_exhausted', 'Configuration was saved but not applied; the shutdown deadline prevented rollback.', {
+        section: this.section('agents:sandbox'), applicationOutcome: 'failed',
+        fileState: 'saved', rollback: 'not_started', applicationFailure,
+      });
+    }
+    this.active = { requestId: request.requestId, phase: 'settings-rollback' };
+    try {
+      this.document = await (this.options.restoreSection ?? restoreAgentConfigSection)(this.options.agentHome, previous);
+      this.fileStateUnknown = false;
+      this.sandboxApplicationState = 'current';
+      this.revisions.set('agents:sandbox', randomUUID());
+    } catch (error) {
+      this.fileStateUnknown = true;
+      log.error('Sandbox file rollback failed after candidate preparation failed', {
+        applicationFailure, rollbackFailure: errorCode(error),
+      });
+      return settingsFailure(request, 'rollback_failed', 'Runtime application failed and restoring the saved file also failed. The file state is unknown; later updates remain allowed.', {
+        sectionId: 'agents:sandbox', revision: this.revisions.get('agents:sandbox'),
+        applicationOutcome: 'failed', fileState: 'unknown', rollback: 'failed',
+        applicationFailure, rollbackFailure: 'file_restore_failed',
+      });
+    }
+    return settingsFailure(request, 'application_failed_rolled_back', 'Runtime application failed; the saved Sandbox section was restored.', {
+      section: this.section('agents:sandbox'), applicationOutcome: 'failed',
       fileState: 'restored', rollback: 'completed', applicationFailure,
     });
   }
@@ -376,7 +455,8 @@ export class SettingsManager implements SettingsCapability {
     if (id === 'agents:sandbox') {
       return buildSandboxSectionView({
         revision: this.revisions.get(id), document: this.document,
-        startupConfig: this.startupSandboxConfig,
+        appliedConfig: this.options.getAppliedSandboxConfig?.() ?? this.startupSandboxConfig,
+        applicationState: this.sandboxApplicationState,
       });
     }
     if (id === 'agents:memory') {

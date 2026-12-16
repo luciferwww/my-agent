@@ -327,7 +327,10 @@ async function save(draft: Draft) {
       throw new Error('Save returned no confirmed section. Reload before saving again.');
     }
     const warnings = output['warnings'];
-    finishFeedback(version, 'success', `${draft.section.name}: saved.${draft.section.agent || draft.section.skills ? ' Applied to subsequent Turns.' : ''}${Array.isArray(warnings) && warnings.length ? ' Runtime reported retirement warnings; check service logs.' : ''}`);
+    const warningNotice = Array.isArray(warnings) && warnings.length
+      ? draft.section.sandbox ? ' Runtime reported Sandbox warnings.' : ' Runtime reported retirement warnings; check service logs.'
+      : '';
+    finishFeedback(version, 'success', `${draft.section.name}: saved.${draft.section.agent || draft.section.skills ? ' Applied to subsequent Turns.' : ''}${warningNotice}`);
   } catch (failure) {
     finishFeedback(version, 'error', `${draft.section.name}: ${failure instanceof Error ? failure.message : 'Save outcome could not be confirmed.'}`);
   } finally { busy.value = false; }
@@ -535,7 +538,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
         <div v-for="draft in globalSettings" :key="draft.section.id" class="settings-list-row">
           <div class="settings-list-copy">
             <strong>{{ draft.section.name }}</strong>
-            <span>{{ draft.section.execution ? 'Global execution controls' : draft.section.sandbox ? 'Global Exec containment. Saved changes require a service restart.' : draft.section.id === 'agents:memory' ? 'Global Memory enablement. Saved changes require a service restart.' : draft.section.skills ? 'Default Skill selection for Root and Child Turns.' : 'Shared Tool deny list; does not grant approval.' }}</span>
+            <span>{{ draft.section.execution ? 'Global execution controls' : draft.section.sandbox ? 'Global Exec containment. Changes apply to new Root Turns without a restart.' : draft.section.id === 'agents:memory' ? 'Global Memory enablement. Saved changes require a service restart.' : draft.section.skills ? 'Default Skill selection for Root and Child Turns.' : 'Shared Tool deny list; does not grant approval.' }}</span>
             <div class="settings-markers">
               <span v-if="isDirty(draft)" class="settings-badge">Unsaved</span>
               <span v-if="draft.section.restartRequired" class="settings-badge">Restart required</span>
@@ -698,17 +701,17 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
             Network policy: {{ draft.section.sandbox.applied.enabled ? draft.section.sandbox.applied.network : 'not enforced while Sandbox is disabled' }}.</p>
           <label class="settings-checkbox"><input v-model="draft.enabled" type="checkbox"><span>Enable Sandbox</span></label>
           <SettingsSelect v-model="draft.sandbox.network" label="Network access" :options="sandboxNetworkOptions" />
-          <p v-if="!draft.enabled" class="settings-warning">With Sandbox disabled after restart, Exec runs directly on the host with normal account access. Saved network and path restrictions are not enforced.</p>
+          <p v-if="!draft.enabled" class="settings-warning">Turning Sandbox off makes Exec run directly on the host for new Root Turns and their Child Turns. Those commands use normal account access without Sandbox network or path restrictions.</p>
           <p v-if="draft.sandbox.network === 'outbound-and-loopback'" class="settings-warning" role="status">Host loopback lets commands and dependencies reach local services that may trust localhost. Access is bidirectional. Selecting and saving this mode explicitly authorizes it.</p>
-          <p v-if="draft.enabled && draft.section.sandbox.platform === 'linux' && draft.sandbox.network === 'outbound-and-loopback'" class="settings-warning" role="status">Linux MXC 1.1.0 does not support host-loopback access. This configuration can be saved, but enabling it will fail service startup rather than weaken isolation.</p>
-          <p v-if="draft.enabled && !['win32', 'linux'].includes(draft.section.sandbox.platform)" class="settings-warning" role="status">Sandbox execution is not supported on this Host platform. Enabling it will fail service startup.</p>
+          <p v-if="draft.enabled && draft.section.sandbox.platform === 'linux' && draft.sandbox.network === 'outbound-and-loopback'" class="settings-warning" role="status">Linux MXC 1.1.0 does not support host-loopback access. Saving this enabled configuration will fail without changing the applied Sandbox settings.</p>
+          <p v-if="draft.enabled && !['win32', 'linux'].includes(draft.section.sandbox.platform)" class="settings-warning" role="status">Sandbox execution is not supported on this Host platform. Saving an enabled configuration will fail without changing the applied Sandbox settings.</p>
           <p v-if="draft.section.sandbox.platform === 'linux' && draft.sandbox.network !== 'none'" class="settings-help">Linux outbound requires operator-provisioned private-network helpers and can reach private-network destinations. The Agent does not install helpers automatically.</p>
           <p class="settings-help">Use absolute paths from the Host filesystem, one per line. No globs or UNC paths. The working directory is not granted automatically.</p>
           <p class="settings-help">Read: read-only. Write: read and write. Deny: denied content access under the native policy rules.</p>
           <label>Read paths<textarea v-model="draft.sandbox.read" rows="4" spellcheck="false"></textarea></label>
           <label>Write paths<textarea v-model="draft.sandbox.write" rows="4" spellcheck="false"></textarea></label>
           <label>Deny paths<textarea v-model="draft.sandbox.deny" rows="4" spellcheck="false"></textarea></label>
-          <p class="settings-description">Saved changes require a service restart; running commands keep their original permissions. Saving validates configuration, not native Host capability.</p>
+          <p class="settings-description">Saving an enabled configuration checks Host capability before applying it. Successful changes apply to new Root Turns without a restart. Already admitted Root Turns and their Child Turns keep their current Sandbox settings.</p>
         </template>
         <template v-else-if="draft.section.execution">
           <label class="settings-checkbox">

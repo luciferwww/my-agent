@@ -2,7 +2,7 @@
 
 > Status: Current Authority
 > Authority: Current implemented builtin Tool behavior
-> Verified: 2026-09-18
+> Verified: 2026-12-15
 > Ownership: Builtin inventory and concrete filesystem, search, web, Exec, and Process behavior
 > Ownership key: builtin-tool-capabilities
 
@@ -126,10 +126,11 @@ An explicit timeout applies to every mode. Background and yield modes have no im
 
 ### Opt-in native sandbox
 
-Global startup-only `agents.sandbox` selects public MXC SDK 1.1.0 on supported
-Windows BaseContainer or Linux bubblewrap with Node 24.21+ in the Node 24 line. Off leaves host-direct
-execution unchanged. Startup awaits SDK validation before publication; unsupported
-enabled hosts/requests fail without fallback.
+Global `agents.sandbox` selects public MXC SDK 1.1.0 on supported Windows
+BaseContainer or Linux bubblewrap with Node 24.21+ in the Node 24 line. Off
+leaves host-direct execution unchanged. Startup and each enabled Settings
+update prepare and validate the native runner before publication; unsupported
+enabled hosts/requests fail without falling back to host-direct execution.
 
 A fixed Node entry inside the boundary prepares private HOME/appdata and
 private npm data before unchanged cmd execution, and points the command's
@@ -159,9 +160,9 @@ Session's `work/<sessionId>/files` as one additive write root for that launch:
 Runtime resolves it from Agent Home, rejects a link or reparse point on any
 component, and withholds it when it is absent or restricted, leaving the command
 on baseline policy. The directory is not recorded on disk and no handle is held.
-Delegated Turns do not receive it. Startup-only `network` is `none` (default), `outbound`, or
-`outbound-and-loopback`. General ingress stays denied; the third mode enables
-bidirectional host loopback with a startup risk warning on supported Windows
+Delegated Turns do not receive it. Global `network` is `none` (default),
+`outbound`, or `outbound-and-loopback`. General ingress stays denied; the third
+mode enables bidirectional host loopback with a Settings risk warning on supported Windows
 hosts. Linux rejects that mode and requires MXC's additional private-network
 helpers for outbound mode; missing capability fails instead of using host
 networking. Outbound can reach private-network destinations on Linux.

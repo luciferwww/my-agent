@@ -313,6 +313,7 @@ function classifyBoundary(sourcePath: string): Boundary | undefined {
     || sourcePath === 'src/runtime/composition/reload-coordinator.ts'
     || sourcePath === 'src/runtime/runtime-deadline.ts'
     || sourcePath === 'src/runtime/composition/runtime-builder.ts'
+    || sourcePath === 'src/runtime/composition/sandbox-runtime.ts'
     || sourcePath === 'src/runtime/composition/runtime-composition-manager.ts'
     || sourcePath === 'src/runtime/composition/runtime-composition.ts'
     || sourcePath === 'src/runtime/composition/runtime-lifecycle.ts'

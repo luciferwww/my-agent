@@ -9,7 +9,7 @@ import type {
 } from '../core/model-invocation/index.js';
 import type { ModelReference } from '../core/model-resolution/index.js';
 import type { BuiltinLlmProviderConfig } from '../builtins/providers/builtin/index.js';
-import type { FilesystemPlan, ResolveFilesystemPlan } from '../builtins/tools/environment/index.js';
+import type { CommandRunner, FilesystemPlan, ResolveFilesystemPlan, SandboxConfig } from '../builtins/tools/environment/index.js';
 import type { MemoryManager } from '../core/memory/MemoryManager.js';
 import type { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
 import type { SessionManager, SessionManagerOptions } from '../core/session/SessionManager.js';
@@ -25,6 +25,15 @@ import type {
 } from '../extension/acquisition/index.js';
 import type { LoadedRuntimeUnit } from './composition/runtime-unit.js';
 import type { RuntimeDeadlineDriver, RuntimeDeadlinePolicy } from './runtime-deadline.js';
+
+export interface SandboxRuntime {
+  readonly generation: number;
+  readonly config: SandboxConfig;
+  readonly filesystemPlan?: FilesystemPlan;
+  readonly commandRunner?: CommandRunner;
+  readonly dependencyReads?: readonly string[];
+  readonly execTempDirectory?: string;
+}
 
 export interface RuntimeResourceSet {
   readonly appConfig: AppConfig;
@@ -56,6 +65,7 @@ export interface RuntimeMemoryOptions {
 }
 
 export interface RuntimeBuiltinToolOptions {
+  readonly commandRunner?: CommandRunner;
   readonly filesystemPlan?: FilesystemPlan;
   readonly dependencyReads?: readonly string[];
   readonly resolveFilesystemPlan?: ResolveFilesystemPlan;
@@ -74,6 +84,12 @@ export interface RuntimeDependencies {
   createSystemPromptBuilder(): SystemPromptBuilder;
   createAgentRunner(config: AgentRunnerConfig): AgentRunner;
   readonly managedProcessLifecycle: ManagedProcessLifecycle;
+  createSandboxCommandRunner(
+    config: SandboxConfig,
+    agentHome: string,
+    dependencyReads: readonly string[] | undefined,
+    filesystemPlan: FilesystemPlan,
+  ): Promise<CommandRunner>;
   getBuiltinContributionUnits(
     options: RuntimeBuiltinToolOptions,
     memoryManager: MemoryManager | null,

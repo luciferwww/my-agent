@@ -427,7 +427,7 @@ export default {
                 <span class="model-picker-check" aria-hidden="true"><Check v-if="permissionMode === 'allow_all'" /></span>
                 <span class="model-picker-option-copy">
                   <span class="model-picker-option-name">Allow all for this Session</span>
-                  <span class="model-picker-option-id">Run every non-denied tool without asking</span>
+                  <span class="model-picker-option-id">Approve eligible requests in Sandbox-enabled Turns</span>
                 </span>
               </button>
             </div>
@@ -440,8 +440,8 @@ export default {
             Active: {{ permissionMode === 'allow_all' ? 'Allow all for this Session' : permissionMode === 'smart' ? 'Smart Exec approvals' : 'Manual permissions' }}
           </div>
           <p v-if="permissionMode === 'allow_all'" class="permission-warning">
-            Tools can run without asking and may change files or execute commands. This stays
-            active for the Session until you switch it off.
+            Tools can run without asking and may change files or execute commands within policy.
+            New Turns use Manual while Sandbox is off.
           </p>
           <p v-if="permissionMode === 'smart'" class="permission-warning">
             Uses finite rules and your current Model for Exec review. Requires the applied Sandbox.

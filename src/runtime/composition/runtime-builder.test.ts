@@ -282,6 +282,7 @@ function createHarness(options: {
       abortTurn: vi.fn(() => ({ aborted: false, dropped: 0 })),
       blockingTurnIds: vi.fn(() => []),
       abortGeneration: vi.fn(() => []),
+      onSandboxRuntimePublished: vi.fn(),
       channelBindingsForTurn,
       presentationRouteForEvent,
       shouldDeliverAgentEvent: vi.fn(() => true),

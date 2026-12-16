@@ -125,12 +125,14 @@ the declared mode effective again for new Turns. The declaration is still read l
 per authorization within a Turn; only the capability it is folded with is fixed for
 that Turn.
 
-Every effective change visible to clients is emitted, including a change caused by
-capability rather than by user action. A transition into allow_all supplies
-`session_allow_all` candidates for that Session's pending requests through the same
-path a user selection uses; each still finalizes after its required checks, so this
-is not immediate settlement. Invalid/unknown mode fails explicitly and preserves the
-previous declaration. Do not enable Sandbox, modify configuration or use Host-direct
+Every effective change visible to clients is emitted. A capability-driven
+change has no originating client and is delivered to every subscribed client,
+including the client that last selected the declared mode. A transition into
+allow_all supplies `session_allow_all` candidates only for that Session's pending
+requests whose active Root or Child Turn captured Sandbox enabled. Re-enabling
+Sandbox leaves requests from Sandbox-off Turns awaiting human approval. Each candidate still
+finalizes after its required checks. Invalid/unknown mode fails explicitly and
+preserves the previous declaration. Do not enable Sandbox, modify configuration or use Host-direct
 execution as a fallback. Sandbox-on is not extension/MCP isolation.
 
 Mode is process-local Runtime memory, not configuration, Transcript, Memory,
@@ -140,9 +142,8 @@ persists either. Retain default manual, mode across disconnect and Turns,
 restart/resume/fork/unarchive reset, and archive/delete cleanup.
 Read Root live mode per authorization, not once per Turn.
 Switching to Smart affects later authorization without consuming existing
-human pending entries. A legal Allow All transition supplies candidates only
-for that Session's pending approvals; finalize each after its required checks
-with `{ code: 'approved', source: 'session_allow_all' }`.
+human pending entries. Finalize eligible Allow All candidates after their
+required checks with `{ code: 'approved', source: 'session_allow_all' }`.
 Revocation does not retroactively stop operations already started.
 
 ## Final settlement

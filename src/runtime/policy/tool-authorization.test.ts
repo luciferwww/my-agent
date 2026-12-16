@@ -246,6 +246,33 @@ describe('execution-bound tool authorization', () => {
     expect(f.delivered).not.toHaveBeenCalled();
   });
 
+  it('keeps a Session Allow All candidate pending until authorization finalization', async () => {
+    const f = fixture();
+    f.evaluate.mockResolvedValue({ kind: 'requires_approval', isCurrent: () => true });
+    let startFinalization!: () => void;
+    let releaseFinalization!: () => void;
+    const finalizationStarted = new Promise<void>(resolve => { startFinalization = resolve; });
+    const release = new Promise<void>(resolve => { releaseFinalization = resolve; });
+    f.sessionManager.finalizeToolAuthorization.mockImplementationOnce(async (_session, _input, finalize) => {
+      startFinalization();
+      await release;
+      return finalize(f.record);
+    });
+
+    const pending = f.port.authorize(f.call, f.request, f.controller.signal);
+    await vi.waitFor(() => expect(f.manager.getPending()).toHaveLength(1));
+    expect(f.manager.authorizeSession(f.call.sessionId, turnId => turnId === f.call.turnId)).toBe(1);
+    await finalizationStarted;
+    expect(f.manager.getPending()).toHaveLength(1);
+    expect(f.results).toEqual([]);
+    expect(f.closed).not.toHaveBeenCalled();
+
+    releaseFinalization();
+    await expect(pending).resolves.toBeUndefined();
+    expect(f.results).toEqual([{ code: 'approved', source: 'session_allow_all' }]);
+    expect(f.closed).toHaveBeenCalledOnce();
+  });
+
   it('records timeout, not approval, when cancellation precedes finalization', async () => {
     const f = fixture();
     f.sessionManager.finalizeToolAuthorization.mockImplementationOnce(async (_session, _input, finalize) => {

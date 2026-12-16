@@ -12,29 +12,42 @@ import { resolveAgentExecutionConfig } from '../../platform/config/index.js';
 import { resolveSandboxConfig } from '../../builtins/tools/environment/index.js';
 
 describe('sandbox section projection', () => {
-  it('shows saved owner defaults and the actual startup policy without leaking other settings', () => {
-    const startupConfig = resolveSandboxConfig({ enabled: true, network: 'outbound', write: [process.cwd()] });
+  it('shows saved owner defaults and the applied policy without implying a restart is required', () => {
+    const appliedConfig = resolveSandboxConfig({ enabled: true, network: 'outbound', write: [process.cwd()] });
     const view = buildSandboxSectionView({
-      revision: 'sandbox-revision', startupConfig,
+      revision: 'sandbox-revision', appliedConfig,
       document: { llm: { builtin: { apiKey: 'sandbox-secret-sentinel' } } },
+      applicationState: 'current',
     });
     expect(view).toMatchObject({
       id: 'agents:sandbox', kind: 'sandbox', settings: resolveSandboxConfig(),
-      appliedSettings: startupConfig, restartRequired: true, applicationStatus: 'restart_required',
+      appliedSettings: appliedConfig, restartRequired: false, applicationStatus: 'not_applied',
     });
     expect(JSON.stringify(view)).not.toContain('sandbox-secret-sentinel');
-    expect(buildSandboxSectionView({ revision: 'same', startupConfig, document: { agents: { sandbox: startupConfig } } }))
-      .toMatchObject({ restartRequired: false, applicationStatus: 'current' });
+    expect(buildSandboxSectionView({
+      revision: 'same', appliedConfig, applicationState: 'current',
+      document: { agents: { sandbox: appliedConfig } },
+    })).toMatchObject({ restartRequired: false, applicationStatus: 'current' });
   });
 
-  it('marks path-only changes and clears the marker for equivalent explicit defaults', () => {
-    const startupConfig = resolveSandboxConfig();
+  it('reports unapplied path-only changes and clears the status for equivalent defaults', () => {
+    const appliedConfig = resolveSandboxConfig();
     expect(buildSandboxSectionView({
-      revision: 'paths', startupConfig, document: { agents: { sandbox: { read: [process.cwd()] } } },
-    }).restartRequired).toBe(true);
+      revision: 'paths', appliedConfig, applicationState: 'current',
+      document: { agents: { sandbox: { read: [process.cwd()] } } },
+    })).toMatchObject({ restartRequired: false, applicationStatus: 'not_applied' });
     expect(buildSandboxSectionView({
-      revision: 'defaults', startupConfig, document: { agents: { sandbox: startupConfig } },
-    }).restartRequired).toBe(false);
+      revision: 'defaults', appliedConfig, applicationState: 'current',
+      document: { agents: { sandbox: appliedConfig } },
+    })).toMatchObject({ restartRequired: false, applicationStatus: 'current' });
+  });
+
+  it('preserves an unknown publication outcome until confirmed by a later apply', () => {
+    const appliedConfig = resolveSandboxConfig();
+    expect(buildSandboxSectionView({
+      revision: 'unknown', appliedConfig, applicationState: 'unknown',
+      document: { agents: { sandbox: { enabled: true, network: 'outbound' } } },
+    })).toMatchObject({ restartRequired: false, applicationStatus: 'unknown' });
   });
 });
 

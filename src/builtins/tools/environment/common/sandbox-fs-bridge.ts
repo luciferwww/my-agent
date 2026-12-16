@@ -28,8 +28,9 @@ export interface SandboxFsStat {
   readonly size: number;
 }
 
+/** `undefined` preserves base access; an object replaces it, including `{}` for host-direct access. */
 export type ResolveFileAccess = (context: ToolExecutionContext) =>
-  Promise<{ policy: FilesystemPolicy; bridge: SandboxFsBridge } | undefined>;
+  Promise<{ policy?: FilesystemPolicy; bridge?: SandboxFsBridge } | undefined>;
 
 export interface SandboxFsBridge {
   resolve(

@@ -140,6 +140,8 @@ export interface RunCommandOptions {
   command: string;
   cwd: string;
   env: Record<string, string>;
+  /** Runtime turn identity for generation-aware routing; `signal` remains per-call cancellation. */
+  turnId?: string;
   timeoutMs?: number;
   detached?: boolean;
   signal?: AbortSignal;

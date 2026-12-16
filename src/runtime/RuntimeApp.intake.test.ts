@@ -1272,6 +1272,9 @@ async function buildApp(
         }) as unknown as AgentRunner,
     ...(options.sandboxFiles && !options.sandboxFiles.production
       ? {
+          createSandboxCommandRunner: async () => () => {
+            throw new Error('Intake test fixture does not run sandboxed commands.');
+          },
           getBuiltinContributionUnits: ({ agentHome, sandbox, filesystemPlan, resolveFilesystemPlan }) => [
             createEnvironmentContribution({
               agentHome, sandbox, filesystemPlan, resolveFilesystemPlan,

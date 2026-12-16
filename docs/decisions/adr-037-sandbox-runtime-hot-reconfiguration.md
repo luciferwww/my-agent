@@ -11,11 +11,11 @@
 >   [Configuration](../specifications/configuration.md). Implementation and
 >   validation remain with the Change; Delivery is not authorized by this
 >   acceptance.
-> - **Related Plan:** [Sandbox Runtime Hot Toggle](../changes/active/sandbox-runtime-hot-toggle/plan.md)
+> - **Related Plan:** [Sandbox Runtime Hot Toggle](../changes/archive/sandbox-runtime-hot-toggle/plan.md)
 > - **Specifications:** [Sandbox Execution](../specifications/sandbox-execution.md),
 >   [Runtime Composition](../specifications/runtime-composition.md),
 >   [Approval Lifecycle](../specifications/approval-lifecycle.md)
-> - **Evidence:** [Spike Results](../changes/active/sandbox-runtime-hot-toggle/spike-results.md)
+> - **Evidence:** [Spike Results](../changes/archive/sandbox-runtime-hot-toggle/spike-results.md)
 > - **Supersedes:** none; amends the startup-only Sandbox opt-in and the
 >   startup-only `network` amendment in [ADR-028](adr-028-mxc-windows-exec.md).
 >   It does not change the plan projection
@@ -88,7 +88,9 @@ Two constraints frame the decision:
    does not churn under the approval fingerprints, and emits published-fold changes.
    `allow_all` handling moves to the registry change stream so a capability-driven
    transition supplies the same `session_allow_all` candidates a user selection
-   supplies; each still finalizes after its required checks.
+   supplies, only for pending requests whose active Root or Child Turn captured
+   Sandbox enabled. Requests from Sandbox-off Turns still require human approval.
+   Each candidate still finalizes after its required checks.
 5. Enabling from a Sandbox-off start is in scope: the Environment unit resolves
    its policy and bridge per call, so a registration made while Sandbox was off
    can execute contained later without re-registration. The existing per-call

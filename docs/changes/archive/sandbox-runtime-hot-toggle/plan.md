@@ -1,11 +1,12 @@
 # Sandbox Runtime Hot Toggle
 
-> Status: Accepted; Architecture Slice, revision 2. [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) was accepted on 2026-12-14 and its four contract revisions are applied. The owner accepted this item plan on 2026-12-14, which authorizes Delivery; no Plan Item has started.
+> Status: Completed; Architecture Slice delivered, closed, and archived on 2026-12-16. [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) was accepted on 2026-12-14 and its four contract revisions are applied.
 > Type: Architecture Slice
 > Origin: [Sandbox Runtime Hot Toggle Spike](spike-results.md) (Completed 2026-12-14)
 > Owner: Project owner
-> Acceptance: Owner asked for this Slice plan and accepted revision 2 on 2026-12-14. Acceptance authorizes Delivery. Product code is deliberately untouched until the owner asks for a Plan Item to start, so every item remains `Not Started`.
+> Acceptance: The owner accepted revision 2 on 2026-12-14, authorizing Delivery; confirmed SHT-1 complete and approved SHT-2, then confirmed SHT-2 complete and approved SHT-3 on 2026-12-15. Owner approved closeout and archival on 2026-12-16, with the remaining evidence caveats recorded below.
 > Revision 2 (2026-12-14): independent review addressed. Each load-bearing claim now states how it is known, both High findings are closed with evidence rather than prose, and the items that remain unresolved are listed with the exact disposition instead of being folded into prose.
+> Revision 3 (2026-12-15): Owner approved passing `turnId` through the internal Exec runner options so composition can select the Sandbox generation captured by that Root or Child Turn; the per-tool-call abort signal remains unchanged.
 
 ## Evidence discipline
 
@@ -161,7 +162,7 @@ blocks.
 | Plan Items with acceptance criteria | SHT-1 to SHT-7 below |
 | Non-goals and boundaries | Above |
 | Accepted ADR | [ADR-037](../../../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md) - **Accepted** 2026-12-14 |
-| Plan acceptance | **Accepted** by the owner on 2026-12-14 (revision 2). Delivery is authorized; no Plan Item has started |
+| Plan acceptance | **Accepted** by the owner on 2026-12-14 (revision 2). Delivery is authorized |
 | Applied Specification revisions | Applied on 2026-12-14 in [Sandbox Execution](../../../specifications/sandbox-execution.md), [Runtime Composition](../../../specifications/runtime-composition.md), [Approval Lifecycle](../../../specifications/approval-lifecycle.md) and [Configuration](../../../specifications/configuration.md); [the draft](spec-revisions.md) is retained as the provenance record |
 | Current Architecture and specification updates | `docs/architecture/configuration.md`, `docs/architecture/builtin-tools.md`, `docs/architecture/runtime.md`, `docs/specifications/configuration.md` |
 | Module ownership and dependency direction | Runtime composition owns publication; Settings owns save/rollback; Builtins Environment keeps owning the leaf validator, plan and runner construction |
@@ -173,13 +174,13 @@ blocks.
 
 | Item | State | Gate |
 | --- | --- | --- |
-| SHT-1: Publish the `SandboxRuntime` generation and capture it per Root Turn | Not Started | Foundation. No behavior change while nothing reconfigures it. |
-| SHT-2: Convert every consumer in the read-point table | Not Started | Correctness of the switch. |
-| SHT-3: Make the Environment unit read its view per call | Not Started | Only needed for an enable from a Sandbox-off start; see [D-2]. |
-| SHT-4: Apply `agents:sandbox` saves without a restart | Not Started | Delivery of the owner-visible outcome. |
-| SHT-5: Derive the effective mode from the published generation | Not Started | Correctness of the mode prerequisite; replaces the earlier revert-and-sweep design. |
-| SHT-6: Replace the restart marker with applied status in Settings | Not Started | Honest client reporting. |
-| SHT-7: Validate on both Hosts without a restart | Not Started | Acceptance evidence. |
+| SHT-1: Publish the `SandboxRuntime` generation and capture it per Root Turn | Completed (2026-12-15) | Foundation. No behavior change while nothing reconfigures it. |
+| SHT-2: Convert every consumer in the read-point table | Completed (2026-12-15) | Correctness of the switch. |
+| SHT-3: Make the Environment unit read its view per call | Completed (2026-12-16) | Only needed for an enable from a Sandbox-off start; see [D-2]. |
+| SHT-4: Apply `agents:sandbox` saves without a restart | Completed (2026-12-16) | Delivery of the owner-visible outcome. |
+| SHT-5: Derive the effective mode from the published generation | Completed (2026-12-16) | Correctness of the mode prerequisite; replaces the earlier revert-and-sweep design. |
+| SHT-6: Replace the restart marker with applied status in Settings | Completed (2026-12-16) | Honest client reporting. |
+| SHT-7: Validate on both Hosts without a restart | Completed (2026-12-16) | Dual-Host native Runtime acceptance and Current Architecture updates recorded below. |
 
 ### SHT-1: Publish the `SandboxRuntime` generation
 
@@ -192,6 +193,14 @@ Acceptance: no observable behavior change; the existing Sandbox suites pass
 unchanged; one focused test shows a published replacement reaching the next Root
 Turn.
 
+Evidence (2026-12-15, Windows, Node 24.22.3): generation 0 is assembled before
+Builtin registration. A focused Root Turn test publishes generation 1 after
+admission but before prompt construction: the admitted Turn omits the new Exec
+temp grant and the next Root Turn reports it. Runtime and Sandbox unit tests
+passed (171 passed, 10 skipped), as did native MXC integration (10 passed,
+5 skipped) and TypeScript checking. Settings publication and the remaining
+consumer conversions are not part of SHT-1.
+
 ### SHT-2: Convert every consumer
 
 Convert sites 3 to 12 of the read-point table to the captured generation. Site 7
@@ -202,6 +211,15 @@ Acceptance: a table-driven test per converted site proving it observes the
 captured generation; one test proving a published switch is invisible to an
 admitted Turn and visible to the next; one test proving a Child Turn spawned by an
 admitted Turn keeps the parent generation.
+
+Evidence (2026-12-15, Windows, Node 24.22.3): Root Turn prompts, authorization
+constraints, Session-file access and permission-mode prerequisites use the
+captured or published generation at their respective boundaries. Child
+authorization and filesystem checks retain the parent's capture after a later
+publication; Settings compares its Sandbox section against the current applied
+configuration. Focused Runtime, intake, composition, authorization, subagent and
+Settings suites passed (223 passed); TypeScript checking and `git diff --check`
+passed. SHT-3's per-call Environment access resolution remains unchanged.
 
 ### SHT-3: Make access resolution generation-aware
 
@@ -215,15 +233,17 @@ read-image-tool.ts:49, file-search-tool.ts:54, grep-search-tool.ts:83]`.
 What that seam cannot express is "the current generation has no policy": the
 defaulting form `const { policy = basePolicy, bridge = baseBridge } = ...` puts the
 registration-time values back whenever the resolution has nothing to say. Three
-changes, none of them a signature change:
+changes, with no Tool factory signature change:
 
 - `contribution.ts:40` always supplies `resolveAccess` instead of only when a plan
   existed at registration.
 - Each of the eight Tools distinguishes "no per-call override" from "the current
   generation has no policy" at that one line, about three lines each.
-- `exec` needs no Tool change: `CommandRunner` is a plain function type
-  `[V: exec-types.ts:173]`, so a delegating closure over the current generation,
-  falling back to host-direct, is enough.
+- `exec` forwards `ToolExecutionContext.turnId` through an optional internal
+  `RunCommandOptions.turnId`; composition uses that identity to select the
+  captured Root/Child runner, while `signal` remains the per-call cancellation
+signal. A supplied `turnId` without an active turn is an explicit error;
+standalone calls without a `turnId` keep the registration-time runner.
 
 A facade over the frozen policy and bridge is rejected because the Tools branch on
 presence, not on content `[V: same sites]`.
@@ -232,6 +252,18 @@ Acceptance: a unit registered while Sandbox was off executes contained after a
 publish and host-direct again after a disable, with no re-registration; a unit
 registered while contained loses containment on disable; the host-direct path does
 no policy or bridge work; the existing Tool suites pass unchanged.
+
+Implementation (Completed): Environment resolution is available when
+registration starts without a plan; `null` explicitly removes the policy and
+bridge, while `undefined` retains registration-time access. Invalid or
+mismatched Turn identity now fails explicitly instead of falling back to
+registration-time access. Exec forwards `turnId` through both foreground and
+managed runner calls, and composition selects the captured Root/Child generation
+while preserving per-call cancellation. Focused contribution (7), Exec Tool
+(15), RuntimeApp routing/fail-closed (4), and Child orchestration (19) tests
+passed; `npx tsc --noEmit` and `git diff --check` passed.
+Broader Environment and RuntimeApp runs encountered MXC-dependent tests blocked
+by this environment's Node version gate (Node 24.21 or later required).
 
 ### SHT-4: Apply `agents:sandbox` saves without a restart
 
@@ -261,6 +293,16 @@ failure with file rollback, uncertain throw without rollback, and concurrent
 saves; a result that distinguishes applied, failed and already-equal; no path that
 degrades to host-direct execution after a failed enable.
 
+Implementation (Completed): Sandbox saves now prepare the candidate from its
+validated saved configuration, recomputing dependency and eligible host `PATH`
+reads and preparing the shared Exec directory, plan and runner before switching
+the published runtime. Known preparation failures restore the prior file;
+uncertain thrown publication outcomes retain the saved file and report unknown
+application state. Equal configurations avoid publication, and host-loopback
+configurations return a warning. Focused Settings (35), RuntimeApp integration
+(1) and Agent policy Settings (12) tests passed, as did TypeScript checking and
+`git diff --check`.
+
 ### SHT-5: Fold the declared mode with the generation in effect
 
 `SessionPermissionRegistry` keeps the declared mode and folds it with a capability
@@ -278,8 +320,9 @@ change can visit every live Session. Five mechanisms, no revert and no sweep:
 - Move `allow_all` handling to the registry change stream: today it is inline in
   `setSessionPermissionMode` `[V: RuntimeApp.ts:409-441]`, so a capability-driven
   transition into `allow_all` would otherwise arrive without the
-  `authorizeSession()` call. The call supplies `session_allow_all` candidates;
-  each still finalizes after its required checks
+  `authorizeSession()` call. The call supplies `session_allow_all` candidates
+  only for pending requests whose active Root or Child Turn captured Sandbox
+  enabled; each still finalizes after its required checks
   `[V: docs/specifications/approval-lifecycle.md:124-132,
   TurnInteractionManager.ts:135-143]`.
 - Make `smart-approval.ts:78` consistent by construction: it must receive a mode
@@ -296,8 +339,16 @@ Acceptance: declared `smart` then disable reads `manual` for a new Turn and in t
 emitted state, while an already admitted Turn keeps folding to `smart`; enable
 restores `smart` for new Turns and emits once; an explicit `manual` while disabled
 stays `manual` after an enable; `get` returns the same object while nothing
-changes; `allow_all` arriving through an enable supplies candidates for pending
-requests; no state is written on disable.
+changes; `allow_all` arriving through an enable leaves Sandbox-off Root and
+Child requests awaiting human approval, while the next Sandbox-on Turn uses
+the restored mode; no state is written on disable.
+
+Evidence (focused local validation): RuntimeApp Sandbox-generation and permission
+folding tests passed (2); SessionPermissionRegistry, RuntimeBuilder and tool
+authorization tests passed (42); TypeScript checking and `git diff --check`
+passed. The initial focused run did not execute the native Exec case, which
+requires Node 24.21 or later. See SHT-7 for native acceptance and the review
+follow-up for the pending-approval regression.
 
 ### SHT-6: Replace the restart marker with applied status
 
@@ -306,15 +357,24 @@ generation instead of the startup baseline `[V: runtime-builder.ts:437,
 section-views.ts:29-34]`, and reports the apply outcome through the existing
 `applicationState` and `fileState`/`rollback` vocabulary.
 
-No client change is expected: the panel renders `restartRequired` and any
+No client protocol change is needed: the panel renders `restartRequired` and any
 `applicationStatus !== 'current'` generically and already handles a
-`rollback_failed` result `[V: SettingsPanel.vue:90,317-320,481,608-609]`. SHT-6
-therefore verifies the client rather than extending it, and `agents:memory` and
+`rollback_failed` result `[V: SettingsPanel.vue:90,317-320,481,608-609]`.
+The Sandbox editor and Allow All help describe the Turn boundary and distinguish
+save-time capability failures from restart requirements. `agents:memory` and
 Extension sections keep their restart semantics.
 
 Acceptance: section-view tests for applied, failed and reverted states; one client
 test proving a Sandbox save no longer shows a restart badge while the other
 sections still do.
+
+Evidence (focused local validation): Settings section projection and manager tests
+passed (69), as did the SettingsPanel tests (28), TypeScript checking and
+`git diff --check`. Sandbox save responses now report `current` after apply,
+`not_applied` when the saved and applied configurations differ, and `unknown`
+when publication cannot be confirmed; Sandbox never reports a restart
+requirement. The client test confirms an applied Sandbox save has no restart
+badge, while the existing Memory test still confirms restart-required behavior.
 
 ### SHT-7: Validate on both Hosts without a restart
 
@@ -332,6 +392,69 @@ sections still do.
 
 Acceptance: recorded results in this Change plus Current Architecture updates for
 `builtin-tools`, `configuration` and `runtime`.
+
+#### SHT-7 results (2026-12-15)
+
+- Node 24.22.3 acceptance passed on Windows MXC BaseContainer and Ubuntu WSL2
+  bubblewrap 0.6.1. The focused Runtime test drives Root Turns through the
+  public Channel message path and verifies host-direct writes before and after
+  Sandbox publication, an allowed write, a denied write, and a usable native
+  runner after twenty enable/disable cycles. Windows: 1 passed; WSL: 1 passed.
+- An injected candidate-runner preparation failure returned
+  `application_failed_rolled_back`, restored the previous Sandbox config, and
+  left host-direct execution working. This validates the failure/rollback path
+  on each native-capable Host; it does not claim to emulate an unsupported OS.
+- Focused SHT-1 through SHT-6 regression selections passed: 97 Runtime and
+  related cases, 69 Settings cases, 28 Settings-panel cases, and the existing
+  targeted type check. Native MXC integration also passed: Windows 10 passed,
+  5 skipped; WSL 14 passed, 1 skipped.
+- The twenty-cycle memory diagnostic forced V8 GC after each enable/disable
+  pair. Post-GC heap drift was about 0.4 MB on Windows and 0.3 MB on WSL; RSS
+  drift was about 0.9 MB and 1.5 MB respectively, including the final command.
+  Node active-resource counts stayed at four entries (three `PipeWrap` plus one
+  transient `CloseReq`/`FSReqPromise`). No monotonic active-resource growth or
+  material retained-heap growth was observed. This is not an OS handle-count
+  measurement and does not prove the absence of all native leaks.
+- Updated [Builtin Tools](../../../architecture/builtin-tools.md),
+  [Configuration](../../../architecture/configuration.md), and
+  [Runtime](../../../architecture/runtime.md) with the verified applied-state
+  and Turn-capture behavior. The owner confirmed the manual permission-mode
+  browser retest passed on 2026-12-16 and approved closeout and archival.
+
+#### Review follow-up (2026-12-16)
+
+- Child authorization now uses the captured generation's base filesystem plan,
+  matching Child file tools. It does not inherit the Root Session's private
+  `files/` grant. The focused Runtime regression failed before the fix and
+  passed afterward: Root retains its grant, Child is denied that path, and
+  Child can still use an explicitly writable workspace.
+- On Windows with Node 24.22.3, the focused Runtime and authorization selection
+  passed (18 cases), including the existing three-level workspace handoff.
+  `tsc --noEmit` and `git diff --check` passed. No full-suite or WSL rerun was
+  performed for this follow-up.
+- Allow All candidates now use the pending request's active Turn to check the
+  captured Sandbox capability. The amended Runtime regression performs real
+  `write_file` calls: neither a Sandbox-off Root nor its Child writes when
+  Sandbox is re-enabled, both write after explicit user approval, and a new
+  Sandbox-on Turn uses the restored Allow All mode without a prompt. The Windows
+  Node 24.22.3 focused selection passed (29 cases), as did `tsc --noEmit` and
+  `git diff --check`. The exact pending-approval regression also passed on WSL
+  with Node 24.22.3 and bubblewrap 0.6.1 (1 selected, 89 skipped). No full-suite
+  rerun was performed for this follow-up.
+- After the scoped follow-up fixes, root and WebSocket workspace TypeScript
+  checks, `npm run lint`, `git diff --check`, and FT-01/FT-13 architecture tests
+  passed (4 tests). The WebSocket workspace suite passed (347 tests). Root
+  `npm run test:all` reported 2,294 passed and 17 skipped, with four Vue client
+  suites failing because the default root config does not load the Vue plugin;
+  those suites passed under the WebSocket workspace's Vue-enabled config. No
+  other test failures or timeouts remained. Full-suite status is therefore not
+  clean under `test:all`.
+- Fixed permission notifications that reused the last declaration's client ID,
+  which skipped that browser during Sandbox publication. The WebSocket
+  regression received neither update before the fix and received `manual` on
+  disable and `smart` on re-enable afterward, without polling. Seven focused
+  tests and root and WebSocket TypeScript checks passed. The owner confirmed the
+  manual browser retest passed on 2026-12-16.
 
 ## Owner decisions
 
@@ -417,3 +540,21 @@ Acceptance: recorded results in this Change plus Current Architecture updates fo
   [ADR-036](../../../decisions/adr-036-exec-session-files-write.md) - the plan,
   temporary directory, PATH derivation and Session grant rules this reuses
   unchanged.
+
+## Closeout (2026-12-16)
+
+The owner approved closeout and archival after final review. SHT-1 through SHT-7
+are completed. The Windows and WSL acceptance, focused regressions, permission
+notification fix, and manual browser retest are recorded above.
+
+Known evidence limits retained at closeout:
+
+- Root `npm run test:all` reported four Vue client suites that could not resolve
+  `.vue` files because the root Vitest configuration does not load the Vue
+  plugin. Those client suites passed under the WebSocket workspace's Vue-enabled
+  configuration (347 tests); this closeout did not change the root test setup or
+  rerun the full suite.
+- Q2b remains partly open: the one-off first-activation cost was measured within
+  the save request budget, but its SDK-load versus container/image-setup
+  components were not isolated. Q4's reconfiguration cost under load also
+  remains unmeasured; the owner accepted same-reference reconfiguration.

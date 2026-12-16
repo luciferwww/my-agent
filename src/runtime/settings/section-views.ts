@@ -24,14 +24,17 @@ export type SettingsApplicationState = 'current' | 'not_applied' | 'unknown';
 export function buildSandboxSectionView(input: {
   readonly revision: string | undefined;
   readonly document: AgentConfigDocument;
-  readonly startupConfig: SandboxConfig;
+  readonly appliedConfig: SandboxConfig;
+  readonly applicationState: SettingsApplicationState;
 }) {
   const settings = resolveSandboxConfig(input.document.agents?.sandbox);
-  const restartRequired = !isDeepStrictEqual(settings, input.startupConfig);
+  const applicationStatus = input.applicationState === 'unknown'
+    ? 'unknown'
+    : isDeepStrictEqual(settings, input.appliedConfig) ? 'current' : 'not_applied';
   return {
     id: 'agents:sandbox', kind: 'sandbox', name: 'Execution Sandbox', revision: input.revision,
-    settings, appliedSettings: input.startupConfig, platform: process.platform, restartRequired,
-    applicationStatus: restartRequired ? 'restart_required' : 'current',
+    settings, appliedSettings: input.appliedConfig, platform: process.platform,
+    restartRequired: false, applicationStatus,
     form: { credentials: {} },
   };
 }

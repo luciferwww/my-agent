@@ -212,6 +212,7 @@ export class RuntimeApp {
     private readonly snapshotAccess: RuntimeSnapshotAccess,
     readonly settings: RuntimeApplicationKernelInput['settings'],
     captureAgentState: RuntimeApplicationKernelInput['captureAgentState'],
+    private readonly captureSandboxRuntime: RuntimeApplicationKernelInput['captureSandboxRuntime'],
     activeParentTurns: Map<string, ActiveParentTurn>,
     routeContextByTurn: Map<string, MessageRouteContext>,
     onEvent?: RuntimeAppOptions['onEvent'],
@@ -221,6 +222,13 @@ export class RuntimeApp {
     this.routeContextByTurn = routeContextByTurn;
     this.onEvent = onEvent;
     this.turnInteractionManager = new TurnInteractionManager(interactionLog);
+    this.sessionPermissions.setSandboxEnabled(this.captureSandboxRuntime().config.enabled);
+    this.sessionPermissions.onChange((state) => {
+      if (state.mode === 'allow_all') {
+        this.turnInteractionManager.authorizeSession(state.sessionId, turnId =>
+          this.activeParentTurns.get(turnId)?.sandboxRuntime.config.enabled === true);
+      }
+    });
     this.sessionCoordinator = new SessionCoordinator({
       sessionManager: resources.sessionManager,
       pendingSessions: new PendingSessionRegistry({
@@ -242,6 +250,7 @@ export class RuntimeApp {
       input.snapshotAccess,
       input.settings,
       input.captureAgentState,
+      input.captureSandboxRuntime,
       input.activeParentTurns,
       input.routeContextByTurn,
       input.onEvent,
@@ -269,6 +278,7 @@ export class RuntimeApp {
         return false;
       },
       abortGeneration: (generation) => app.abortGeneration(generation),
+      onSandboxRuntimePublished: (sandboxEnabled) => app.onSandboxRuntimePublished(sandboxEnabled),
       channelBindingsForTurn: (turnId) => app.channelBindingsForTurn(turnId),
       presentationRouteForEvent: (event) => 'sessionId' in event && event.sessionId !== undefined
         ? app.resources.sessionManager.getSubagentPresentationRoute(event.sessionId)
@@ -290,6 +300,7 @@ export class RuntimeApp {
     const { sessionId } = await this.sessionCoordinator.createSession();
     const permission = this.sessionPermissions.initialize(
       sessionId,
+      this.captureSandboxRuntime().config.enabled,
       input?.permissionMode ?? 'manual',
       input?.originClientId,
     );
@@ -320,7 +331,7 @@ export class RuntimeApp {
 
   async unarchiveSession(sessionId: string): Promise<SessionEntry> {
     const entry = await this.sessionCoordinator.unarchiveSession(sessionId);
-    this.sessionPermissions.initialize(sessionId);
+    this.sessionPermissions.initialize(sessionId, this.captureSandboxRuntime().config.enabled);
     return entry;
   }
 
@@ -335,13 +346,13 @@ export class RuntimeApp {
   async forkSession(sessionId: string, entryId?: string): Promise<SessionEntry> {
     this.assertAcceptsIntake();
     const entry = await this.sessionCoordinator.forkSession(sessionId, entryId);
-    this.sessionPermissions.initialize(entry.sessionId);
+    this.sessionPermissions.initialize(entry.sessionId, this.captureSandboxRuntime().config.enabled);
     return entry;
   }
 
   getSessionPermissionMode(sessionId: string): SessionPermissionState {
     this.sessionCoordinator.assertLiveSession(sessionId);
-    return this.sessionPermissions.get(sessionId);
+    return this.sessionPermissions.get(sessionId, this.captureSandboxRuntime().config.enabled);
   }
 
   setSessionPermissionMode(input: {
@@ -351,27 +362,36 @@ export class RuntimeApp {
   }): SessionPermissionState {
     this.sessionCoordinator.assertLiveSession(input.sessionId);
     this.assertSessionPermissionModeAvailable(input.mode);
-    const previous = this.sessionPermissions.get(input.sessionId);
-    const state = this.sessionPermissions.set(
+    return this.sessionPermissions.set(
       input.sessionId,
       input.mode,
+      this.captureSandboxRuntime().config.enabled,
       input.originClientId,
     );
-    if (previous.mode !== 'allow_all' && state.mode === 'allow_all') {
-      this.turnInteractionManager.authorizeSession(input.sessionId);
-    }
-    return state;
   }
 
   onSessionPermissionModeChanged(
     handler: (state: SessionPermissionState) => void,
   ): () => void {
-    return this.sessionPermissions.onChange(handler);
+    return this.sessionPermissions.onChange((state) => {
+      try {
+        handler(state);
+      } catch (error) {
+        log.warn('Session permission listener failed', {
+          sessionId: state.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    });
+  }
+
+  private onSandboxRuntimePublished(sandboxEnabled: boolean): void {
+    this.sessionPermissions.setSandboxEnabled(sandboxEnabled);
   }
 
   private assertSessionPermissionModeAvailable(mode: unknown): asserts mode is SessionPermissionMode {
     assertSessionPermissionMode(mode);
-    if (mode !== 'manual' && !this.resources.appConfig.agents.sandbox?.enabled) {
+    if (mode !== 'manual' && !this.captureSandboxRuntime().config.enabled) {
       throw new TypeError('Smart and Allow All require the applied Sandbox to be enabled.');
     }
   }
@@ -379,7 +399,9 @@ export class RuntimeApp {
   private resetSessionPermissionMode(sessionId: string): void {
     const existing = this.sessionPermissions.peek(sessionId);
     if (existing?.mode === 'allow_all') {
-      this.sessionPermissions.set(sessionId, 'manual');
+      this.sessionPermissions.set(
+        sessionId, 'manual', this.captureSandboxRuntime().config.enabled,
+      );
     }
     this.sessionPermissions.delete(sessionId);
   }
@@ -1392,10 +1414,12 @@ export class RuntimeApp {
   ): Promise<RunTurnResult> {
     const agentState = this.captureAgentState();
     const snapshot = generationPin.snapshot;
-    const sandboxEnabled = this.resources.appConfig.agents.sandbox?.enabled === true;
+    const sandboxRuntime = this.captureSandboxRuntime();
+    const sandboxEnabled = sandboxRuntime.config.enabled;
+    const baseFilesystemPlan = sandboxRuntime.filesystemPlan;
     const supportsSessionFiles = process.platform === 'win32' || process.platform === 'linux';
     const sessionFilesPlan = sandboxEnabled && supportsSessionFiles
-      ? this.resources.filesystemPlan
+      ? baseFilesystemPlan
       : undefined;
     // Defensive stale cleanup for unexpected paths that bypassed normal finally cleanup.
     const stale = this.activeAborts.get(params.sessionId);
@@ -1468,13 +1492,13 @@ export class RuntimeApp {
       let hostTempDirectory: string | undefined;
       if (params.promptMode !== 'none' && visibleToolDefinitions.length > 0) {
         const directory = resolve(tmpdir());
-        const policy = createFilesystemPolicy(this.resources.filesystemPlan);
+        const policy = createFilesystemPolicy(baseFilesystemPlan);
         if (!sandboxEnabled || await policy?.canWrite(directory)) hostTempDirectory = directory;
       }
       // The plan is the only authority for the shared exec directory; report it only when authored.
       const execTempDirectory = params.promptMode !== 'none'
         && visibleToolDefinitions.some(({ name }) => name === 'exec')
-        ? execTempGrantRoot(this.resources.filesystemPlan)
+        ? execTempGrantRoot(baseFilesystemPlan)
         : undefined;
       const systemPrompt = this.resources.systemPromptBuilder.build(
         buildSystemPromptParams({
@@ -1503,9 +1527,8 @@ export class RuntimeApp {
         params.maxLlmCalls ?? agentState.agents.maxLlmCallsPerTurn;
       const approvalCapability = this.getApprovalCapability(params.turnId, params.sessionId);
       const userAuthorization = createRootUserAuthorization(params.message);
-      const getPermissionState = () => this.sessionPermissions.get(params.sessionId);
+      const getPermissionState = () => this.sessionPermissions.get(params.sessionId, sandboxEnabled);
       const canRequestToolApproval = () => this.canRequestToolApproval(params.turnId);
-      const baseFilesystemPlan = this.resources.filesystemPlan;
       const filesDirectory = sessionFilesPlan ? sessionFilesDirectory : undefined;
       const resolveFilesystemPlan = baseFilesystemPlan && (async () => {
         controller.signal.throwIfAborted();
@@ -1520,6 +1543,7 @@ export class RuntimeApp {
         turnId: params.turnId,
         rootTurnId: params.turnId,
         signal: controller.signal,
+        sandboxRuntime,
         skills: agentState.rootSkills,
         resolveFilesystemPlan,
         effectiveReference,
@@ -1531,14 +1555,14 @@ export class RuntimeApp {
         appendUserAuthorization: userAuthorization.append,
         canRequestToolApproval,
         getSessionPermissionMode: () =>
-          this.sessionPermissions.get(params.sessionId).mode,
+          this.sessionPermissions.get(params.sessionId, sandboxEnabled).mode,
         registerChild: () => this.registerChild(params.turnId, tree),
       });
       this.activeParentTurns.set(params.turnId, parentRecord);
       const evaluator = createToolAuthorizationEvaluator({
         model: resolvedModel, policy: agentState.rootToolPolicy, agentHome: this.resources.agentHome,
         sandboxEnabled,
-        resourceConstraints: this.resources.appConfig.agents.sandbox,
+        resourceConstraints: sandboxRuntime.config,
         sessionManager: this.resources.sessionManager, currentTask: params.message, child: false,
         getMode: getPermissionState, getUserAuthorization: userAuthorization.get,
       });
@@ -1565,7 +1589,7 @@ export class RuntimeApp {
         toolAuthorization,
         canRequestToolApproval,
         getSessionPermissionMode: () =>
-          this.sessionPermissions.get(params.sessionId).mode,
+          this.sessionPermissions.get(params.sessionId, sandboxEnabled).mode,
         approvalCapability,
         maxLlmCalls: effectiveMaxLlmCalls,
         ...(agentState.agents.steeringEnabled

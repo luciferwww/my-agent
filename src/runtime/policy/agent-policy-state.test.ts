@@ -63,6 +63,7 @@ describe('applied Agent policies', () => {
       startupMemoryEnabled: snapshot.application.agents.memory.enabled,
       getModelCatalog: async () => ({ generation: 1, defaultSelection: { state: 'unset' }, providers: [] }),
       applyLlmConfiguration: async () => { throw new Error('Agent saves must not reload Providers.'); },
+      applySandboxConfiguration: async () => ({ outcome: 'already-equal' }),
       saveSection,
     });
     const load = () => manager.execute({ requestId: 'load', action: 'load', input: {} });

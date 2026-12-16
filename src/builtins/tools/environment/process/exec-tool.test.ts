@@ -7,6 +7,7 @@ import type { CommandRunner } from './exec-types.js';
 import { createExecTool } from './exec-tool.js';
 import { processTool } from './process-tool.js';
 import { processRegistry } from './process-registry.js';
+import { runCommand } from './run-command.js';
 import { TEST_TOOL_CONTEXT } from '../../../../core/tools/test-utils.js';
 
 const execTool = createExecTool(process.cwd());
@@ -185,12 +186,14 @@ describe('execTool', () => {
   });
 
   it('returns a runId when background=true', async () => {
-    const result = await execTool.execute({
+    const runner: CommandRunner = vi.fn(runCommand);
+    const result = await createExecTool(process.cwd(), runner).execute({
       command: 'node -e "setTimeout(() => console.log(\'done\'), 150)"',
       background: true,
     }, TEST_TOOL_CONTEXT);
 
     expect(result.outcome).toBe('success');
+    expect(runner).toHaveBeenCalledWith(expect.objectContaining({ turnId: TEST_TOOL_CONTEXT.turnId }));
     const runId = extractRunId(result.content);
     const status = await processTool.execute({ action: 'status', runId }, TEST_TOOL_CONTEXT);
     expect(status.content).toContain(`runId: ${runId}`);

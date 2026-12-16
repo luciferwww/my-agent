@@ -5,8 +5,8 @@ describe('SessionPermissionRegistry', () => {
   it('initializes a Session to Manual and returns stable state', () => {
     const registry = new SessionPermissionRegistry({ now: () => 10 });
 
-    const first = registry.get('session-1');
-    const second = registry.get('session-1');
+    const first = registry.get('session-1', false);
+    const second = registry.get('session-1', false);
 
     expect(first).toEqual({
       sessionId: 'session-1',
@@ -19,12 +19,13 @@ describe('SessionPermissionRegistry', () => {
   it('stores Allow All in memory and notifies listeners once per change', () => {
     let now = 10;
     const registry = new SessionPermissionRegistry({ now: () => now });
+    registry.setSandboxEnabled(true);
     const listener = vi.fn();
     registry.onChange(listener);
-    registry.initialize('session-1');
+    registry.initialize('session-1', true);
     now = 20;
 
-    const state = registry.set('session-1', 'allow_all', 'client-1');
+    const state = registry.set('session-1', 'allow_all', true, 'client-1');
 
     expect(state).toEqual({
       sessionId: 'session-1',
@@ -32,14 +33,50 @@ describe('SessionPermissionRegistry', () => {
       changedAt: 20,
       changedByClientId: 'client-1',
     });
-    expect(registry.set('session-1', 'allow_all', 'client-2')).toBe(state);
+    expect(registry.set('session-1', 'allow_all', true, 'client-2')).toBe(state);
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('folds stored declarations by explicit capability and emits only published changes', () => {
+    let now = 10;
+    const registry = new SessionPermissionRegistry({ now: () => now });
+    registry.setSandboxEnabled(true);
+    const changes = vi.fn();
+    registry.onChange(changes);
+    const declared = registry.initialize('session-1', true, 'smart', 'client-1');
+
+    registry.setSandboxEnabled(false);
+
+    const manual = registry.get('session-1', false);
+    expect(manual).toMatchObject({ sessionId: 'session-1', mode: 'manual', changedByClientId: 'client-1' });
+    expect(registry.get('session-1', false)).toBe(manual);
+    expect(registry.get('session-1', true)).toBe(declared);
+    expect(registry.peek('session-1')).toBe(declared);
+    expect([...registry.entries()]).toEqual([['session-1', declared]]);
+    expect(changes.mock.calls.map(([state]) => state.mode)).toEqual(['smart', 'manual']);
+
+    registry.setSandboxEnabled(true);
+    expect(changes.mock.calls.map(([state]) => state.mode)).toEqual(['smart', 'manual', 'smart']);
+    expect(registry.get('session-1', true)).toBe(declared);
+  });
+
+  it('keeps an explicit Manual declaration after capability returns', () => {
+    const registry = new SessionPermissionRegistry({ now: () => 10 });
+    registry.setSandboxEnabled(true);
+    registry.initialize('session-1', true, 'smart');
+    registry.setSandboxEnabled(false);
+
+    const manual = registry.set('session-1', 'manual', false);
+    expect(manual.mode).toBe('manual');
+    registry.setSandboxEnabled(true);
+    expect(registry.get('session-1', true)).toBe(manual);
   });
 
   it('removes Session state without affecting other Sessions', () => {
     const registry = new SessionPermissionRegistry({ now: () => 10 });
-    registry.set('session-1', 'allow_all');
-    const other = registry.set('session-2', 'allow_all');
+    registry.setSandboxEnabled(true);
+    registry.set('session-1', 'allow_all', true);
+    const other = registry.set('session-2', 'allow_all', true);
 
     registry.delete('session-1');
 

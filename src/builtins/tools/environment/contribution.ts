@@ -35,10 +35,11 @@ export function createEnvironmentContribution(
   const policy = createFilesystemPolicy(plan);
   const bridge = plan && policy ? createSandboxFsBridge(plan, policy) : undefined;
   const resolveFilesystemPlan = options.resolveFilesystemPlan;
-  const resolveAccess: ResolveFileAccess | undefined = plan && resolveFilesystemPlan
+  const resolveAccess: ResolveFileAccess | undefined = resolveFilesystemPlan
     ? async context => {
       const effective = await resolveFilesystemPlan(context);
-      if (!effective) return undefined;
+      if (effective === undefined) return undefined;
+      if (effective === null) return {};
       const scopedPolicy = createFilesystemPolicy(effective)!;
       return { policy: scopedPolicy, bridge: createSandboxFsBridge(effective, scopedPolicy) };
     } : undefined;

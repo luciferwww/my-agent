@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   ChannelOperationError,
   ChannelCompletionObserver,
@@ -39,10 +40,12 @@ import type {
   RuntimeDependencies,
   RuntimeLifecycleState,
   RuntimeResourceSet,
+  SandboxRuntime,
   RuntimeShutdownReport,
 } from '../types.js';
 import { RuntimeLifecycleLedger } from './runtime-lifecycle.js';
 import { RuntimeCompositionManager } from './runtime-composition-manager.js';
+import { SandboxRuntimeState } from './sandbox-runtime.js';
 import { RuntimeReloadBlockedError } from './reload-coordinator.js';
 import { SettingsManager, settingsFailure } from '../settings/index.js';
 import { AgentPolicyState, type AppliedAgentState } from '../policy/agent-policy-state.js';
@@ -73,6 +76,8 @@ import {
   resolveExecTempDirectory,
   resolveSandboxConfig,
   processRegistry,
+  runCommand,
+  type SandboxConfig,
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
 import { getToolTurnAuthority } from '../../core/tools/execution.js';
@@ -102,6 +107,7 @@ export interface RuntimeApplicationKernel {
   blockingTurnIds(generation: number): readonly string[];
   hasActiveExecutionTree(sessionId: string): boolean;
   abortGeneration(generation: number): readonly string[];
+  onSandboxRuntimePublished(sandboxEnabled: boolean): void;
   channelBindingsForTurn(turnId: string): readonly ChannelRuntimeBinding[] | undefined;
   presentationRouteForEvent(event: AgentEvent): ChannelEventRouting | undefined;
   shouldDeliverAgentEvent(event: AgentEvent): boolean;
@@ -113,6 +119,7 @@ export interface RuntimeApplicationKernelInput {
   readonly resources: RuntimeResourceSet;
   readonly state: RuntimeLifecycleState;
   readonly captureAgentState: () => AppliedAgentState;
+  readonly captureSandboxRuntime: () => SandboxRuntime;
   readonly activeParentTurns: Map<string, ActiveParentTurn>;
   readonly routeContextByTurn: Map<string, MessageRouteContext>;
   readonly onEvent?: RuntimeAppOptions['onEvent'];
@@ -369,17 +376,71 @@ export async function buildRuntimeHandle(
     const execTempDirectory = sandbox.enabled
       ? await ensureExecTempDirectory(await resolveExecTempDirectory())
       : undefined;
-    const resources = {
-      ...bootstrap.resources,
-      filesystemPlan: createFilesystemPlan(sandbox, dependencyReads, hostPathReads, execTempDirectory),
+    const filesystemPlan = createFilesystemPlan(sandbox, dependencyReads, hostPathReads, execTempDirectory);
+    if (sandbox.enabled && !filesystemPlan) throw new Error('Enabled Sandbox requires a filesystem plan.');
+    const commandRunner = filesystemPlan
+      ? await bootstrap.dependencies.createSandboxCommandRunner(sandbox, options.agentHome, dependencyReads, filesystemPlan)
+      : undefined;
+    const sandboxState = new SandboxRuntimeState({
+      config: sandbox, filesystemPlan, commandRunner, dependencyReads, execTempDirectory,
+    });
+    const applySandboxConfiguration = async (configuration: SandboxConfig) => {
+      if (isDeepStrictEqual(sandboxState.capture().config, configuration)) {
+        return { outcome: 'already-equal' as const };
+      }
+      let candidate: Omit<SandboxRuntime, 'generation'>;
+      try {
+        const [candidateDependencyReads, candidateHostPathReads] = await Promise.all([
+          configuration.enabled ? getSandboxDependencyReads() : undefined,
+          getHostPathReads(process.env.PATH, options.agentHome, configuration),
+        ]);
+        const candidateExecTempDirectory = configuration.enabled
+          ? await ensureExecTempDirectory(await resolveExecTempDirectory())
+          : undefined;
+        const candidateFilesystemPlan = createFilesystemPlan(
+          configuration, candidateDependencyReads, candidateHostPathReads, candidateExecTempDirectory,
+        );
+        if (configuration.enabled && !candidateFilesystemPlan) {
+          throw new Error('Enabled Sandbox requires a filesystem plan.');
+        }
+        const candidateCommandRunner = candidateFilesystemPlan
+          ? await bootstrap.dependencies.createSandboxCommandRunner(
+            configuration, options.agentHome, candidateDependencyReads, candidateFilesystemPlan,
+          )
+          : undefined;
+        candidate = {
+          config: configuration,
+          filesystemPlan: candidateFilesystemPlan,
+          commandRunner: candidateCommandRunner,
+          dependencyReads: candidateDependencyReads,
+          execTempDirectory: candidateExecTempDirectory,
+        };
+      } catch (error) {
+        return { outcome: 'failed' as const, error };
+      }
+      const activeKernel = kernel;
+      if (!activeKernel) {
+        return { outcome: 'failed' as const, error: new Error('Runtime Application kernel is not ready.') };
+      }
+      sandboxState.publish(candidate);
+      activeKernel.onSandboxRuntimePublished(configuration.enabled);
+      return {
+        outcome: 'applied' as const,
+        warnings: configuration.enabled && configuration.network === 'outbound-and-loopback'
+          ? [{
+            code: 'sandbox_host_loopback',
+            message: 'Sandbox host-loopback access is bidirectional; commands and dependencies can reach local services that may trust localhost.',
+          }]
+          : [],
+      };
     };
+    const resources = { ...bootstrap.resources, filesystemPlan };
     let agentPolicies!: AgentPolicyState;
     const assembly = await assembleLoadedRuntimeUnits({
       options,
       acquiredUnits: bootstrap.acquiredUnits,
       resources,
-      sandbox,
-      dependencyReads,
+      sandboxRuntime: sandboxState.capture(),
       dependencies: bootstrap.dependencies,
       activeParentTurns,
       routeContextByTurn,
@@ -421,6 +482,7 @@ export async function buildRuntimeHandle(
         document: editingDocument,
         startupMemoryEnabled: bootstrap.resources.appConfig.agents.memory.enabled,
         startupSandboxConfig: bootstrap.resources.appConfig.agents.sandbox,
+        getAppliedSandboxConfig: () => sandboxState.capture().config,
         agentPolicies,
         environment: startupContext.environment,
         extensionMetadata: bootstrap.extensionMetadata,
@@ -433,6 +495,7 @@ export async function buildRuntimeHandle(
           return kernel.application.getModelCatalog();
         },
         applyLlmConfiguration: (configuration) => compositionManager!.applyLlmConfiguration(configuration),
+        applySandboxConfiguration,
       });
     }
     kernel = createApplication({
@@ -440,6 +503,7 @@ export async function buildRuntimeHandle(
       resources,
       state: bootstrap.state,
       captureAgentState: () => agentPolicies.capture(),
+      captureSandboxRuntime: () => sandboxState.capture(),
       activeParentTurns,
       routeContextByTurn,
       onEvent: options.onEvent,
@@ -786,8 +850,7 @@ async function assembleLoadedRuntimeUnits(params: {
   readonly options: RuntimeAppOptions;
   readonly acquiredUnits: readonly LoadedRuntimeUnit[];
   readonly resources: RuntimeResourceSet;
-  readonly sandbox: ReturnType<typeof resolveSandboxConfig>;
-  readonly dependencyReads?: readonly string[];
+  readonly sandboxRuntime: SandboxRuntime;
   readonly dependencies: RuntimeDependencies;
   readonly activeParentTurns: Map<string, ActiveParentTurn>;
   readonly routeContextByTurn: Map<string, MessageRouteContext>;
@@ -796,25 +859,40 @@ async function assembleLoadedRuntimeUnits(params: {
 }): Promise<readonly LoadedRuntimeUnit[]> {
   const { options, resources, dependencies } = params;
   const builtinProviderConfig = resources.appConfig.llm.builtin;
-  const filesystemPlan = resources.filesystemPlan;
+  const { config: sandbox, filesystemPlan, commandRunner, dependencyReads } = params.sandboxRuntime;
+  const commandRunnerForTurn: NonNullable<RuntimeBuiltinToolOptions['commandRunner']> = (runOptions) => {
+    if (!runOptions.turnId) return (commandRunner ?? runCommand)(runOptions);
+    const turn = params.activeParentTurns.get(runOptions.turnId);
+    if (!turn) throw new Error('Exec command has no active Root or Child Turn.');
+    if (!turn.sandboxRuntime.config.enabled) return runCommand(runOptions);
+    const capturedRunner = turn.sandboxRuntime.commandRunner;
+    if (!capturedRunner) throw new Error('Enabled Sandbox requires a command runner.');
+    return capturedRunner(runOptions);
+  };
   const toolOptions: RuntimeBuiltinToolOptions = {
     agentHome: options.agentHome,
     webFetchEnabled: true,
     execEnabled: true,
     processEnabled: true,
-    sandbox: params.sandbox,
+    sandbox,
     filesystemPlan,
-    dependencyReads: params.dependencyReads,
+    commandRunner: commandRunnerForTurn,
+    dependencyReads,
     ...((process.platform === 'win32' || process.platform === 'linux')
-      && filesystemPlan
       ? {
           async resolveFilesystemPlan(context) {
             context.signal.throwIfAborted();
             const turn = params.activeParentTurns.get(context.turnId);
-            if (!turn || turn.depth !== 0 || context.subagentDepth !== 0
-              || turn.sessionId !== context.sessionId || turn.signal !== getToolTurnAuthority(context)) return undefined;
-            const effective = await turn.resolveFilesystemPlan?.();
+            if (!turn || turn.depth !== context.subagentDepth
+              || turn.sessionId !== context.sessionId || turn.signal !== getToolTurnAuthority(context)) {
+              throw new Error('Sandbox filesystem access requires a valid active Turn.');
+            }
+            if (!turn.sandboxRuntime.config.enabled) return null;
+            const effective = turn.depth === 0
+              ? (await turn.resolveFilesystemPlan?.()) ?? turn.sandboxRuntime.filesystemPlan
+              : turn.sandboxRuntime.filesystemPlan;
             context.signal.throwIfAborted();
+            if (!effective) throw new Error('Enabled Sandbox requires a filesystem plan.');
             return effective === filesystemPlan ? undefined : effective;
           },
         }
@@ -860,8 +938,8 @@ async function assembleLoadedRuntimeUnits(params: {
       }
       const evaluator = createToolAuthorizationEvaluator({
         model, policy: execution.toolPolicy, agentHome: resources.agentHome,
-        sandboxEnabled: resources.appConfig.agents.sandbox?.enabled === true,
-        resourceConstraints: resources.appConfig.agents.sandbox,
+        sandboxEnabled: parent.sandboxRuntime.config.enabled,
+        resourceConstraints: parent.sandboxRuntime.config,
         sessionManager: resources.sessionManager, currentTask: execution.message, child: true,
         getMode: parent.getPermissionState,
         getUserAuthorization: () => parent.getUserAuthorization?.(),
@@ -870,7 +948,7 @@ async function assembleLoadedRuntimeUnits(params: {
         evaluator, approval: parent.approvalCapability,
         canRequestApproval: () => parent.canRequestToolApproval?.() ?? true,
         sessionManager: resources.sessionManager,
-        resolveFilesystemPlan: async () => resources.filesystemPlan,
+        resolveFilesystemPlan: async () => parent.sandboxRuntime.filesystemPlan,
       });
     },
     onEvent: params.onAgentEvent,
@@ -923,21 +1001,20 @@ function createRuntimeDependencies(
       return new AgentRunner(config);
     },
     managedProcessLifecycle: processRegistry,
-    async getBuiltinContributionUnits(options, memoryManager) {
-      const { dependencyReads, filesystemPlan } = options;
-      const commandRunner = options.sandbox?.enabled
-        ? await createMxcCommandRunner(options.sandbox, options.agentHome, undefined, dependencyReads, filesystemPlan)
-        : undefined;
+    createSandboxCommandRunner(config, agentHome, dependencyReads, filesystemPlan) {
+      return createMxcCommandRunner(config, agentHome, undefined, dependencyReads, filesystemPlan);
+    },
+    getBuiltinContributionUnits(options, memoryManager) {
       return Object.freeze([
         createEnvironmentContribution({
           agentHome: options.agentHome,
           webFetchEnabled: options.webFetchEnabled ?? true,
           execEnabled: options.execEnabled ?? true,
           processEnabled: options.processEnabled ?? true,
-          commandRunner,
+          commandRunner: options.commandRunner,
           sandbox: options.sandbox,
-          filesystemPlan,
-          dependencyReads,
+          filesystemPlan: options.filesystemPlan,
+          dependencyReads: options.dependencyReads,
           resolveFilesystemPlan: options.resolveFilesystemPlan,
         }),
         ...(memoryManager ? [createMemoryToolsContribution(memoryManager)] : []),

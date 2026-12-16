@@ -191,7 +191,7 @@ a separate link to the owning Extension's single shared configuration draft.
 Extensions has its own list/detail view, including disabled discovered Extensions;
 those detail pages contain only enablement and configuration, not model actions.
 Agents separates Global settings from Agent list. Global settings has independent
-Execution policy, Memory, Default Tool permissions and Skills
+Execution policy, Sandbox, Memory, Default Tool permissions and Skills
 editors. Execution views preserve sparse overrides and show module defaults and
 resolved saved values, including no count limit when omitted.
 Agent list shows discovered definitions and unmatched saved overrides. Named controls
@@ -203,6 +203,9 @@ enablement and global execution saves apply to new Turns without restart;
 execution feedback is ordinary saved confirmation, without a running-policy
 duplicate or redundant subsequent-Turn notice. Manual MD changes require
 restart. Navigation preserves independent dirty drafts.
+The [Sandbox editor](sandbox-execution.md) shows the applied state and explains
+that a successful save applies to new Root Turns without a service restart.
+Admitted Root Turns and their Child Turns keep their captured Sandbox settings.
 Memory is global and exposes only the existing enabled checkbox. Its independent
 `agents:memory` save requires restart and does not change current Tool availability.
 Help explains local-model downloads when files are missing and `HF_ENDPOINT`

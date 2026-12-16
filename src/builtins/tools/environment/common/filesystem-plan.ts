@@ -26,7 +26,8 @@ export interface FilesystemPlan {
   readonly denied: readonly string[];
 }
 
-export type ResolveFilesystemPlan = (context: ToolExecutionContext) => Promise<FilesystemPlan | undefined>;
+/** `null` disables access; `undefined` preserves the registration-time access. */
+export type ResolveFilesystemPlan = (context: ToolExecutionContext) => Promise<FilesystemPlan | null | undefined>;
 
 interface MutableGrant {
   readonly root: string;

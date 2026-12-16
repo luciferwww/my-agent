@@ -72,7 +72,9 @@ export function createReadFileTool(
     },
     execute: async (params, context) => {
       try {
-        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
+        const access = await resolveAccess?.(context);
+        const policy = access === undefined ? basePolicy : access.policy;
+        const bridge = access === undefined ? baseBridge : access.bridge;
         const target = resolveEnvironmentPath(params.path, agentHome);
         await policy?.assert(target.resolvedPath, 'read');
         const startLine = normalizePositiveInteger(params.startLine, 'startLine');

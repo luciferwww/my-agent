@@ -8,11 +8,15 @@ import type { ProviderProjectionEntry } from '../core/model-resolution/index.js'
 import { finalizeRegistrySnapshot } from './composition/registry-builder.js';
 import type { SubagentProfile } from '../core/subagent/types.js';
 import type { SubagentExecutionRequest } from '../core/subagent/SubagentExecutor.js';
+import type { ToolAuthorizationPort } from '../core/tools/authorization.js';
+import { resolveSandboxConfig } from '../builtins/tools/environment/process/sandbox/config.js';
+import type { SandboxRuntime } from './types.js';
 import {
   createSubagentDelegationPort,
   resolveActiveExchangeDirectory,
   SubagentDelegationRejected,
   type ActiveParentTurn,
+  type CreateSubagentDelegationPortParams,
 } from './subagent-orchestration.js';
 
 const invocationPorts: Record<string, ModelInvocationPort> = {
@@ -68,6 +72,8 @@ function setup(options: {
   endPresentationError?: Error;
   terminalDelivery?: Promise<void>;
   abortDuringPrepare?: boolean;
+  sandboxRuntime?: SandboxRuntime;
+  createToolAuthorization?: CreateSubagentDelegationPortParams['createToolAuthorization'];
 } = {}) {
   const controller = new AbortController();
   const executionController = new AbortController();
@@ -84,6 +90,10 @@ function setup(options: {
   const releaseChild = vi.fn();
   const registerChild = vi.fn(() => releaseChild);
   const approvalCapability = { request: vi.fn(), complete: vi.fn() };
+  const sandboxRuntime = options.sandboxRuntime ?? Object.freeze({
+    generation: 0,
+    config: resolveSandboxConfig(),
+  });
   const parent: ActiveParentTurn = {
     requestId: 'request-parent',
     sessionId: '5cb8b687-f263-4355-9d09-7749064e3318',
@@ -91,6 +101,7 @@ function setup(options: {
     turnId: 'parent-turn',
     rootTurnId: 'parent-turn',
     signal: controller.signal,
+    sandboxRuntime,
     skills: ['parent-only'],
     effectiveReference: { providerId: 'parent', modelId: 'parent-model' },
     contextFiles: [],
@@ -180,6 +191,7 @@ function setup(options: {
     } as never,
     captureExecutionPolicy,
     executor: { prepare, execute } as never,
+    createToolAuthorization: options.createToolAuthorization,
     onEvent: (event) => {
       lifecycleOperations.push(event.type);
       events.push(event);
@@ -296,7 +308,27 @@ describe('Runtime Subagent delegation', () => {
   });
 
   it('registers a resolved Child as a recursive Parent with inherited root supervision', async () => {
-    const subject = setup();
+    const sandboxRuntime: SandboxRuntime = Object.freeze({
+      generation: 7,
+      config: resolveSandboxConfig({ enabled: true, write: [process.cwd()] }),
+    });
+    const authorizationParents: ActiveParentTurn[] = [];
+    const subject = setup({
+      sandboxRuntime,
+      createToolAuthorization: (_execution, _model, parent) => {
+        authorizationParents.push(parent);
+        const authorization: ToolAuthorizationPort = {
+          evaluate: async () => ({
+            kind: 'allow', authorization: { source: 'user' }, isCurrent: () => true,
+          }),
+          getReviewerUsage: () => ({
+            calls: 0, unknownUsageCalls: 0, usage: { inputTokens: 0, outputTokens: 0 },
+          }),
+          authorize: async () => {},
+        };
+        return authorization;
+      },
+    });
     const home = 'agent-home';
     const exchange = join(home, 'work', subject.parent.sessionId, 'files', 'exchange');
     const resolveExchange = (execution: Pick<ActiveParentTurn, 'sessionId' | 'turnId'>) =>
@@ -320,8 +352,9 @@ describe('Runtime Subagent delegation', () => {
       expect(child).toMatchObject({
         sessionId: prepared.sessionId, depth: 1, signal: subject.request.signal,
         effectiveReference: resolvedModel.identity, registrySnapshot: subject.parent.registrySnapshot,
-        approvalCapability: subject.parent.approvalCapability,
+        approvalCapability: subject.parent.approvalCapability, sandboxRuntime,
       });
+      expect(child?.sandboxRuntime).toBe(subject.parent.sandboxRuntime);
       expect(child?.contextFiles).toBe(prepared.contextFiles);
       expect(resolveExchange(prepared)).toBe(exchange);
       const execute = subject.execute.getMockImplementation()!;
@@ -343,6 +376,8 @@ describe('Runtime Subagent delegation', () => {
     });
     await expect(subject.port.delegate(subject.request)).resolves.toMatchObject({ outcome: 'ok' });
     expect(grandchildExchanges).toEqual([exchange]);
+    expect(authorizationParents).toHaveLength(2);
+    expect(authorizationParents.every(parent => parent.sandboxRuntime === sandboxRuntime)).toBe(true);
     expect(resolveExchange(subject.execute.mock.calls[0]![0])).toBeUndefined();
     expect(resolveExchange(subject.execute.mock.calls[1]![0])).toBeUndefined();
     expect(subject.registerChild).toHaveBeenCalledTimes(2);

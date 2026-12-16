@@ -159,6 +159,58 @@ describe('Environment Runtime Contribution', () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
+  it('resolves Sandbox filesystem access per call when registered while disabled', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'environment-dynamic-off-'));
+    const sandboxRoot = join(root, 'sandbox');
+    const sandboxFile = join(sandboxRoot, 'inside.txt');
+    const hostFile = join(root, 'outside.txt');
+    try {
+      await mkdir(sandboxRoot);
+      await writeFile(sandboxFile, 'SANDBOX');
+      await writeFile(hostFile, 'HOST');
+      const enabled = resolveSandboxConfig({ enabled: true, read: [sandboxRoot] });
+      let currentPlan: ReturnType<typeof createFilesystemPlan> | null = null;
+      const tools = toolProjection({
+        agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+        sandbox: resolveSandboxConfig({ enabled: false }),
+        resolveFilesystemPlan: async () => currentPlan,
+      });
+      const read = tools.resolve('read_file')!;
+      expect((await read.execute({ path: hostFile }, TEST_TOOL_CONTEXT)).content).toContain('HOST');
+
+      currentPlan = createFilesystemPlan(enabled);
+      expect((await read.execute({ path: sandboxFile }, TEST_TOOL_CONTEXT)).content).toContain('SANDBOX');
+      expect((await read.execute({ path: hostFile }, TEST_TOOL_CONTEXT)).outcome).toBe('failed');
+
+      currentPlan = null;
+      expect((await read.execute({ path: hostFile }, TEST_TOOL_CONTEXT)).content).toContain('HOST');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it('does not reuse registration-time policy or bridge after Sandbox is disabled', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'environment-dynamic-on-'));
+    const sandboxRoot = join(root, 'sandbox');
+    const hostFile = join(root, 'outside.txt');
+    try {
+      await mkdir(sandboxRoot);
+      await writeFile(hostFile, 'HOST');
+      const sandbox = resolveSandboxConfig({ enabled: true, read: [sandboxRoot] });
+      const initialPlan = createFilesystemPlan(sandbox);
+      if (!initialPlan) throw new Error('Enabled Sandbox requires a filesystem plan.');
+      let currentPlan: ReturnType<typeof createFilesystemPlan> | null = initialPlan;
+      const tools = toolProjection({
+        agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+        sandbox, filesystemPlan: initialPlan,
+        resolveFilesystemPlan: async () => currentPlan,
+      });
+      const read = tools.resolve('read_file')!;
+      expect((await read.execute({ path: hostFile }, TEST_TOOL_CONTEXT)).outcome).toBe('failed');
+
+      currentPlan = null;
+      expect((await read.execute({ path: hostFile }, TEST_TOOL_CONTEXT)).content).toContain('HOST');
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
   it('stages every Environment Tool through the portable schema profile', () => {
     const candidate = resolveStagedRegistryCandidate({
       providers: [],

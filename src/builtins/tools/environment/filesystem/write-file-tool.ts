@@ -41,7 +41,9 @@ export function createWriteFileTool(
     },
     execute: async (params, context) => {
       try {
-        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
+        const access = await resolveAccess?.(context);
+        const policy = access === undefined ? basePolicy : access.policy;
+        const bridge = access === undefined ? baseBridge : access.bridge;
         if (typeof params.content !== 'string') {
           return {
             content: 'Invalid input for tool "write_file": "content" must be a string',

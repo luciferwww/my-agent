@@ -86,20 +86,22 @@ describe('TurnInteractionManager approval lifecycle', () => {
     expect(closed).toHaveBeenCalledExactlyOnceWith(request, expect.objectContaining({ code: 'execution_timeout' }));
   });
 
-  it('proposes Allow All only for the selected Session and permits a stale candidate to be reassessed', async () => {
+  it('proposes Allow All only for eligible Turns in the selected Session and permits reassessment', async () => {
     const manager = new TurnInteractionManager(testLog);
     const controller = new AbortController();
     manager.onRequest(() => ({ status: 'accepted' }));
     const first = requestApproval(manager, controller.signal);
+    const ineligible = requestApproval(manager, controller.signal, { turnId: 'turn-ineligible' });
     const other = requestApproval(manager, controller.signal, { sessionId: 'other' });
-    const [request] = manager.getPending('main');
-    expect(manager.authorizeSession('main')).toBe(1);
+    const [request, ineligibleRequest] = manager.getPending('main');
+    expect(manager.authorizeSession('main', turnId => turnId === request.turnId)).toBe(1);
     await expect(first).resolves.toEqual({ code: 'approved', source: 'session_allow_all' });
-    expect(manager.getPending()).toHaveLength(2);
+    expect(manager.isAwaitingDecision(ineligibleRequest.id)).toBe(true);
     const next = manager.request({ request, signal: controller.signal });
     manager.resolve(request.id, 'deny');
     await expect(next).resolves.toMatchObject({ code: 'user_denied' });
     manager.close();
+    await expect(ineligible).resolves.toMatchObject({ code: 'aborted' });
     await expect(other).resolves.toMatchObject({ code: 'aborted' });
   });
 

@@ -11,15 +11,16 @@ describe('Settings client', () => {
     resolvedSettings: { steeringEnabled: false, maxSubagentDepth: 1 },
   };
 
-  it('parses separate saved/startup Sandbox settings and serializes path lists without changing path spellings', () => {
+  it('parses separate saved and applied Sandbox settings and serializes path lists without changing path spellings', () => {
     const settings = { enabled: false, network: 'none', read: [], write: [], deny: [] };
     const sandbox = {
-      id: 'agents:sandbox', kind: 'sandbox', revision: 'sandbox-revision', restartRequired: true,
+      id: 'agents:sandbox', kind: 'sandbox', revision: 'sandbox-revision',
+      restartRequired: false, applicationStatus: 'not_applied',
       settings, appliedSettings: { ...settings, enabled: true, network: 'outbound' },
       platform: 'linux', form: { credentials: {} },
     };
     expect(parseSection(sandbox)).toMatchObject({
-      settings, sandbox: { applied: sandbox.appliedSettings, platform: 'linux' },
+      settings, applicationStatus: 'not_applied', sandbox: { applied: sandbox.appliedSettings, platform: 'linux' },
     });
     expect(sandboxPolicySettings({
       enabled: true, network: 'outbound', read: 'C:\\read only\r\n\n/data',

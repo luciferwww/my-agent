@@ -80,7 +80,9 @@ export function createGrepSearchTool(
     },
     execute: async (params, context) => {
       try {
-        const { policy = basePolicy, bridge = baseBridge } = await resolveAccess?.(context) ?? {};
+        const access = await resolveAccess?.(context);
+        const policy = access === undefined ? basePolicy : access.policy;
+        const bridge = access === undefined ? baseBridge : access.bridge;
         if (typeof params.query !== 'string' || !params.query.trim()) {
           return {
             content: 'Invalid input for tool "grep_search": "query" must be a non-empty string',

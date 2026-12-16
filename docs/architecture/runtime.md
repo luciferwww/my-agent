@@ -2,7 +2,7 @@
 
 > Status: Current Authority
 > Authority: Current implemented Runtime behavior
-> Verified: 2026-11-18
+> Verified: 2026-12-15
 > Ownership: Runtime composition, publication, generations, Turn orchestration, queues, routing, Fanout, Abort, Shutdown, and Subagent Parent/Child lifecycle
 > Ownership key: runtime-composition-and-lifecycle
 
@@ -231,6 +231,18 @@ Updates serialize revision checking, current-file preparation, write, applicatio
 and any required rollback. Preparing work rechecks shutdown admission immediately
 before file commit. Loads wait for in-flight updates instead of presenting a
 transient candidate as completed.
+
+The `agents:sandbox` section applies through a separate Runtime-owned
+`SandboxRuntime` reference, not a Registry Unit generation. An enabled update
+prepares its filesystem plan and native Exec runner before publication; a
+pre-publication failure restores the saved section and leaves the previous
+reference active. A disable publishes the host-direct state. An uncertain
+publication outcome is reported as `unknown` rather than assuming rollback.
+Each Root Turn captures the current Sandbox reference and its Child Turns inherit
+that capture; Environment file access and Exec resolve through the Turn identity.
+Existing Turns therefore keep their captured containment while later Turns use
+the newly published reference. Settings reports saved/applied values and
+application status without a restart marker.
 
 Known pre-publication LLM failures restore the request's raw target preimage and
 return a fresh revision. A thrown application error without a confirmed publication

@@ -655,10 +655,11 @@ function createClientId() {
             if (mode === this.permissionMode) return;
             if (mode === 'allow_all' && !window.confirm(
               'Allow all tools for this Session?\n\n'
-                + 'Every non-denied tool will run without asking. Arbitrary Shell commands and '
-                + 'external filesystem changes are possible. Executable and dependency integrity '
-                + 'is not verified. This mode remains active after disconnect and ends only when '
-                + 'you revoke it, archive/delete the Session, or restart the Runtime.',
+                + 'Eligible tool requests can run without asking in Sandbox-enabled Turns. Shell commands '
+                + 'can run and files can change within the applicable policy. Executable and dependency '
+                + 'integrity is not verified. This choice survives disconnect. New Turns use Manual while '
+                + 'Sandbox is off and return to Allow All when it is re-enabled, unless you change the mode. '
+                + 'Archiving or deleting the Session or restarting the Runtime clears the choice.',
             )) {
               return;
             }
