@@ -5007,19 +5007,30 @@ describe('RuntimeApp', () => {
     });
 
     it('rejects Smart and Allow All without applied Sandbox and preserves manual', async () => {
+      const testChannel = createTestChannel('permission-validation-test');
+      const bind = vi.fn<NonNullable<Channel['bindRuntimeCapabilities']>>();
+      testChannel.channel.bindRuntimeCapabilities = bind;
       const app = await RuntimeApp.create({
         agentHome,
+        loadedUnits: [testChannel.unit],
         applicationConfig: testApplicationConfig(),
         dependencies: createTestDependencies(),
       });
       try {
+        const { validatePermissionMode } = bind.mock.calls[0]![0].chatSessions;
+        validatePermissionMode('manual');
         const { sessionId } = await app.application.createSession();
         for (const mode of ['smart', 'allow_all'] as const) {
+          expect(() => validatePermissionMode(mode))
+            .toThrow(expect.objectContaining({ code: 'SANDBOX_REQUIRED' }));
           expect(() => app.application.setSessionPermissionMode({ sessionId, mode }))
-            .toThrow('applied Sandbox');
+            .toThrow(expect.objectContaining({
+              code: 'SANDBOX_REQUIRED',
+              message: 'Sandbox is required.',
+            }));
           expect(app.application.getSessionPermissionMode(sessionId).mode).toBe('manual');
           await expect(app.application.createSession({ permissionMode: mode }))
-            .rejects.toThrow('applied Sandbox');
+            .rejects.toThrow('Sandbox is required.');
         }
       } finally {
         await app.close();

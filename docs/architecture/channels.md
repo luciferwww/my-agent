@@ -338,12 +338,20 @@ snake_case is reserved for `type` discriminator values such as
 `create_session` and `run_turn`. `create_session` carries a `requestId` and
 optional `permissionMode`; `session_created` returns the same `requestId`,
 server-issued `sessionId`, and authoritative permission state after the
-creating connection has joined its audience. Strict
-Strict `get_session_permission_mode` and `set_session_permission_mode` messages
-use `sessionId`; the setter additionally requires
-`mode: 'manual' | 'smart' | 'allow_all'`.
-Successful queries and changes produce `session_permission_mode_changed`, and
-changes are broadcast to the connected audience observing that Session.
+creating connection has joined its audience. `get_session_permission_mode` and
+`set_session_permission_mode` use `sessionId`; the setter additionally requires
+`mode: 'manual' | 'smart' | 'allow_all'`. Successful queries and changes reply
+directly with `session_permission_mode_changed`. Changes are also broadcast
+to the Session audience.
+Before a Session ID exists, the Client uses
+`validate_session_permission_mode` with `requestId` and `mode`. It returns
+`session_permission_mode_validated` with the same `requestId` and `mode`
+without creating a Session or changing a permission grant. Neither request
+requires a Session subscription. Both reject `smart` or `allow_all` without
+the applied Sandbox with `channel_error` and `SANDBOX_REQUIRED`, leaving the
+current mode unchanged. The Client waits for a successful reply before
+showing the requested mode, and before sending the first message if draft
+permission validation is pending.
 Runtime capabilities keep these concerns separate: `chatSessions` contains
 ordinary Chat creation, lifecycle, discovery, and permission operations;
 `sessionObservation` contains cross-kind `resolveSession` and History reads

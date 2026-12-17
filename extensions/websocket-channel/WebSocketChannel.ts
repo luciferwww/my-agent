@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { isAbsolute, resolve, win32 } from 'node:path';
 
 import {
-  ChannelOperationError,
+  isChannelOperationError,
   ATTACHMENT_RAW_MAX_BYTES,
   projectApprovalRequest,
   sniffImage,
@@ -112,6 +112,11 @@ type ClientMessage =
   | {
       type: 'set_session_permission_mode';
       sessionId: string;
+      mode: SessionPermissionMode;
+    }
+  | {
+      type: 'validate_session_permission_mode';
+      requestId: string;
       mode: SessionPermissionMode;
     }
   | {
@@ -566,6 +571,7 @@ export class WebSocketChannel implements Channel {
   }
 
   private async handleRawMessage(socket: WebSocket, raw: RawData): Promise<void> {
+    let validationRequestId: string | undefined;
     try {
       const message = this.parseMessage(raw);
       switch (message.type) {
@@ -594,6 +600,10 @@ export class WebSocketChannel implements Channel {
         case 'unsubscribe_session':
           await this.handleSessionSubscriptionRequest(socket, message);
           return;
+        case 'validate_session_permission_mode':
+          validationRequestId = message.requestId;
+          await this.handlePermissionModeRequest(socket, message);
+          return;
         case 'get_session_permission_mode':
         case 'set_session_permission_mode':
           await this.handlePermissionModeRequest(socket, message);
@@ -615,12 +625,8 @@ export class WebSocketChannel implements Channel {
           return;
       }
     } catch (error) {
-      if (error instanceof ProtocolError) {
-        this.sendChannelError(socket, error.code, error.message);
-        return;
-      }
-      if (error instanceof ChannelOperationError) {
-        this.sendChannelError(socket, error.code, error.message);
+      if (error instanceof ProtocolError || isChannelOperationError(error)) {
+        this.sendChannelError(socket, error.code, error.message, validationRequestId);
         return;
       }
 
@@ -735,6 +741,13 @@ export class WebSocketChannel implements Channel {
         return {
           type,
           sessionId: readNonEmptyString(parsed.sessionId, 'sessionId'),
+          mode: readPermissionMode(parsed.mode, 'mode'),
+        };
+      case 'validate_session_permission_mode':
+        assertOnlyKeys(parsed, ['type', 'requestId', 'mode'], type);
+        return {
+          type,
+          requestId: readNonEmptyString(parsed.requestId, 'requestId'),
           mode: readPermissionMode(parsed.mode, 'mode'),
         };
       case 'list_sessions':
@@ -959,10 +972,19 @@ export class WebSocketChannel implements Channel {
     socket: WebSocket,
     message: Extract<
       ClientMessage,
-      { type: 'get_session_permission_mode' | 'set_session_permission_mode' }
+      { type: 'get_session_permission_mode' | 'set_session_permission_mode' | 'validate_session_permission_mode' }
     >,
   ): Promise<void> {
     const clientId = this.requireBoundClientId(socket);
+    if (message.type === 'validate_session_permission_mode') {
+      await this.invokeSessionOperation((capability) => capability.validatePermissionMode(message.mode));
+      this.sendJson(socket, {
+        type: 'session_permission_mode_validated',
+        requestId: message.requestId,
+        mode: message.mode,
+      });
+      return;
+    }
     const permission = message.type === 'get_session_permission_mode'
       ? await this.invokeSessionOperation((capability) =>
           capability.getPermissionMode(message.sessionId))
@@ -1015,7 +1037,7 @@ export class WebSocketChannel implements Channel {
       await this.invokeSessionObservation((capability) =>
         capability.resolveSession(message.sessionId));
     } catch (error) {
-      const code = error instanceof ProtocolError || error instanceof ChannelOperationError
+      const code = error instanceof ProtocolError || isChannelOperationError(error)
         ? error.code : 'SERVER_NOT_READY';
       this.sendJson(socket, {
         type: 'session_subscription_error',
@@ -1193,7 +1215,7 @@ export class WebSocketChannel implements Channel {
         approvals,
       });
     } catch (error) {
-      const code = error instanceof ProtocolError || error instanceof ChannelOperationError
+      const code = error instanceof ProtocolError || isChannelOperationError(error)
         ? error.code : 'SERVER_NOT_READY';
       this.sendJson(socket, {
         type: 'session_approvals_error',
@@ -1209,7 +1231,7 @@ export class WebSocketChannel implements Channel {
     socket: WebSocket,
     message: Exclude<
       ClientMessage,
-      { type: 'hello' | 'run_turn' | 'approval_resolve' | 'abort_turn' | 'get_model_catalog' | 'settings_action' | 'create_session' | 'subscribe_session' | 'unsubscribe_session' | 'get_session_permission_mode' | 'set_session_permission_mode' | 'get_session_approvals' }
+      { type: 'hello' | 'run_turn' | 'approval_resolve' | 'abort_turn' | 'get_model_catalog' | 'settings_action' | 'create_session' | 'subscribe_session' | 'unsubscribe_session' | 'get_session_permission_mode' | 'set_session_permission_mode' | 'validate_session_permission_mode' | 'get_session_approvals' }
     >,
   ): Promise<void> {
     this.requireBoundClientId(socket);
@@ -1274,7 +1296,7 @@ export class WebSocketChannel implements Channel {
     try {
       return await operation(capability);
     } catch (error) {
-      if (error instanceof ChannelOperationError) {
+      if (isChannelOperationError(error)) {
         throw new ProtocolError(error.code, error.message);
       }
       throw new ProtocolError('SERVER_NOT_READY', 'Runtime Chat Session capability is not ready.');
@@ -1294,7 +1316,7 @@ export class WebSocketChannel implements Channel {
     try {
       return await operation(capability);
     } catch (error) {
-      if (error instanceof ChannelOperationError) {
+      if (isChannelOperationError(error)) {
         throw new ProtocolError(error.code, error.message);
       }
       throw new ProtocolError(
@@ -1500,11 +1522,12 @@ export class WebSocketChannel implements Channel {
     });
   }
 
-  private sendChannelError(socket: WebSocket, code: ChannelErrorCode, message: string): void {
+  private sendChannelError(socket: WebSocket, code: ChannelErrorCode, message: string, requestId?: string): void {
     this.sendJson(socket, {
       type: 'channel_error',
       code,
       message,
+      ...(requestId === undefined ? {} : { requestId }),
     });
   }
 

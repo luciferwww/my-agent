@@ -313,6 +313,10 @@ export async function buildRuntimeHandle(
             () => application.getSessionPermissionMode(sessionId),
           );
         },
+        validatePermissionMode(mode: SessionPermissionMode) {
+          if (!kernel) throw new Error('Runtime Chat Session capability is not ready.');
+          kernel.application.validateSessionPermissionMode(mode);
+        },
         setPermissionMode(input: {
           sessionId: string;
           mode: SessionPermissionMode;

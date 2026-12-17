@@ -372,6 +372,7 @@ describe('CliChannel model commands', () => {
           updatedAt: 1,
         }),
         getPermissionMode: () => MANUAL_PERMISSION,
+        validatePermissionMode: () => undefined,
         setPermissionMode: ({ sessionId, mode, originClientId }) => ({
           sessionId,
           mode,
@@ -1578,6 +1579,7 @@ describe('CliChannel Ctrl+C / abort handling', () => {
             updatedAt: 1,
           }),
           getPermissionMode: () => MANUAL_PERMISSION,
+          validatePermissionMode: () => undefined,
           setPermissionMode: ({ sessionId, mode }) => ({ sessionId, mode, changedAt: 2 }),
           onPermissionModeChanged: () => () => undefined,
         },

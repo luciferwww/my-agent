@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createJiti } from 'jiti';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import { WebSocket } from 'ws';
@@ -1544,6 +1545,7 @@ describe('WebSocketChannel', () => {
           throw new ChannelOperationError('SESSION_NOT_FOUND', 'Session does not exist.');
         }),
       });
+
       channel = createChannel({ port: 0 });
       channel.onMessage(async () => undefined);
       channel.bindRuntimeCapabilities(capabilities(undefined, undefined, sessionCapability));
@@ -1591,6 +1593,65 @@ describe('WebSocketChannel', () => {
         type: 'channel_error',
         code: 'SESSION_NOT_FOUND',
         message: 'Session does not exist.',
+      });
+    });
+
+    it('preserves permission errors across the Jiti boundary without a Session subscription', async () => {
+      const jiti = createJiti(import.meta.url, {
+        alias: {
+          'my-agent/extension-api': fileURLToPath(new URL('../../src/extension/api/index.js', import.meta.url)),
+        },
+        interopDefault: false,
+        tryNative: false,
+      });
+      const { WebSocketChannel: LoadedChannel } =
+        await jiti.import<typeof import('./WebSocketChannel.js')>('./WebSocketChannel.ts');
+      const sessionId = '123e4567-e89b-42d3-a456-426614174000';
+      const validatePermissionMode = vi.fn((mode: string) => {
+        if (mode !== 'manual') {
+          throw new ChannelOperationError('SANDBOX_REQUIRED', 'Sandbox is required.');
+        }
+      });
+      const createSession = vi.fn(sessionCapabilities().createSession);
+      const setPermissionMode = vi.fn<CombinedSessionCapabilities['setPermissionMode']>((input) => {
+        validatePermissionMode(input.mode);
+        return { sessionId: input.sessionId, mode: input.mode, changedAt: 1 };
+      });
+      const sessionCapability = sessionCapabilities({
+        createSession, setPermissionMode, validatePermissionMode,
+      });
+      channel = createChannel({ port: 0 }, undefined, LoadedChannel);
+      channel.onMessage(async () => undefined);
+      channel.bindRuntimeCapabilities(capabilities(undefined, undefined, sessionCapability));
+      await channel.start();
+
+      const client = await connectClient(channel);
+      clients.push(client);
+      client.send(JSON.stringify({ type: 'hello', clientId: 'sandbox-requirement-client' }));
+      await expectMessage(client, { type: 'hello_ack', clientId: 'sandbox-requirement-client' });
+      client.send(JSON.stringify({ type: 'validate_session_permission_mode', requestId: 'draft', mode: 'smart' }));
+      await expectMessage(client, {
+        type: 'channel_error',
+        requestId: 'draft',
+        code: 'SANDBOX_REQUIRED',
+        message: 'Sandbox is required.',
+      });
+      client.send(JSON.stringify({ type: 'validate_session_permission_mode', requestId: 'manual', mode: 'manual' }));
+      await expectMessage(client, {
+        type: 'session_permission_mode_validated',
+        requestId: 'manual',
+        mode: 'manual',
+      });
+      expect(createSession).not.toHaveBeenCalled();
+      expect(setPermissionMode).not.toHaveBeenCalled();
+
+      client.send(JSON.stringify({
+        type: 'set_session_permission_mode', sessionId, mode: 'allow_all',
+      }));
+      await expectMessage(client, {
+        type: 'channel_error',
+        code: 'SANDBOX_REQUIRED',
+        message: 'Sandbox is required.',
       });
     });
 
@@ -2695,6 +2756,7 @@ function sessionCapabilities(
       mode: 'manual',
       changedAt: 1,
     }),
+    validatePermissionMode: () => undefined,
     setPermissionMode: ({ sessionId: requestedSessionId, mode, originClientId }) => ({
       sessionId: requestedSessionId,
       mode,
@@ -2709,6 +2771,7 @@ function sessionCapabilities(
 function createChannel(
   config: Partial<WebSocketExtensionConfig> = {},
   browserLauncher?: BrowserLauncher,
+  ChannelConstructor = WebSocketChannel,
 ): WebSocketChannel {
   const completeConfig: WebSocketExtensionConfig = {
     host: '127.0.0.1',
@@ -2726,7 +2789,7 @@ function createChannel(
     logger,
     ...(browserLauncher === undefined ? {} : { browserLauncher }),
   };
-  return new WebSocketChannel(options);
+  return new ChannelConstructor(options);
 }
 
 function createBuiltClientChannel(

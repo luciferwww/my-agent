@@ -366,7 +366,7 @@ export default {
               ref="permissionPickerTrigger"
               class="model-picker-trigger"
               type="button"
-              :disabled="!isConnected || pendingPermissionRequestId !== null"
+              :disabled="!isConnected || pendingPermissionRequestId !== null || pendingSessionRequestId !== null"
               :aria-expanded="String(permissionPickerOpen)"
               aria-haspopup="listbox"
               @click="togglePermissionPicker"

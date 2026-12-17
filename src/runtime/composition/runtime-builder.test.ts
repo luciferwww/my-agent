@@ -253,6 +253,7 @@ function createHarness(options: {
       mode: 'manual' as const,
       changedAt: 1,
     })),
+    validateSessionPermissionMode: vi.fn(),
     setSessionPermissionMode: vi.fn((input: {
       sessionId: string;
       mode: 'manual' | 'allow_all';

@@ -42,6 +42,7 @@ export interface RuntimeApplication {
   deleteSession(sessionId: string): Promise<void>;
   forkSession(sessionId: string, entryId?: string): Promise<SessionEntry>;
   getSessionPermissionMode(sessionId: string): SessionPermissionState;
+  validateSessionPermissionMode(mode: SessionPermissionMode): void;
   setSessionPermissionMode(input: {
     sessionId: string;
     mode: SessionPermissionMode;

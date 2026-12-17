@@ -65,6 +65,7 @@ function host(): ChannelRuntimeHost {
           mode: 'manual' as const,
           changedAt: 1,
         })),
+        validatePermissionMode: vi.fn(),
         setPermissionMode: vi.fn((input) => ({
           sessionId: input.sessionId,
           mode: input.mode,

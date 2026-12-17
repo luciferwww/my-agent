@@ -1,4 +1,4 @@
-export { ChannelOperationError } from './types.js';
+export { ChannelOperationError, isChannelOperationError } from './types.js';
 import type { ApprovalRequestView } from './types.js';
 
 export function projectApprovalRequest(request: ApprovalRequestView): ApprovalRequestView {

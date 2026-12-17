@@ -295,7 +295,7 @@ export class RuntimeApp {
     originClientId?: string;
   }): Promise<{ sessionId: string; permission: SessionPermissionState }> {
     if (input?.permissionMode !== undefined) {
-      this.assertSessionPermissionModeAvailable(input.permissionMode);
+      this.validateSessionPermissionMode(input.permissionMode);
     }
     const { sessionId } = await this.sessionCoordinator.createSession();
     const permission = this.sessionPermissions.initialize(
@@ -361,7 +361,7 @@ export class RuntimeApp {
     originClientId?: string;
   }): SessionPermissionState {
     this.sessionCoordinator.assertLiveSession(input.sessionId);
-    this.assertSessionPermissionModeAvailable(input.mode);
+    this.validateSessionPermissionMode(input.mode);
     return this.sessionPermissions.set(
       input.sessionId,
       input.mode,
@@ -389,10 +389,13 @@ export class RuntimeApp {
     this.sessionPermissions.setSandboxEnabled(sandboxEnabled);
   }
 
-  private assertSessionPermissionModeAvailable(mode: unknown): asserts mode is SessionPermissionMode {
+  validateSessionPermissionMode(mode: SessionPermissionMode): void {
     assertSessionPermissionMode(mode);
     if (mode !== 'manual' && !this.captureSandboxRuntime().config.enabled) {
-      throw new TypeError('Smart and Allow All require the applied Sandbox to be enabled.');
+      throw new ChannelOperationError(
+        'SANDBOX_REQUIRED',
+        'Sandbox is required.',
+      );
     }
   }
 

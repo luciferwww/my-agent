@@ -22,9 +22,14 @@ export type { ApprovalResult } from '../approval/index.js';
 export type ChannelOperationErrorCode =
   | 'ATTACHMENT_REJECTED'
   | 'REQUEST_INVALID'
+  | 'SANDBOX_REQUIRED'
   | SessionErrorCode;
 
+const CHANNEL_OPERATION_ERROR = Symbol.for('my-agent.ChannelOperationError');
+
 export class ChannelOperationError extends Error {
+  readonly [CHANNEL_OPERATION_ERROR] = true;
+
   constructor(
     readonly code: ChannelOperationErrorCode,
     message: string,
@@ -33,6 +38,11 @@ export class ChannelOperationError extends Error {
     super(message, options);
     this.name = 'ChannelOperationError';
   }
+}
+
+export function isChannelOperationError(error: unknown): error is ChannelOperationError {
+  return error instanceof Error && CHANNEL_OPERATION_ERROR in error
+    && error[CHANNEL_OPERATION_ERROR] === true;
 }
 
 export type InboundContentBlock =
@@ -214,6 +224,7 @@ export interface ChatSessionCapability {
   deleteSession(sessionId: string): Promise<void>;
   forkSession(sessionId: string, entryId?: string): Promise<ChatSessionEntry>;
   getPermissionMode(sessionId: string): SessionPermissionState;
+  validatePermissionMode(mode: SessionPermissionMode): void;
   setPermissionMode(input: {
     sessionId: string;
     mode: SessionPermissionMode;

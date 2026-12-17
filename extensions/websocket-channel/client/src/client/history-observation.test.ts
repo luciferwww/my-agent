@@ -168,6 +168,7 @@ describe('running History observation timing', () => {
         deleteSession: async () => { throw new Error('Not used by observation tests'); },
         forkSession: async () => { throw new Error('Not used by observation tests'); },
         getPermissionMode: id => ({ sessionId: id, mode: 'manual', changedAt: 1 }),
+        validatePermissionMode: () => { throw new Error('Not used by observation tests'); },
         setPermissionMode: () => { throw new Error('Not used by observation tests'); },
         onPermissionModeChanged: () => () => undefined,
       },

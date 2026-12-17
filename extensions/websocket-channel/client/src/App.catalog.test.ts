@@ -363,6 +363,52 @@ describe('session-scoped composer preferences', () => {
     });
   });
 
+  it('waits for draft permission validation before changing mode or sending', async () => {
+    await prepareApprovalSession();
+    await startNewSession();
+    const textarea = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    textarea.value = 'Draft';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    const send = button('.composer button', 'Send');
+    const picker = host.querySelector<HTMLButtonElement>('.permission-panel .model-picker-trigger')!;
+    const choose = async (option: string) => {
+      picker.click();
+      await nextTick();
+      const choice = [...host.querySelectorAll<HTMLButtonElement>('.permission-panel [role="option"]')]
+        .find(candidate => candidate.querySelector('.model-picker-option-name')?.textContent === option);
+      if (!choice) throw new Error(`Missing ${option} permission option.`);
+      choice.click();
+      await nextTick();
+      return lastRequest('validate_session_permission_mode');
+    };
+
+    const smart = await choose('Smart Exec approvals');
+    expect(smart).toEqual({ type: 'validate_session_permission_mode', requestId: smart.requestId, mode: 'smart' });
+    expect(picker.textContent).toContain('Manual permissions');
+    expect(send.disabled).toBe(true);
+    receive({
+      type: 'channel_error', requestId: smart.requestId,
+      code: 'SANDBOX_REQUIRED', message: 'Sandbox is required.',
+    });
+    await nextTick();
+    expect(picker.textContent).toContain('Manual permissions');
+    expect(host.textContent).toContain('Sandbox is required.');
+    expect(send.disabled).toBe(false);
+
+    const retry = await choose('Smart Exec approvals');
+    receive({ type: 'session_permission_mode_validated', requestId: retry.requestId, mode: 'smart' });
+    await nextTick();
+    expect(picker.textContent).toContain('Smart Exec approvals');
+    const manual = await choose('Manual permissions');
+    expect(manual).toMatchObject({ mode: 'manual' });
+    expect(picker.textContent).toContain('Smart Exec approvals');
+    receive({ type: 'session_permission_mode_validated', requestId: manual.requestId, mode: 'manual' });
+    await nextTick();
+    expect(picker.textContent).toContain('Manual permissions');
+    expect(socket.send.mock.calls.some(([payload]) => payload.type === 'create_session')).toBe(false);
+  });
+
   it('reconciles inactive choices against new capabilities and preserves valid choices through reconnect', async () => {
     await prepareApprovalSession(preferenceModels);
     await selectModel('beta');

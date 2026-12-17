@@ -41,6 +41,7 @@ import SettingsPanel from './components/SettingsPanel.vue';
 
 const CLIENT_SOCKET_URL = configuredWebSocketUrl();
 const MAX_EVENT_FEED_ITEMS = 40;
+const DRAFT_PERMISSION_REQUEST_PREFIX = 'draft-permission-';
 const THINKING_OPTION_ORDER = Object.freeze(['on', 'off']);
 const EFFORT_OPTION_ORDER = Object.freeze([
   'none',
@@ -212,6 +213,7 @@ function createClientId() {
             if (!this.modelSelectionValid) return false;
             if (!this.reasoningSelectionValid) return false;
             if (this.pendingSessionRequestId !== null) return false;
+            if (!this.form.sessionId && this.pendingPermissionRequestId !== null) return false;
             if (this.pendingSessionSubscription !== null) return false;
             if (this.activeSessionState.isSending) return false;
             if (this.pendingApprovalCount > 0) return false;
@@ -652,6 +654,8 @@ function createClientId() {
           },
           changePermissionMode(mode) {
             if (mode !== 'manual' && mode !== 'smart' && mode !== 'allow_all') return;
+            if (!this.isConnected || !this.helloAcknowledged
+              || this.pendingPermissionRequestId !== null || this.pendingSessionRequestId !== null) return;
             if (mode === this.permissionMode) return;
             if (mode === 'allow_all' && !window.confirm(
               'Allow all tools for this Session?\n\n'
@@ -663,24 +667,26 @@ function createClientId() {
             )) {
               return;
             }
-            if (!this.form.sessionId) {
-              this.permissionMode = mode;
-              return;
-            }
-            const requestId = `permission-${this.nextPermissionRequestId++}`;
+            const sessionId = this.form.sessionId;
+            const prefix = sessionId ? 'permission-' : DRAFT_PERMISSION_REQUEST_PREFIX;
+            const requestId = `${prefix}${this.nextPermissionRequestId++}`;
             this.pendingPermissionRequestId = requestId;
-            this.sendJson({
-              type: 'set_session_permission_mode',
-              sessionId: this.form.sessionId,
-              mode,
-            });
+            try {
+              this.sendJson(sessionId
+                ? { type: 'set_session_permission_mode', sessionId, mode }
+                : { type: 'validate_session_permission_mode', requestId, mode });
+            } catch (error) {
+              this.pendingPermissionRequestId = null;
+              this.pushEvent('channel_error', error.message);
+              this.appendChatItem({ kind: 'error', label: 'Channel', text: error.message }, sessionId);
+            }
           },
           selectPermissionMode(mode) {
             this.changePermissionMode(mode);
           },
-          selectTheme(theme) {
-            persistTheme(theme);
-            this.theme = theme;
+          selectAppearance(appearance) {
+            persistAppearance(appearance);
+            this.appearance = appearance;
           },
           reasoningPickerOptions(kind) {
             return [
@@ -1075,6 +1081,18 @@ function createClientId() {
                 this.$refs.sidebarPanel?.closeMobileSidebar();
                 return;
               }
+              case 'session_permission_mode_validated': {
+                const state = this.sessionStates[''];
+                if (!state || typeof message.requestId !== 'string'
+                  || state.pendingPermissionRequestId !== message.requestId
+                  || !['manual', 'smart', 'allow_all'].includes(message.mode)) {
+                  this.pushEvent('permission', 'Ignored invalid or unrelated permission validation.');
+                  return;
+                }
+                state.pendingPermissionRequestId = null;
+                state.permissionMode = message.mode;
+                return;
+              }
               case 'session_permission_mode_changed': {
                 if (typeof message.sessionId !== 'string' || message.sessionId.length === 0) {
                   this.pushEvent('permission', 'Ignored permission update without a Session ID');
@@ -1242,6 +1260,16 @@ function createClientId() {
                 return;
               }
               case 'channel_error':
+                if (typeof message.requestId === 'string'
+                  && message.requestId.startsWith(DRAFT_PERMISSION_REQUEST_PREFIX)) {
+                  const state = this.sessionStates[''];
+                  this.pushEvent('channel_error', `${message.code}: ${message.message}`);
+                  if (state?.pendingPermissionRequestId === message.requestId) {
+                    state.pendingPermissionRequestId = null;
+                    this.appendChatItem({ kind: 'error', label: 'Channel', text: `${message.code}: ${message.message}` }, '');
+                  }
+                  return;
+                }
                 if (message.requestId && message.requestId === this.pendingCatalogRequestId) {
                   this.pendingCatalogRequestId = null;
                   this.catalogAttemptAt = Date.now();
@@ -1253,7 +1281,9 @@ function createClientId() {
                 this.activeSessionState.isSending = false;
                 this.pendingSessionRequestId = null;
                 this.pendingFirstTurn = null;
-                this.pendingPermissionRequestId = null;
+                if (this.form.sessionId) {
+                  this.pendingPermissionRequestId = null;
+                }
                 if (this.pendingSessionOperation !== null) {
                   this.pendingSessionOperation = null;
                   this.closeSidebarTransientUi();
