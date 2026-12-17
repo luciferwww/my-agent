@@ -231,7 +231,6 @@ export default {
 <template>
   <div class="composer-model-controls" :class="{ open: modelPickerOpen || reasoningPickerOpen }" :inert="modelControlsDisabled">
     <div class="composer-model-picker model-picker" :class="{ open: modelPickerOpen }">
-      <span class="field-label-text">Model</span>
       <button
         ref="modelPickerTrigger"
         class="model-picker-trigger"
@@ -244,9 +243,6 @@ export default {
       >
         <span class="model-picker-trigger-copy">
           <span class="model-picker-trigger-name">{{ modelPickerLabel }}</span>
-          <span v-if="selectedModelDetails" class="model-picker-trigger-provider">
-            {{ selectedModelDetails.provider.displayName ?? selectedModelDetails.provider.providerId }}
-          </span>
         </span>
         <ChevronDown class="model-picker-chevron" aria-hidden="true" />
       </button>
@@ -257,7 +253,6 @@ export default {
       class="reasoning-control model-picker"
       :class="{ open: reasoningPickerOpen === control.kind }"
     >
-      <span class="field-label-text">{{ control.label }}</span>
       <button
         :ref="`${control.kind}PickerTrigger`"
         class="model-picker-trigger reasoning-picker-trigger"

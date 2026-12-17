@@ -5,7 +5,7 @@ import { createApp, h, nextTick, reactive, type App } from 'vue';
 import type { SettingsActionResult } from 'my-agent/extension-api';
 import { object } from '../client/settings';
 import SettingsPanel from './SettingsPanel.vue';
-import type { ThemeId } from '../client/theme';
+import type { AppearancePreference } from '../client/theme';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -176,10 +176,10 @@ async function mount(
     this.open = false;
     this.dispatchEvent(new Event('close'));
   });
-  const state = reactive<{ open: boolean; connected: boolean; theme: ThemeId }>({
-    open: false, connected: true, theme: 'classic',
+  const state = reactive<{ open: boolean; connected: boolean; appearance: AppearancePreference }>({
+    open: false, connected: true, appearance: 'system',
   });
-  const themeSelected = vi.fn((theme: ThemeId) => { state.theme = theme; });
+  const appearanceSelected = vi.fn((appearance: AppearancePreference) => { state.appearance = appearance; });
   let saved = settings;
   const reply = (action: string, input: unknown = {}): SettingsActionResult => {
     if (action === 'skills_catalog' && skillCatalogError) {
@@ -228,37 +228,37 @@ async function mount(
     async (action, input) => reply(action, input),
   );
   app = createApp({ setup: () => () => h(SettingsPanel, {
-    open: state.open, connected: state.connected, theme: state.theme, execute, onSelectTheme: themeSelected,
+    open: state.open, connected: state.connected, appearance: state.appearance, execute, onSelectAppearance: appearanceSelected,
   }) });
   app.mount(host);
   state.open = true;
   await flush();
-  return { execute, state, reply, themeSelected };
+  return { execute, state, reply, appearanceSelected };
 }
 
 describe('General client preferences', () => {
-  it('changes Theme immediately without a service save, including while disconnected', async () => {
-    const { execute, state, themeSelected } = await mount();
+  it('changes Appearance immediately without a service save, including while disconnected', async () => {
+    const { execute, state, appearanceSelected } = await mount();
     await category('General');
     expect(host.querySelector('.settings-savebar')).toBeNull();
-    const callsBeforeThemeChange = execute.mock.calls.length;
-    await click('Theme');
-    await click('Botanical');
-    expect(themeSelected).toHaveBeenLastCalledWith('botanical');
-    expect(element('[aria-label="Theme"]').textContent).toContain('Botanical');
-    expect(execute).toHaveBeenCalledTimes(callsBeforeThemeChange);
+    const callsBeforeAppearanceChange = execute.mock.calls.length;
+    await click('Appearance');
+    await click('Dark');
+    expect(appearanceSelected).toHaveBeenLastCalledWith('dark');
+    expect(element('[aria-label="Appearance"]').textContent).toContain('Dark');
+    expect(execute).toHaveBeenCalledTimes(callsBeforeAppearanceChange);
 
     await click('Reload saved settings');
     expect(element('h3').textContent).toBe('General');
-    expect(element('[aria-label="Theme"]').textContent).toContain('Botanical');
+    expect(element('[aria-label="Appearance"]').textContent).toContain('Dark');
 
     state.connected = false;
     await flush();
     const callsBeforeOfflineChange = execute.mock.calls.length;
-    await click('Theme');
-    await click('Classic');
-    expect(themeSelected).toHaveBeenLastCalledWith('classic');
-    expect(element('[aria-label="Theme"]').textContent).toContain('Classic');
+    await click('Appearance');
+    await click('System');
+    expect(appearanceSelected).toHaveBeenLastCalledWith('system');
+    expect(element('[aria-label="Appearance"]').textContent).toContain('System');
     expect(execute).toHaveBeenCalledTimes(callsBeforeOfflineChange);
   });
 });

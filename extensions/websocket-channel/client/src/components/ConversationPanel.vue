@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Menu } from '@lucide/vue';
 
 import type {
@@ -39,12 +39,95 @@ const emit = defineEmits<{
 const chatLogElement = ref<HTMLElement>();
 const mobileSidebarTrigger = ref<HTMLButtonElement>();
 const sidebarOpen = ref(false);
+const isFollowingBottom = ref(true);
+let userScrollRevision = 0;
+let scrollbarPointerId: number | undefined;
+
+watch(() => props.sessionId, sessionId => {
+  userScrollRevision++;
+  scrollbarPointerId = undefined;
+  scrollToBottom(sessionId, true);
+}, { flush: 'sync' });
+
+function handleScrollbarPointerMove(event: PointerEvent): void {
+  if (event.pointerId === scrollbarPointerId) noteUserScroll();
+}
+
+function clearScrollbarPointer(event: PointerEvent): void {
+  if (event.pointerId === scrollbarPointerId) scrollbarPointerId = undefined;
+}
+
+onMounted(() => {
+  window.addEventListener('pointermove', handleScrollbarPointerMove);
+  window.addEventListener('pointerup', clearScrollbarPointer);
+  window.addEventListener('pointercancel', clearScrollbarPointer);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointermove', handleScrollbarPointerMove);
+  window.removeEventListener('pointerup', clearScrollbarPointer);
+  window.removeEventListener('pointercancel', clearScrollbarPointer);
+});
+
+function distanceFromBottom(element: HTMLElement): number {
+  return element.scrollHeight - element.scrollTop - element.clientHeight;
+}
+
+function noteUserScroll(): void {
+  const element = chatLogElement.value;
+  if (!element) return;
+  const revision = ++userScrollRevision;
+  requestAnimationFrame(() => {
+    if (revision !== userScrollRevision || chatLogElement.value !== element) return;
+    isFollowingBottom.value = distanceFromBottom(element) <= CHAT_FOLLOW_THRESHOLD_PX;
+  });
+}
+
+function handleScrollKeydown(event: KeyboardEvent): void {
+  if (['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp', ' '].includes(event.key)) {
+    noteUserScroll();
+  }
+}
+
+function handleScrollbarPointerDown(event: PointerEvent): void {
+  const element = chatLogElement.value;
+  if (!element || event.pointerType === 'touch') return;
+  const scrollbarWidth = element.offsetWidth - element.clientWidth;
+  if (scrollbarWidth <= 0) return;
+  const bounds = element.getBoundingClientRect();
+  const isRightToLeft = getComputedStyle(element).direction === 'rtl';
+  const onScrollbar = isRightToLeft
+    ? event.clientX <= bounds.left + scrollbarWidth
+    : event.clientX >= bounds.right - scrollbarWidth;
+  if (onScrollbar) scrollbarPointerId = event.pointerId;
+}
+
+function handleImageLoad(event: Event): void {
+  if (!(event.target instanceof HTMLImageElement) || !isFollowingBottom.value) return;
+  const sessionId = props.sessionId;
+  const revision = userScrollRevision;
+  requestAnimationFrame(() => {
+    const element = chatLogElement.value;
+    if (
+      revision !== userScrollRevision
+      || !isFollowingBottom.value
+      || sessionId !== props.sessionId
+      || !element
+    ) {
+      return;
+    }
+    element.scrollTop = element.scrollHeight;
+  });
+}
 
 function scrollToBottom(sessionId: string, force = false): void {
   const element = chatLogElement.value;
   if (force) {
+    if (sessionId !== props.sessionId) return;
+    isFollowingBottom.value = true;
+    const revision = userScrollRevision;
     nextTick(() => {
-      if (sessionId === props.sessionId && chatLogElement.value) {
+      if (sessionId === props.sessionId && revision === userScrollRevision && chatLogElement.value) {
         chatLogElement.value.scrollTop = chatLogElement.value.scrollHeight;
       }
     });
@@ -52,13 +135,17 @@ function scrollToBottom(sessionId: string, force = false): void {
   }
   if (sessionId !== props.sessionId || !element) return;
   const initialScrollTop = element.scrollTop;
-  const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
-  if (distanceFromBottom > CHAT_FOLLOW_THRESHOLD_PX) return;
+  if (distanceFromBottom(element) <= CHAT_FOLLOW_THRESHOLD_PX) {
+    isFollowingBottom.value = true;
+  } else if (!isFollowingBottom.value) {
+    return;
+  }
   nextTick(() => {
     const currentElement = chatLogElement.value;
     if (
       sessionId !== props.sessionId
       || !currentElement
+      || !isFollowingBottom.value
       || currentElement.scrollTop < initialScrollTop
     ) {
       return;
@@ -141,7 +228,15 @@ defineExpose({
     </div>
   </div>
 
-  <section ref="chatLogElement" class="chat-log">
+  <section
+    ref="chatLogElement"
+    class="chat-log"
+    @wheel.passive="noteUserScroll"
+    @touchmove.passive="noteUserScroll"
+    @keydown.capture="handleScrollKeydown"
+    @load.capture="handleImageLoad"
+    @pointerdown.capture="handleScrollbarPointerDown"
+  >
     <div
       v-if="historyStatus === 'loading' && displayedChatItems.length === 0"
       class="empty-state"

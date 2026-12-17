@@ -49,7 +49,6 @@ async function mount() {
       selectedModelSupportsImages: true,
       attachmentCapabilityExplanation: '',
       isWaitingForReply: false,
-      maxAttachmentsPerMessage: 4,
       isConnected: state.connected,
       canSend: true,
       pendingApprovalCount: state.pendingApprovalCount,
@@ -109,17 +108,24 @@ async function key(target: HTMLElement, value: string) {
 }
 
 describe('Composer model controls', () => {
-  it('places selectors before right-side actions and puts the existing instructions in the placeholder only', async () => {
+  it('puts the image picker and unprefixed selections on the left, with a short placeholder', async () => {
     await mount();
     const row = element('.composer-row');
-    expect(row.firstElementChild?.classList.contains('composer-model-controls')).toBe(true);
+    const tools = element('.composer-tools');
+    expect(row.firstElementChild).toBe(tools);
     expect(row.lastElementChild?.classList.contains('composer-actions')).toBe(true);
-    expect(element<HTMLTextAreaElement>('textarea').placeholder).toBe(
-      'Send a message to the agent… \nPress Enter to send or Shift+Enter for a new line. Attach up to 4 images (10 MB total) by button, drop, or paste.',
-    );
+    const attach = element<HTMLButtonElement>('.composer-tools button[aria-label="Add images"]');
+    expect(tools.firstElementChild).toBe(attach);
+    expect(attach.textContent?.trim()).toBe('');
+    const filePicker = vi.spyOn(element<HTMLInputElement>('input[type="file"]'), 'click');
+    attach.click();
+    expect(filePicker).toHaveBeenCalledOnce();
+    expect([...tools.querySelectorAll('.model-picker-trigger')].map(button => button.textContent?.trim()))
+      .toEqual(['Fast model', 'default', 'none']);
+    expect(element<HTMLTextAreaElement>('textarea').placeholder).toBe('Message my-agent… (Shift+Enter for a new line)');
     expect(host.querySelector('.composer-hint')).toBeNull();
     expect([...element('.composer-actions').querySelectorAll('button')].map(button => button.textContent?.trim()))
-      .toEqual(['Images', 'Reset', 'Send']);
+      .toEqual(['Reset', 'Send']);
   });
 
   it('preserves catalog opening, provider/model search, keyboard selection and focus restoration', async () => {

@@ -45,5 +45,5 @@ function changeValue(event: Event) {
 .credential-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); }
 .credential-eye:hover:not(:disabled) { transform: translateY(-50%); }
 .credential-eye svg { width: 18px; height: 18px; }
-small { color: var(--muted); font-size: 11px; font-weight: normal; }
+small { color: var(--muted); font-size: 12px; font-weight: normal; }
 </style>

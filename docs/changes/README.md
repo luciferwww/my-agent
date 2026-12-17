@@ -13,7 +13,7 @@ retaining a Change record.
 
 ## Active
 
-- [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Proposed presentation-only design for Classic colors, Chinese-friendly typography and chat-flow readability, with a [static visual prototype](active/classic-theme-refresh/mockup.html). Scope confirmed; design and Delivery not yet accepted.
+- [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Approved for Delivery: unified Light/Dark appearance with System / Light / Dark selection, retiring Classic/Botanical while retaining user-message bubbles; includes Chinese-friendly typography and a [static visual prototype](active/classic-theme-refresh/mockup.html). Implementation and validation are in progress.
 
 
 

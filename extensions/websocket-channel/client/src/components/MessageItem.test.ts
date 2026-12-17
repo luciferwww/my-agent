@@ -107,15 +107,34 @@ describe('Assistant Turn headings', () => {
     const items = messages();
     const html = await renderConversation(items);
     expect(html.match(/>Assistant<\/span>/gu)).toHaveLength(1);
-    expect(html.match(/>turn c5b64474<\/span>/gu)).toHaveLength(1);
+    expect(html).toContain('<details class="message-turn-id">');
+    expect(html).toContain('title="Turn ID: c5b64474"');
+    expect(html).toContain('<code>turn c5b64474</code>');
     expect(html).toContain(conversation.formatTime(items[0].timestamp));
     expect(html).not.toContain(conversation.formatTime(items[1].timestamp));
     expect(html).not.toContain(conversation.formatTime(items[2].timestamp));
     expect(html.match(/data-chat-item-id=/gu)).toHaveLength(3);
-    expect(html.match(/class="tool-call-group"/gu)).toHaveLength(2);
+    expect(html).not.toMatch(/class="tool-call-group"/u);
     expect(html.indexOf('data-tool-call-id="read"')).toBeLessThan(html.indexOf('data-tool-call-id="change"'));
     expect(html.indexOf('data-tool-call-id="change"')).toBeLessThan(html.indexOf('Finished.'));
     expect(items.map(item => item.messageId)).toEqual(['read', 'change', 'answer']);
+  });
+
+  it('shows user reasoning options in the timestamp disclosure instead of the message bubble', async () => {
+    const html = await render({
+      kind: 'user',
+      label: 'You',
+      id: 'user-message',
+      turnId: 'c5b64474-turn',
+      timestamp: 1,
+      text: 'Question',
+      reasoning: { thinking: 'default', effort: 'high' },
+    });
+
+    expect(html).toContain('title="Thinking Default · Effort High · Turn ID: c5b64474"');
+    expect(html).toContain('<span class="message-turn-reasoning">Thinking Default · Effort High</span>');
+    expect(html).toContain('<div class="bubble-text">Question</div>');
+    expect(html).not.toContain('class="reasoning-summary"');
   });
 
   it('preserves interleaved text, Thinking and disclosure state', async () => {
@@ -131,8 +150,8 @@ describe('Assistant Turn headings', () => {
     });
     const html = await renderConversation(items);
     expect(html.match(/>Assistant<\/span>/gu)).toHaveLength(1);
-    expect(html).not.toContain('data-tool-call-id="read"');
-    expect(html.indexOf('1 file read')).toBeLessThan(html.indexOf('Before editing.'));
+    expect(html).toContain('data-tool-call-id="read"');
+    expect(html.indexOf('data-tool-call-id="read"')).toBeLessThan(html.indexOf('Before editing.'));
     expect(html.indexOf('Before editing.')).toBeLessThan(html.indexOf('Keep this reasoning.'));
     expect(html.indexOf('Keep this reasoning.')).toBeLessThan(html.indexOf('data-tool-call-id="change"'));
     expect(items[0].segments![0].toolGroup!.expanded).toBe(false);
@@ -178,7 +197,7 @@ describe('Assistant Turn headings', () => {
     ]));
     const html = await renderConversation([parent], children);
     expect(html.match(/>Assistant<\/span>/gu)).toHaveLength(3);
-    expect(html.match(/>turn c5b64474<\/span>/gu)).toHaveLength(3);
+    expect(html.match(/<code>turn c5b64474<\/code>/gu)).toHaveLength(3);
     expect(html.match(/Finished\./gu)).toHaveLength(2);
   });
 
@@ -227,7 +246,8 @@ describe('Tool group presentation', () => {
     }]);
     for (const item of [state.chatItems[0], historical[0]]) {
       const collapsed = await render(item);
-      expect(collapsed).toContain('1 skill load');
+      expect(collapsed).not.toContain('1 skill load');
+      expect(collapsed).toContain('Load Skill manual-test');
       expect(collapsed).not.toContain('other operation');
       const group = item.segments![0].toolGroup;
       if (!group) throw new Error('Missing Skill Tool group.');
@@ -254,7 +274,7 @@ describe('Tool group presentation', () => {
     expect(html).toContain(status === 'success' ? 'Succeeded' : 'Aborted');
   });
 
-  it('keeps the same filename title when closed and open, with complete input in details', async () => {
+  it('makes the tool title and status one disclosure button while keeping input in details', async () => {
     const item = history(1);
     const segment = item.segments![0];
     segment.input = { path: 'C:\\full\\path\\a.ts', startLine: 10, endLine: 20 };
@@ -262,9 +282,12 @@ describe('Tool group presentation', () => {
     const closed = await render(item);
     segment.expanded = true;
     const open = await render(item);
-    const title = /<span class="tool-result-name"[^>]*>.*?<\/span>/su;
-    expect(closed.match(title)?.[0]).toBe(open.match(title)?.[0]);
-    expect(open).toContain('Read a.ts, lines 10–20');
+    const closedRow = closed.match(/<button class="tool-result-header" type="button" aria-expanded="false">.*?<\/button>/su)?.[0];
+    expect(closedRow).toContain('Read a.ts, lines 10–20');
+    expect(closedRow).toContain('class="tool-result-badge"');
+    expect(closed).not.toContain('class="tool-card-section-label"');
+    const openRow = open.match(/<button class="tool-result-header" type="button" aria-expanded="true">.*?<\/button>/su)?.[0];
+    expect(openRow).toBe(closedRow?.replace('aria-expanded="false"', 'aria-expanded="true"'));
     expect(open).toContain('C:\\\\full\\\\path\\\\a.ts');
     expect(open).not.toContain('>read_file</span>');
   });
@@ -340,9 +363,9 @@ describe('Tool group presentation', () => {
     const group = item.segments![0].toolGroup;
     let html = await render(item);
     expect(html).toContain('data-tool-call-id="first"');
-    expect(html).toContain('class="tool-call-group"');
-    expect(html).toContain('class="tool-group-header"');
-    expect(html).toContain('1 file read');
+    expect(html).not.toContain('class="tool-call-group"');
+    expect(html).not.toContain('class="tool-group-header"');
+    expect(html).not.toContain('1 file read');
     expect(html).not.toContain('LLM call');
 
     addTool('second');
@@ -362,7 +385,7 @@ describe('Tool group presentation', () => {
     expect(html).not.toContain('data-tool-call-id="second"');
   });
 
-  it('keeps a historical singleton grouped and collapsible without duplicating approval controls', async () => {
+  it('shows a historical singleton directly despite collapsed group state without duplicating approval controls', async () => {
     const item = history(1);
     const segment = item.segments![0];
     if (!segment.toolGroup) throw new Error('Historical LLM group is missing');
@@ -373,13 +396,13 @@ describe('Tool group presentation', () => {
     }];
     segment.status = 'approval';
     const html = await render(item);
-    expect(html).toContain('class="tool-group-header"');
-    expect(html).toContain('class="tool-call-group"');
-    expect(html).not.toContain('data-tool-call-id="tool-0"');
+    expect(html).not.toContain('class="tool-group-header"');
+    expect(html).not.toContain('class="tool-call-group"');
+    expect(html).toContain('data-tool-call-id="tool-0"');
     expect(html).not.toContain('Allow</button>');
     expect(html).not.toContain('Deny</button>');
     expect(html).toContain('Approval required');
-    expect(html).toContain('1 file read');
+    expect(html).not.toContain('1 file read');
     expect(html).not.toContain('1 tool');
     expect(segment.toolGroup.expanded).toBe(false);
     segment.toolGroup.expanded = true;
@@ -402,10 +425,10 @@ describe('Tool group presentation', () => {
     parent.segments![0].subagentSessionId = 'child';
     const html = await render(parent, { child: [history(2)] });
     expect(html).toContain('data-subagent-session-id="child"');
-    expect(html.match(/class="tool-call-group"/gu)).toHaveLength(2);
-    expect(html.match(/class="tool-group-header"/gu)).toHaveLength(2);
+    expect(html.match(/class="tool-call-group"/gu)).toHaveLength(1);
+    expect(html.match(/class="tool-group-header"/gu)).toHaveLength(1);
     expect(html.match(/class="tool-result-card"/gu)).toHaveLength(3);
-    expect(html).toContain('1 file read');
+    expect(html).not.toContain('1 file read');
     expect(html).toContain('2 file reads');
   });
 });

@@ -112,8 +112,8 @@ onBeforeUnmount(() => {
 .tool-select-option:hover { background: var(--surface-soft); }
 .tool-select-option input { width: auto; flex: none; margin-top: 3px; }
 .tool-select-copy { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
-.tool-select-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.tool-select-note { color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.tool-select-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.tool-select-note { color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .tool-select-note code { margin-right: 6px; }
 .tool-select-trigger:disabled, .tool-select-option:has(input:disabled) { opacity: .6; cursor: default; }
 </style>

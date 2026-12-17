@@ -315,6 +315,55 @@ describe('approval composer mode', () => {
 });
 
 describe('session-scoped composer preferences', () => {
+  it('resets scroll following on session switch and follows latest history unless the user scrolls up', async () => {
+    await prepareApprovalSession();
+    const chatLog = host.querySelector<HTMLElement>('.chat-log');
+    if (!chatLog) throw new Error('Missing chat log.');
+    let height = 1000;
+    let top = 0;
+    Object.defineProperties(chatLog, {
+      scrollHeight: { configurable: true, get: () => height },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => { top = Math.max(0, Math.min(value, height - 400)); },
+      },
+    });
+
+    top = 100;
+    chatLog.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    await vi.advanceTimersByTimeAsync(20);
+    await selectSession('Other Session');
+    await nextTick();
+    expect(top).toBe(600);
+
+    height = 1800;
+    receive({
+      type: 'session_history', requestId: lastRequest('get_session_history').requestId,
+      sessionId: 'other', items: [{ entryId: 'entry', role: 'user', content: 'History' }],
+      hasMore: false, nextCursor: null,
+    });
+    await nextTick();
+    await nextTick();
+    expect(top).toBe(1400);
+
+    await selectSession('Root Session');
+    await nextTick();
+    top = 100;
+    chatLog.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    await vi.advanceTimersByTimeAsync(20);
+    height = 2200;
+    receive({
+      type: 'session_history', requestId: lastRequest('get_session_history').requestId,
+      sessionId: 'root', items: [{ entryId: 'root-entry', role: 'user', content: 'History' }],
+      hasMore: false, nextCursor: null,
+    });
+    await nextTick();
+    await nextTick();
+    expect(top).toBe(100);
+  });
+
   it('restores independent session choices and lets new sessions inherit a separate snapshot', async () => {
     await prepareApprovalSession(preferenceModels);
     await selectModel('beta');
@@ -341,8 +390,6 @@ describe('session-scoped composer preferences', () => {
     await startNewSession();
     expect(socket.send.mock.calls.filter(([payload]) => payload.type === 'create_session')).toHaveLength(0);
     const textarea = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
-    expect(textarea.placeholder).toContain('Press Enter to send or Shift+Enter for a new line.');
-    expect(textarea.placeholder).toContain('Attach up to 20 images (10 MB total) by button, drop, or paste.');
     expect(host.querySelector('.composer-hint')).toBeNull();
     expect(host.querySelector('.sidebar [aria-label="Select model"]')).toBeNull();
     textarea.value = 'Test preference snapshot';

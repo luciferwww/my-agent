@@ -4,6 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>my-agent</title>
+    <script>
+      (() => {
+        const appearance = localStorage.getItem('my-agent.appearance');
+        const theme = localStorage.getItem('my-agent.theme');
+        const preference = ['system', 'light', 'dark'].includes(appearance)
+          ? appearance
+          : ['classic', 'botanical'].includes(theme) ? 'light' : 'system';
+        const dark = preference === 'dark'
+          || (preference === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.appearance = dark ? 'dark' : 'light';
+      })();
+    </script>
     <script id="my-agent-client-config" type="application/json">
       __MY_AGENT_CLIENT_CONFIG_JSON__
     </script>

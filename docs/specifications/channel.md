@@ -443,10 +443,12 @@ configuration from the Extension, uses relative hashed assets so nested
 Published packages include the generated inventory and exclude Client source,
 source maps, Vite configuration, and build-only scripts.
 
-Classic and Botanical are presentation-only Themes in the same component
-tree. A valid origin-local preference is applied before Vue mount; otherwise
-Classic is used. Only explicit selection writes preference. Theme changes do
-not reconnect WebSocket or clear Session state. The retired `/chat2.html`
+System, Light and Dark are presentation-only appearances in the same component
+tree. The origin-local `my-agent.appearance` preference is applied before Vue
+mount; with no valid preference, System follows `prefers-color-scheme`. Legacy
+`my-agent.theme` values `classic` and `botanical` migrate once to Light, then
+the old key is removed. Appearance changes do not reconnect WebSocket or clear
+Session state. The retired `/chat2.html`
 entry has no alias or redirect.
 
 When Runtime reports `provider_unregistered`, `model_rejected` or `model_not_found`, Channel presentation preserves the classified failure. A catalog-capable interactive client refreshes the current Catalog for explicit reselection; it does not substitute a Provider/Model or resubmit the failed Turn. Other resolution and invocation failures remain ordinary reported failures and retain the user's selection for an explicit retry.
@@ -553,9 +555,9 @@ Long content must not cause horizontal overflow in narrow or nested cards.
 Expansion exposes complete description/input details, not a longer title.
 Original input is unchanged, and all generated text is rendered as text.
 
-Tool and Subagent badges use the existing status facts. `aborted` is amber,
-visually distinct from the existing green success treatment in Classic and
-Botanical; no success or cancellation state is inferred from color.
+Tool and Subagent badges use the existing status facts. Success, approval and
+aborted states use neutral styling; running is blue and failure or denial is
+red. No success or cancellation state is inferred from color.
 
 When adding a tool, explicitly select a verified operation category and title
 parameter pattern, with singular/plural and fallback tests. Until mapped, its

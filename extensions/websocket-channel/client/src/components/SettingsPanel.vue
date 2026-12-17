@@ -9,15 +9,15 @@ import SettingsCredential, { type SecretDraft } from './SettingsCredential.vue';
 import SettingsToolSelect from './SettingsToolSelect.vue';
 import SettingsSelect from './SettingsSelect.vue';
 import SettingsSkillSelect from './SettingsSkillSelect.vue';
-import type { ThemeId } from '../client/theme';
+import type { AppearancePreference } from '../client/theme';
 
 const props = defineProps<{
   open: boolean;
   connected: boolean;
-  theme: ThemeId;
+  appearance: AppearancePreference;
   execute: (action: string, input: unknown) => Promise<SettingsActionResult>;
 }>();
-const emit = defineEmits<{ close: []; catalog: [catalog: unknown]; selectTheme: [theme: ThemeId] }>();
+const emit = defineEmits<{ close: []; catalog: [catalog: unknown]; selectAppearance: [appearance: AppearancePreference] }>();
 interface Draft {
   section: SettingsSection;
   baseline: string;
@@ -476,10 +476,10 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
       <div class="settings-content" :key="selectedSection">
     <section v-if="selectedSection === 'general'" class="settings-section">
       <h3>General</h3>
-      <SettingsSelect label="Theme" :model-value="theme"
-        :options="[{ value: 'classic', label: 'Classic' }, { value: 'botanical', label: 'Botanical' }]"
+      <SettingsSelect label="Appearance" :model-value="appearance"
+        :options="[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]"
         description="Applies immediately and is saved automatically in this browser only."
-        @update:model-value="emit('selectTheme', $event)" />
+        @update:model-value="emit('selectAppearance', $event)" />
     </section>
     <p v-if="restartRequired" class="settings-warning" role="status">Saved settings require a manual service restart. Reverting to startup values clears the corresponding requirement.</p>
     <details v-if="diagnostics.length"><summary>Startup diagnostics</summary><pre>{{ JSON.stringify(diagnostics, null, 2) }}</pre></details>
@@ -851,31 +851,31 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
 .settings-dialog[open] { display: flex; flex-direction: column; }
 .settings-dialog::backdrop { background: rgb(0 0 0 / 40%); }
 .settings-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 22px 26px; border-bottom: 1px solid var(--border); flex: none; }
-.settings-header h2 { margin: 0 0 6px; font-size: 20px; letter-spacing: -.03em; }
+.settings-header h2 { margin: 0 0 6px; font-size: 17px; }
 .settings-header p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .settings-header-actions { display: flex; align-items: flex-start; gap: 10px; flex: none; }
 .settings-reload { display: grid; gap: 5px; text-align: center; }
-.settings-reload small { color: var(--muted); font-size: 10px; }
+.settings-reload small { color: var(--muted); font-size: 12px; }
 .settings-layout { display: grid; grid-template-columns: var(--settings-nav-width) minmax(0, 1fr); min-height: 0; flex: 1; }
 .settings-nav { padding: 20px 12px; border-right: 1px solid var(--border); background: var(--surface); overflow: auto; }
-.settings-nav-heading { margin: 0 12px 12px; color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+.settings-nav-heading { margin: 0 12px 12px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .settings-nav-list { display: grid; gap: 6px; }
 .settings-nav-list button { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; padding: 12px; text-align: left; color: var(--text); }
 .settings-nav-name { width: 100%; overflow-wrap: anywhere; font-weight: 600; }
-.settings-nav-description { width: 100%; color: var(--muted); font-size: 11px; }
-.settings-badge { padding: 2px 6px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--accent); background: var(--surface-soft); font-size: 10px; }
+.settings-nav-description { width: 100%; color: var(--muted); font-size: 12px; }
+.settings-badge { padding: 2px 6px; border: 1px solid var(--border-strong); border-radius: 4px; color: var(--accent); background: var(--surface-soft); font-size: 12px; }
 .settings-mobile-select { display: none; }
 .settings-content { padding: 24px 28px; min-width: 0; overflow: auto; }
-.settings-section h3 { margin: 0 0 20px; font-size: 18px; overflow-wrap: anywhere; }
+.settings-section h3 { margin: 0 0 20px; font-size: 17px; overflow-wrap: anywhere; }
 .settings-section p { line-height: 1.6; }
 .settings-back { margin-bottom: 18px; }
 .settings-description { margin: 0; color: var(--muted); font-size: 12px; }
-.settings-list-heading { margin: 8px 0 0; font-size: 13px; font-weight: 600; }
+.settings-list-heading { margin: 8px 0 0; font-size: 14px; font-weight: 600; }
 .settings-list { display: grid; }
 .settings-list-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--border); }
 .settings-list-copy { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
-.settings-list-copy strong { font-size: 13px; font-weight: 600; }
-.settings-list-copy > span { color: var(--muted); font-size: 11px; }
+.settings-list-copy strong { font-size: 14px; font-weight: 600; }
+.settings-list-copy > span { color: var(--muted); font-size: 12px; }
 .settings-list-copy .settings-badge { margin-left: 6px; font-weight: normal; }
 .settings-markers { display: flex; gap: 6px; flex-wrap: wrap; }
 .settings-markers:empty { display: none; }
@@ -898,7 +898,7 @@ fieldset { display: grid; gap: 14px; padding: 0; border: 0; min-width: 0; }
 .settings-model-item > .settings-model-row { border-bottom: 0; }
 .settings-model-copy { display: grid; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
 .settings-model-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.settings-model-toggle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; padding: 0; color: var(--text); background: transparent; text-align: left; font-size: 13px; overflow-wrap: anywhere; }
+.settings-model-toggle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; padding: 0; color: var(--text); background: transparent; text-align: left; font-size: 14px; overflow-wrap: anywhere; }
 .settings-add { justify-self: start; }
 .settings-actions span { overflow-wrap: anywhere; min-width: 0; }
 .settings-footer { flex: none; padding: 12px 28px 12px calc(var(--settings-nav-width) + 28px); border-top: 1px solid var(--border); background: var(--panel); }
@@ -909,7 +909,7 @@ fieldset { display: grid; gap: 14px; padding: 0; border: 0; min-width: 0; }
 .settings-feedback + .settings-savebar { margin-top: 10px; }
 .settings-savebar > span { color: var(--muted); font-size: 12px; }
 .settings-savebar > button { margin-left: auto; flex: none; }
-.secondary { padding: 8px 11px; font-size: 12px; }
+.secondary { padding: 8px 11px; font-size: 14px; }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 fieldset:disabled { opacity: .6; }
 .settings-content :deep(label) { min-width: 0; line-height: 1.5; }
@@ -917,7 +917,7 @@ input[type='checkbox'] { width: auto; align-self: start; }
 .settings-checkbox { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; cursor: pointer; }
 .settings-checkbox > span { min-width: 0; overflow-wrap: anywhere; }
 .settings-checkbox-copy { display: grid; gap: 4px; }
-.settings-checkbox-copy small { color: var(--muted); font-size: 11px; }
+.settings-checkbox-copy small { color: var(--muted); font-size: 12px; }
 .settings-checkbox input { width: auto; flex: none; align-self: start; margin: 3px 0 0; }
 .settings-warning { border-left: 3px solid var(--accent); padding-left: 10px; }
 pre { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -299,7 +299,8 @@ export default {
               >
                 <span class="session-item-copy">
                   <span class="session-item-title">{{ session.title || 'Untitled' }}</span>
-                  <span v-if="hasSessionApprovals(session.sessionId)" style="color: #ef4444" aria-label="Approval pending" title="Approval pending">●</span>
+                  <span v-if="hasSessionApprovals(session.sessionId)" class="session-approval-indicator"
+                    aria-label="Approval pending" title="Approval pending">●</span>
                 </span>
                 <span class="session-item-time">{{ formatSessionTime(session.updatedAt) }}</span>
               </button>

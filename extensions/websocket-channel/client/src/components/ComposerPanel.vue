@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Paperclip, Square, X } from '@lucide/vue';
+import { Plus, Send, Square, X } from '@lucide/vue';
 
 interface Attachment {
   readonly id: string | number;
@@ -17,7 +17,6 @@ const props = defineProps<{
   selectedModelSupportsImages: boolean;
   attachmentCapabilityExplanation: string;
   isWaitingForReply: boolean;
-  maxAttachmentsPerMessage: number;
   isConnected: boolean;
   canSend: boolean;
   pendingApprovalCount: number;
@@ -130,10 +129,10 @@ function formatBytes(value: number): string {
     </div>
 
     <label>
-      Message
+      <span class="composer-message-label">Message</span>
       <textarea
         :value="modelValue"
-        :placeholder="`Send a message to the agent… \nPress Enter to send or Shift+Enter for a new line. Attach up to ${maxAttachmentsPerMessage} images (10 MB total) by button, drop, or paste.`"
+        placeholder="Message my-agent… (Shift+Enter for a new line)"
         @input="updateDraft"
         @keydown.enter.exact.prevent="emit('send')"
         @paste="onPaste"
@@ -150,14 +149,18 @@ function formatBytes(value: number): string {
     />
 
     <div class="composer-row">
-      <slot name="controls" />
-      <div class="button-row composer-actions">
+      <div class="composer-tools">
         <button
-          class="secondary"
+          class="composer-attach-button"
+          type="button"
+          aria-label="Add images"
           :disabled="!isConnected || isWaitingForReply || !selectedModelSupportsImages"
           :title="isWaitingForReply ? 'Steering does not support attachments' : attachmentCapabilityExplanation"
           @click="fileInput?.click()"
-        ><Paperclip aria-hidden="true" /> Images</button>
+        ><Plus aria-hidden="true" /></button>
+        <slot name="controls" />
+      </div>
+      <div class="button-row composer-actions">
         <button
           class="secondary"
           :disabled="!modelValue && attachments.length === 0"
@@ -171,6 +174,7 @@ function formatBytes(value: number): string {
           @click="emit('abort')"
         ><Square aria-hidden="true" /> Stop</button>
         <button class="primary" :disabled="!canSend" @click="emit('send')">
+          <Send v-if="pendingApprovalCount === 0" aria-hidden="true" />
           {{ pendingApprovalCount > 0 ? 'Approval pending…' : isWaitingForReply ? 'Steer' : 'Send' }}
         </button>
       </div>

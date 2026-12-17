@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "npm run build:client",
+    "serve": "vite --config vite.config.ts",
     "build:client": "vite build --config vite.config.ts",
     "verify:client": "node scripts/verify-client-assets.mjs",
     "lint": "tsc --noEmit -p tsconfig.json && npm run lint:client",

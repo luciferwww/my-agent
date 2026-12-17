@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { ChevronDown, ChevronUp } from '@lucide/vue';
+import { BookOpen, ChevronRight, GitFork, Search, Terminal, Wrench } from '@lucide/vue';
 import {
   formatBytes,
   formatReasoningSummary,
@@ -9,7 +9,6 @@ import {
   itemRoleClass,
   prettyJson,
   segmentResultPreview,
-  toolInputSummary,
   toolStatusLabel,
   type ConversationItem,
   type ConversationSegment,
@@ -42,6 +41,24 @@ function childScope(segment: ConversationSegment): SubagentScope | undefined {
 function childSessionId(segment: ConversationSegment): string | undefined {
   return childScope(segment)?.sessionId ?? segment.subagentSessionId;
 }
+
+function toolIcon(segment: ConversationSegment) {
+  switch (segment.name) {
+    case 'read_file':
+    case 'memory_get':
+      return BookOpen;
+    case 'file_search':
+    case 'grep_search':
+    case 'memory_search':
+      return Search;
+    case 'exec':
+      return Terminal;
+    case 'task':
+      return GitFork;
+    default:
+      return Wrench;
+  }
+}
 </script>
 
 <template>
@@ -54,24 +71,39 @@ function childSessionId(segment: ConversationSegment): string | undefined {
       v-if="showHeader || item.kind === 'turn' && (item.isContinuation || item.interrupted)"
       class="message-meta"
     >
-      <span v-if="showHeader">{{ item.label }}</span>
+      <span v-if="showHeader" class="message-role">{{ item.label }}</span>
       <span v-if="item.kind === 'user' && item.isSteer" class="meta-tag">steer</span>
       <span v-if="item.kind === 'turn' && item.isContinuation" class="meta-tag meta-tag-muted">continued</span>
       <span v-if="item.kind === 'turn' && item.interrupted" class="meta-tag meta-tag-warn">steered</span>
-      <span v-if="showHeader && item.turnId">turn {{ item.turnId.slice(0, 8) }}</span>
-      <span v-if="showHeader">{{ formatTime(item.timestamp) }}</span>
+      <details v-if="showHeader && (item.turnId || item.kind === 'user')" class="message-turn-id">
+        <summary
+          :title="[
+            item.kind === 'user' ? formatReasoningSummary(item.reasoning) : '',
+            item.turnId ? `Turn ID: ${item.turnId.slice(0, 8)}` : '',
+          ].filter(Boolean).join(' · ')"
+        >
+          <time>{{ formatTime(item.timestamp) }}</time>
+        </summary>
+        <div class="message-turn-details">
+          <code v-if="item.turnId">turn {{ item.turnId.slice(0, 8) }}</code>
+          <span v-if="item.kind === 'user'" class="message-turn-reasoning">
+            {{ formatReasoningSummary(item.reasoning) }}
+          </span>
+        </div>
+      </details>
+      <time v-else-if="showHeader">{{ formatTime(item.timestamp) }}</time>
     </div>
 
     <template v-if="item.kind === 'turn'">
       <section
         v-for="block in groupConversationSegments(item.segments ?? [])"
         :key="block.id"
-        :class="block.group ? 'tool-call-group' : 'message-segment'"
+        :class="block.group && block.segments.length > 1 ? 'tool-call-group' : 'message-segment'"
         :data-tool-group-id="block.group?.id"
         :data-llm-round="block.group?.round"
       >
         <button
-          v-if="block.group"
+          v-if="block.group && block.segments.length > 1"
           class="tool-group-header"
           type="button"
           :aria-expanded="block.group.expanded"
@@ -81,10 +113,10 @@ function childSessionId(segment: ConversationSegment): string | undefined {
           <span v-if="block.segments.some(segment => segment.approvals?.some(approval => approval.status === 'pending'))">
             Approval required
           </span>
-          <component :is="block.group.expanded ? ChevronUp : ChevronDown" aria-hidden="true" />
+          <ChevronRight class="message-disclosure-icon" aria-hidden="true" />
         </button>
         <template
-          v-for="segment in block.group?.expanded === false ? [] : block.segments"
+          v-for="segment in block.group && block.segments.length > 1 && block.group.expanded === false ? [] : block.segments"
           :key="segment.id"
         >
         <div v-if="segment.type === 'text'" class="bubble">
@@ -99,7 +131,7 @@ function childSessionId(segment: ConversationSegment): string | undefined {
             @click="segment.expanded = !segment.expanded"
           >
             <span>{{ segment.status === 'running' ? 'Thinking…' : 'Thinking' }}</span>
-            <component :is="segment.expanded ? ChevronUp : ChevronDown" aria-hidden="true" />
+            <ChevronRight class="message-disclosure-icon" aria-hidden="true" />
           </button>
           <pre v-if="segment.expanded" class="thinking-text">{{ segment.text }}</pre>
         </section>
@@ -110,8 +142,14 @@ function childSessionId(segment: ConversationSegment): string | undefined {
           :class="{ 'is-error': segment.isError }"
           :data-tool-call-id="segment.callId"
         >
-          <div class="tool-result-header">
-            <div class="tool-result-title">
+          <button
+            class="tool-result-header"
+            type="button"
+            :aria-expanded="Boolean(segment.expanded)"
+            @click="segment.expanded = !segment.expanded"
+          >
+            <span class="tool-result-title">
+              <component :is="toolIcon(segment)" class="tool-result-icon" aria-hidden="true" />
               <span v-if="segment.name === 'task'" class="tool-agent-label">
                 {{ taskAgentLabel(segment, childScope(segment)?.subagentType) }}
               </span>
@@ -121,21 +159,10 @@ function childSessionId(segment: ConversationSegment): string | undefined {
               <span class="tool-result-badge" :data-status="segment.status">
                 {{ toolStatusLabel(segment.status) }}
               </span>
-            </div>
-            <button
-              class="tool-card-toggle"
-              type="button"
-              :aria-expanded="Boolean(segment.expanded)"
-              :aria-label="segment.expanded ? 'Collapse tool details' : 'Expand tool details'"
-              @click="segment.expanded = !segment.expanded"
-            ><component :is="segment.expanded ? ChevronUp : ChevronDown" aria-hidden="true" /></button>
-          </div>
-          <div
-            v-if="!segment.expanded"
-            class="tool-card-summary"
-            :title="toolInputSummary(segment.input)"
-          >{{ toolInputSummary(segment.input) }}</div>
-          <template v-else>
+            </span>
+            <ChevronRight class="message-disclosure-icon" aria-hidden="true" />
+          </button>
+          <template v-if="segment.expanded">
             <div class="tool-card-section-label">Input</div>
             <div class="tool-result-preview">
               <pre class="tool-result-scroll">{{ prettyJson(segment.input) }}</pre>
@@ -176,7 +203,7 @@ function childSessionId(segment: ConversationSegment): string | undefined {
                 {{ childScope(segment)?.outcome ?? segment.subagentOutcome
                   ?? childScope(segment)?.status ?? segment.subagentStatus ?? 'unknown' }}
               </span>
-              <component :is="segment.subagentExpanded === false ? ChevronDown : ChevronUp" aria-hidden="true" />
+              <ChevronRight class="message-disclosure-icon" aria-hidden="true" />
             </button>
             <div v-if="segment.subagentExpanded !== false" class="subagent-content">
               <MessageItem
@@ -223,9 +250,6 @@ function childSessionId(segment: ConversationSegment): string | undefined {
               <span v-if="summary.bytes != null" class="attachment-chip-size">{{ formatBytes(summary.bytes) }}</span>
             </div>
           </div>
-        </div>
-        <div v-if="item.kind === 'user'" class="reasoning-summary">
-          {{ formatReasoningSummary(item.reasoning) }}
         </div>
       </div>
     </template>

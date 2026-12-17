@@ -105,13 +105,15 @@ describe('migrated WebSocket Client', () => {
 
     expect(indexSource).toContain('__MY_AGENT_CLIENT_CONFIG_JSON__');
     expect(indexSource).not.toContain('https://unpkg.com');
+    expect(indexSource).toContain('document.documentElement.dataset.appearance');
     expect(styleSource).toContain('.permission-picker-panel.placement-top');
     expect(styleSource).toContain('bottom: calc(100% + 8px)');
-    expect(styleSource).toContain("html[data-theme='botanical']");
+    expect(styleSource).toContain("html[data-appearance='dark']");
+    expect(styleSource).not.toContain('data-theme');
     expect(styleSource).not.toContain('child-detail');
     expect(styleSource).toContain('.subagent-content');
     expect(styleSource).toContain(
-      "html[data-theme='botanical'] .message.assistant .bubble",
+      "html[data-appearance='dark'] .message.assistant .bubble",
     );
   });
 });

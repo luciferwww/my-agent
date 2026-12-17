@@ -25,9 +25,9 @@ import { parseServerMessage } from './protocol';
 import { createSessionUiState } from './session-state';
 import { createWebSocketUrl, reconnectDelay } from './socket';
 import {
-  DEFAULT_THEME,
-  isThemeId,
-  resolveThemePreference,
+  DEFAULT_APPEARANCE,
+  isAppearancePreference,
+  resolveAppearancePreference,
 } from './theme';
 
 describe('detectAttachmentAnimation', () => {
@@ -377,9 +377,9 @@ describe('WebSocket Client core', () => {
       12_000,
       12_000,
     ]);
-    expect(isThemeId('botanical')).toBe(true);
-    expect(resolveThemePreference('botanical')).toBe('botanical');
-    expect(resolveThemePreference('unknown')).toBe(DEFAULT_THEME);
+    expect(isAppearancePreference('dark')).toBe(true);
+    expect(resolveAppearancePreference('dark')).toBe('dark');
+    expect(resolveAppearancePreference('unknown')).toBe(DEFAULT_APPEARANCE);
   });
 
   it('renders Markdown without executable HTML or unsafe links', () => {

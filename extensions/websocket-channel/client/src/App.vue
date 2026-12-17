@@ -3,7 +3,6 @@ import { defineComponent } from 'vue';
 
 import {
   detectAttachmentAnimation,
-  MAX_ATTACHMENTS_PER_MESSAGE,
   readFileAsBase64,
   validateAttachmentSelection,
 } from './attachments';
@@ -29,8 +28,8 @@ import {
   ensureSessionUiState,
 } from './client/session-state';
 import {
-  currentTheme,
-  selectTheme as persistTheme,
+  currentAppearancePreference,
+  selectAppearance as persistAppearance,
 } from './client/theme';
 import ComposerPanel from './components/ComposerPanel.vue';
 import ModelReasoningPicker from './components/ModelReasoningPicker.vue';
@@ -101,7 +100,7 @@ function createClientId() {
             nextSessionOperationRequestId: 1,
             nextHistoryRequestId: 1,
             sessionsError: '',
-            theme: currentTheme(),
+            appearance: currentAppearancePreference(),
             sessionStates: { '': createSessionUiState() },
             nextId: 1,
             eventFeed: [],
@@ -353,7 +352,6 @@ function createClientId() {
               return [request.id, source];
             }));
           },
-          maxAttachmentsPerMessage() { return MAX_ATTACHMENTS_PER_MESSAGE; },
         },
 
         methods: {
@@ -476,7 +474,6 @@ function createClientId() {
               this.$refs.sidebarPanel?.closeMobileSidebar();
               return;
             }
-            this.scrollChatToBottom(sessionId, { force: true });
             this.pushEvent('session_selected', `Selected Session ${sessionId}`);
             if (!this.isConnected) {
               this.$refs.sidebarPanel?.closeMobileSidebar();
@@ -1151,6 +1148,7 @@ function createClientId() {
                   if (settlement.pendingWasEarlier) {
                     this.restoreHistoryScrollAnchor(message.sessionId, scrollAnchor);
                   } else {
+                    this.scrollChatToBottom(message.sessionId);
                   }
                 }
                 this.pushEvent('session_history', `Loaded ${message.items?.length ?? 0} message record(s)`);
@@ -1485,12 +1483,12 @@ function createClientId() {
 
 <SettingsPanel
   :open="settingsOpen"
-  :theme="theme"
+  :appearance="appearance"
   :connected="isConnected && helloAcknowledged"
   :execute="executeSettings"
   @close="settingsOpen = false"
   @catalog="applyModelCatalog"
-  @select-theme="selectTheme"
+  @select-appearance="selectAppearance"
 />
 
 <main class="panel chat-shell">
@@ -1521,7 +1519,6 @@ function createClientId() {
       :selected-model-supports-images="selectedModelSupportsImages"
       :attachment-capability-explanation="attachmentCapabilityExplanation"
       :is-waiting-for-reply="isWaitingForReply"
-      :max-attachments-per-message="maxAttachmentsPerMessage"
       :is-connected="isConnected"
       :can-send="canSend"
       :pending-approval-count="pendingApprovalCount"

@@ -70,9 +70,11 @@ build-only scripts.
 
 The bundled Client has one component tree. Interaction icons use named imports
 from locally bundled Lucide Vue SVG components, without an icon font or CDN.
-Classic and Botanical are
-presentation-only Themes selected in Settings > General and persisted origin-locally;
-Theme changes do not reconnect transport or clear Session state. The retired
+Appearance is selected in Settings > General as System, Light or Dark and is
+persisted origin-locally under `my-agent.appearance`. With no valid preference,
+the Client follows `prefers-color-scheme`; legacy `classic` and `botanical`
+values migrate once to Light and the old preference key is removed. Appearance
+changes do not reconnect transport or clear Session state. The retired
 `/chat2.html` entry has no alias or redirect and returns 404 unless an operator
 explicitly configures that exact path as the primary `clientPath`.
 
@@ -399,6 +401,12 @@ running refresh and terminal History takeover. Missing call facts are not
 guessed. Root-addressed Child Approvals attach by delegation plus Child
 Turn/Call identity and continue submitting only the existing Approval ID.
 
+The conversation follows new output while the user is at the bottom, and pauses
+following after a manual scroll away. Switching Sessions resets follow mode and
+positions the newly selected Session at the bottom; latest History and image
+loads adjust to the bottom only while follow mode remains active. Manual upward
+browsing and earlier History scroll-anchor restoration are preserved.
+
 The bundled client's non-modal approval deck replaces the focused Session's
 normal composer input, model/reasoning selectors, and attachment controls, outside the scrolling
 conversation. Its right-aligned footer contains Stop and the only Allow/Deny
@@ -422,9 +430,10 @@ capability arrays. The bundled client orders options independently of Provider
 metadata, starts at Default, preserves supported selections across model
 switches, resets only unsupported dimensions without a reset notice, snapshots the
 preference at send time, and renders message/History summaries from structured
-reasoning fields. Dimensions with no explicit capability are hidden. Model,
-Thinking, and Effort dropdowns sit below the message input, opposite the action
-buttons; Enter and attachment guidance is part of the input placeholder.
+reasoning fields. Dimensions with no explicit capability are hidden. The image
+picker (`+`) and dropdowns showing the model name and current reasoning values
+sit below the message input, opposite the action buttons. The input has a short,
+single-line placeholder that mentions Shift+Enter for a new line, without attachment limits.
 These preferences are stored independently in page-local Session state. A new
 Session inherits a copy of the current selections, including across its first
 `session_created` transition. Switching Sessions restores and reconciles the

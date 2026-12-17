@@ -2,8 +2,8 @@ import { createApp } from 'vue';
 import 'katex/dist/katex.min.css';
 
 import App from './App.vue';
-import { initializeTheme } from './client/theme';
+import { initializeAppearance } from './client/theme';
 import './style.css';
 
-initializeTheme();
+initializeAppearance();
 createApp(App).mount('#app');
