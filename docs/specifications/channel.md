@@ -1,10 +1,9 @@
 # Channel Specification
 
 > Status: Stable Authority
-> Contract status: Implemented; tool-owned Approval protocol locally verified
+> Contract status: Built-in source editing accepted; implementation pending
 > Verified: 2026-11-18
 > Authority: Stable Channel contract
-> Accepted amendment: 2026-12-03, [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
 
 ## Scope
 
@@ -12,8 +11,11 @@ Model catalog reads
 are asynchronous and Core does not cache them. CLI/WebSocket check a 60-second
 presentation timestamp when displaying models and query again after explicit
 `provider_unregistered`, `model_rejected` or common `model_not_found` errors.
-No polling timer, force flag, automatic invocation retry or fallback is added.
-Query completion updates the timestamp; empty Provider lists replace old lists.
+No polling timer, force flag or automatic invocation retry/source failover is
+added. Model selection and stale-selection reconciliation are client UX
+behavior and may evolve; they do not change the server's exact resolution of
+configured and explicit model references. Query completion updates the
+timestamp; empty Provider lists replace old lists.
 Expected discovery failures appear as empty lists with server warning logs,
 not a new client availability/error protocol. Existing Agent error events carry
 the common missing-model category without exposing vendor-code interpretation
@@ -185,9 +187,13 @@ editor closure and clears on a saved reversal. Model Test source and possible
 billing are explained before its controls.
 Its navigation groups presentation into LLM, Agents and Extensions without changing
 section revisions or save boundaries. LLM shows the default selector and Provider
-list; every Provider opens its own detail view under LLM. Built-in details expose
-connection/model editing. Other Provider details expose loaded model actions and
-a separate link to the owning Extension's single shared configuration draft.
+list; every Provider opens its own detail view under LLM. Built-in details show a
+source list; Add Source creates a draft source, and each source opens a detail
+view for its connection, credential and models, all within the same LLM
+draft/save transaction. Built-in model labels include source and model labels
+to distinguish duplicate upstream IDs. Other Provider details expose loaded
+model actions and a separate link to the owning Extension's single shared
+configuration draft.
 Extensions has its own list/detail view, including disabled discovered Extensions;
 those detail pages contain only enablement and configuration, not model actions.
 Agents separates Global settings from Agent list. Global settings has independent
@@ -231,11 +237,16 @@ scrolling. Booleans consistently use checkbox-first inline labels, while wide
 controls keep labels above. Extension enablement states that saving requires a
 service restart, not an immediate toggle of the running Extension.
 
-Built-in model rows start compact and expand one inline editor; draft edits survive
-collapse and Add opens the new row. There is no Built-in enable/configure checkbox:
-an untouched absent Built-in stays absent, and deleting all models retains its
-connection/credential configuration. All Provider model lists mark the draft
-default immediately, without saving it. Model actions are grouped on the right.
+Built-in source rows open source details. Source model rows start compact and
+expand one inline editor; draft edits survive collapse and Add opens the new row.
+Each source detail edits its own `baseURL`, credential and model registrations.
+There is no Built-in enable/configure checkbox: an untouched absent Built-in
+stays absent; an explicitly configured empty `sources` list is valid; deleting
+all models retains that source's connection/credential configuration. Clients
+may reconcile the draft default when its source or model is removed. The server
+validates any submitted default against the candidate Catalog and rejects
+unresolved references. All Provider model lists mark the draft default
+immediately, without saving it. Model actions are grouped on the right.
 
 A fixed footer outside the sidebar grid exposes the relevant section's Save action,
 including Save LLM from Provider details. Save stays right-aligned; feedback aligns
@@ -577,3 +588,6 @@ Cover identical Builtin/External staging; invalid/duplicate IDs; staging without
 ## Related authority
 
 [Channels](../architecture/channels.md) owns current facts and [ADR-014](../decisions/adr-014-extension-packages-and-runtime-composition.md) owns the composition decision. Related contracts: [Approval Lifecycle](approval-lifecycle.md), [Attachments](attachments-support.md), and [Multi-client User Messages](multi-client-user-messages.md).
+See [ADR-016](../decisions/adr-016-unified-builtin-llm-provider.md) for Built-in
+Provider decisions and [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
+for Tool-owned authorization.

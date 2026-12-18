@@ -1,12 +1,9 @@
 # Configuration Specification
 
 > Status: Stable Authority
-> Contract status: Implemented; deny-only Tool-policy amendment locally verified
+> Contract status: Built-in multi-source configuration accepted; implementation pending
 > Verified: 2026-11-11
 > Authority: Stable Agent configuration contract
-> Accepted amendment: 2026-12-03, [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
-> Implemented amendment: [Agent Management](agent-management.md) owns named-Agent
-> discovery, sparse overrides and subsequent-Turn shared/named Tool policy.
 
 ## Scope
 
@@ -35,17 +32,24 @@ Global Agent execution policy precedence is `module default -> agents top-level 
 ## Stable shape and ownership
 
 - `llm.defaultModel?: { providerId, modelId }` is the optional preferred reference for a Root Turn without an explicit selection and the client Catalog default, not resolved facts, a mandatory startup model, a Child default, or a fallback list.
-- `llm.builtin?: { baseURL, apiKey?, models[] }` configures one optional Built-in Provider. Each model declares an opaque `modelId`, one of the three supported protocols, optional `displayName`, optional positive safe-integer capability facts `maximumContextTokens`, `maximumPromptTokens`, and `maximumOutputTokens`, and separate optional positive safe-integer invocation policy `outputTokenLimit`; an empty list is valid. Omitting Prompt and Context limits uses the Built-in Provider's conservative `131,072` effective fallback.
-- Built-in `apiKey` accepts a literal or one exact `${ENV_VAR}` reference. Platform materializes it once and fails safely when the referenced value is missing or blank. Arbitrary interpolation is not supported.
-- A Built-in model may declare `endpoint?: string`, a nonblank relative operation
-  path including any version and operation suffix. It is joined to the shared
-  `baseURL` with one boundary slash and replaces, rather than extends, the
-  protocol-default path. Omission preserves existing URL construction.
+- `llm.builtin?: { sources: [{ id, displayName?, baseURL, apiKey?, models[] }] }` configures one optional Built-in Provider with zero or more source entries. Each source has a unique, stable, nonblank `id` that excludes `:`, a required HTTP(S) API-prefix `baseURL` without query, fragment, or embedded credentials, an optional shared `apiKey`, and zero or more model registrations. Empty `sources` and empty per-source `models` lists are valid; they publish an empty Catalog and create no Protocol Clients or network traffic.
+- Each source model declares an opaque, case-sensitive upstream `modelId`, one of the three supported protocols, optional `displayName`, optional positive safe-integer capability facts `maximumContextTokens`, `maximumPromptTokens`, and `maximumOutputTokens`, and separate optional positive safe-integer invocation policy `outputTokenLimit`. Duplicate upstream IDs within one source are rejected; the same ID in different sources is allowed. Omitting Prompt and Context limits uses the Built-in Provider's conservative `131,072` effective fallback.
+- The Built-in Catalog exposes `{ providerId: "builtin", modelId: "<sourceId>:<escapedUpstreamModelId>" }`. The source ID cannot contain `:`. Escape `%` as `%25` first, then `:` as `%3A` in the upstream ID; preserve the original upstream ID in the source registration and send it unchanged to the Protocol Client. Renaming a source changes the generated model IDs. References must use the generated ID; there are no aliases.
+- Each source `apiKey` accepts a literal or one exact `${ENV_VAR}` reference. Platform materializes each source credential once and fails safely when a referenced value is missing or blank. Arbitrary interpolation is not supported; a source credential is sent only to that source's model requests, with no provider-wide credential fallback.
+- A Built-in source model may declare `endpoint?: string`, a nonblank relative
+  operation path including any version and operation suffix. It is joined to
+  that source's `baseURL` with one boundary slash and replaces, rather than
+  extends, the protocol-default path. Omission preserves the protocol-default
+  operation path.
   Absolute URLs, scheme-relative authorities, queries, fragments, backslashes,
   whitespace within the path, and dot-segment traversal are invalid and report
-  the exact `llm.builtin.models[index].endpoint` field. Accepted endpoints survive
-  immutable configuration capture and supported model round trips. Credentials
-  and host remain provider-wide; no protocol or vendor inference is performed.
+  the exact `llm.builtin.sources[sourceIndex].models[modelIndex].endpoint`
+  field. Accepted endpoints survive immutable configuration capture and
+  supported model round trips. No provider-wide URL is inherited; no protocol
+  or vendor inference is performed.
+- `sources` is the only supported field directly under `llm.builtin`.
+  Built-in validation rejects other fields without migration or source
+  inference.
 - The legacy global `llm.maxTokens` is removed. Built-in output control is per-model `outputTokenLimit`; there is no global, Agent-level, Channel-level, or compatibility alias.
 - `agents.steeringEnabled` is a global Runner-owned boolean and defaults to `true`; explicit `false` disables steering.
 - `agents.maxLlmCallsPerTurn` is a global Runner-owned optional positive integer. Omission means no Model-call count limit. Every Root and Child Turn applies the same configured limit independently.
@@ -204,10 +208,15 @@ sparse overrides and reserved/duplicate IDs, model metadata exclusion, Root/Chil
 policy capture and subsequent-Turn saves, no-op persistence, pending-restart
 isolation, Built-in endpoint/model validation, credential references, unknown
 top-level rejection, effective Memory/Context budgets, Tool globs and fresh
-owner-module default composition. For the accepted amendment, verify explicit
-tools.allow rejection before supported-field projection and on section saves;
-old allow validation is not evidence that deny-only behavior works.
+owner-module default composition. Verify that `tools.allow` is rejected before
+supported-field projection and on section saves, and that deny-only policy
+enforces the configured denials.
 
 ## Related authority
 
 [Configuration](../architecture/configuration.md) owns current implementation facts. [ADR-012](../decisions/adr-012-agent-home-path-unification.md) owns Agent Home path unification and [ADR-013](../decisions/adr-013-standalone-host-arguments-and-channels.md) owns Host-private argument selection.
+[Agent Management](agent-management.md) owns named-Agent discovery, sparse
+overrides and subsequent-Turn shared/named Tool policy. See
+[ADR-016](../decisions/adr-016-unified-builtin-llm-provider.md) for Built-in
+Provider decisions and [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
+for Tool-owned authorization.
