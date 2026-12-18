@@ -22,10 +22,16 @@ export interface BuiltinModelRegistration {
   readonly reasoning?: ReasoningCapabilities;
 }
 
-export interface BuiltinLlmProviderConfig {
+export interface BuiltinSourceConfig {
+  readonly id: string;
+  readonly displayName?: string;
   readonly baseURL: string;
   readonly apiKey?: string;
   readonly models: readonly BuiltinModelRegistration[];
+}
+
+export interface BuiltinLlmProviderConfig {
+  readonly sources: readonly BuiltinSourceConfig[];
 }
 
 export interface LLMConfig {
@@ -35,12 +41,14 @@ export interface LLMConfig {
 
 export const DEFAULT_BUILTIN_CONTEXT_LIMIT = 131_072;
 export const DEFAULT_ANTHROPIC_MAX_TOKENS = 4_096;
+export const BUILTIN_SOURCE_CONNECTION_ID = 'builtin';
 
 const SUPPORTED_PROTOCOLS = new Set<BuiltinProtocol>([
   'anthropic-messages',
   'openai-responses',
   'openai-chat-completions',
 ]);
+const SOURCE_FIELDS = new Set(['id', 'displayName', 'baseURL', 'apiKey', 'models']);
 const MODEL_REGISTRATION_FIELDS = new Set([
   'modelId',
   'protocol',
@@ -52,6 +60,7 @@ const MODEL_REGISTRATION_FIELDS = new Set([
   'outputTokenLimit',
   'reasoning',
 ]);
+
 export class BuiltinLlmConfigError extends Error {
   readonly fieldPath: string;
 
@@ -62,43 +71,83 @@ export class BuiltinLlmConfigError extends Error {
   }
 }
 
-export function validateBuiltinLlmProviderConfig(
-  value: unknown,
-): BuiltinLlmProviderConfig {
-  if (!isPlainObject(value)) throw new BuiltinLlmConfigError('');
-
-  const baseURL = normalizeBaseURL(value['baseURL']);
-  const models = validateModels(value['models']);
-  const rawApiKey = value['apiKey'];
-  if (rawApiKey !== undefined && typeof rawApiKey !== 'string') {
-    throw new BuiltinLlmConfigError('apiKey');
+export function validateBuiltinLlmProviderConfig(value: unknown): BuiltinLlmProviderConfig {
+  if (!isPlainObject(value) || Object.keys(value).some((field) => field !== 'sources')) {
+    throw new BuiltinLlmConfigError('');
   }
-  const apiKey = typeof rawApiKey === 'string' && rawApiKey.trim().length > 0
-    ? rawApiKey
-    : undefined;
+  if (!Array.isArray(value['sources'])) throw new BuiltinLlmConfigError('sources');
 
-  return {
-    baseURL,
-    ...(apiKey === undefined ? {} : { apiKey }),
-    models,
-  };
+  const sourceIds = new Set<string>();
+  const sources = value['sources'].map((source, index) => {
+    const path = `sources[${index}]`;
+    if (!isPlainObject(source)) throw new BuiltinLlmConfigError(path);
+    for (const field of Object.keys(source)) {
+      if (!SOURCE_FIELDS.has(field)) throw new BuiltinLlmConfigError(`${path}.${field}`);
+    }
+
+    const id = source['id'];
+    if (
+      typeof id !== 'string'
+      || id.trim().length === 0
+      || id !== id.trim()
+      || id.includes(':')
+      || sourceIds.has(id)
+    ) {
+      throw new BuiltinLlmConfigError(`${path}.id`);
+    }
+    sourceIds.add(id);
+
+    const displayName = source['displayName'];
+    if (displayName !== undefined && (typeof displayName !== 'string' || displayName.trim().length === 0)) {
+      throw new BuiltinLlmConfigError(`${path}.displayName`);
+    }
+
+    const baseURL = normalizeBaseURL(source['baseURL'], `${path}.baseURL`);
+    const models = validateModels(source['models'], `${path}.models`);
+    const rawApiKey = source['apiKey'];
+    if (rawApiKey !== undefined && typeof rawApiKey !== 'string') {
+      throw new BuiltinLlmConfigError(`${path}.apiKey`);
+    }
+    const apiKey = typeof rawApiKey === 'string' && rawApiKey.trim().length > 0
+      ? rawApiKey
+      : undefined;
+
+    return Object.freeze({
+      id,
+      ...(displayName === undefined ? {} : { displayName }),
+      baseURL,
+      ...(apiKey === undefined ? {} : { apiKey }),
+      models,
+    });
+  });
+  return Object.freeze({ sources: Object.freeze(sources) });
 }
 
-function normalizeBaseURL(value: unknown): string {
+export function builtinCatalogModelId(sourceId: string, upstreamModelId: string): string {
+  const escapedModelId = upstreamModelId.replace(/%/gu, '%25').replace(/:/gu, '%3A');
+  return `${sourceId}:${escapedModelId}`;
+}
+
+export function builtinCredentialPath(sourceId: string): string {
+  const escaped = sourceId.replace(/~/gu, '~0').replace(/\//gu, '~1');
+  return `/builtin/sources/${escaped}/apiKey`;
+}
+
+function normalizeBaseURL(value: unknown, fieldPath: string): string {
   if (
     typeof value !== 'string'
     || value.trim().length === 0
     || value.trim().includes('?')
     || value.trim().includes('#')
   ) {
-    throw new BuiltinLlmConfigError('baseURL');
+    throw new BuiltinLlmConfigError(fieldPath);
   }
 
   let url: URL;
   try {
     url = new URL(value.trim());
   } catch {
-    throw new BuiltinLlmConfigError('baseURL');
+    throw new BuiltinLlmConfigError(fieldPath);
   }
   if (
     (url.protocol !== 'http:' && url.protocol !== 'https:')
@@ -107,35 +156,34 @@ function normalizeBaseURL(value: unknown): string {
     || url.search.length > 0
     || url.hash.length > 0
   ) {
-    throw new BuiltinLlmConfigError('baseURL');
+    throw new BuiltinLlmConfigError(fieldPath);
   }
 
   return url.href.replace(/\/+$/u, '');
 }
 
-function validateModels(value: unknown): readonly BuiltinModelRegistration[] {
-  if (!Array.isArray(value)) throw new BuiltinLlmConfigError('models');
+function validateModels(value: unknown, path: string): readonly BuiltinModelRegistration[] {
+  if (!Array.isArray(value)) throw new BuiltinLlmConfigError(path);
 
   const modelIds = new Set<string>();
-  return value.map((entry, index) => {
-    const path = `models[${index}]`;
-    if (!isPlainObject(entry)) throw new BuiltinLlmConfigError(path);
+  return Object.freeze(value.map((entry, index) => {
+    const modelPath = `${path}[${index}]`;
+    if (!isPlainObject(entry)) throw new BuiltinLlmConfigError(modelPath);
     for (const field of Object.keys(entry)) {
       if (!MODEL_REGISTRATION_FIELDS.has(field)) {
-        throw new BuiltinLlmConfigError(`${path}.${field}`);
+        throw new BuiltinLlmConfigError(`${modelPath}.${field}`);
       }
     }
 
     const modelId = entry['modelId'];
-    if (typeof modelId !== 'string' || modelId.trim().length === 0) {
-      throw new BuiltinLlmConfigError(`${path}.modelId`);
+    if (typeof modelId !== 'string' || modelId.trim().length === 0 || modelIds.has(modelId)) {
+      throw new BuiltinLlmConfigError(`${modelPath}.modelId`);
     }
-    if (modelIds.has(modelId)) throw new BuiltinLlmConfigError(`${path}.modelId`);
     modelIds.add(modelId);
 
     const protocol = entry['protocol'];
     if (typeof protocol !== 'string' || !SUPPORTED_PROTOCOLS.has(protocol as BuiltinProtocol)) {
-      throw new BuiltinLlmConfigError(`${path}.protocol`);
+      throw new BuiltinLlmConfigError(`${modelPath}.protocol`);
     }
 
     const displayName = entry['displayName'];
@@ -143,11 +191,11 @@ function validateModels(value: unknown): readonly BuiltinModelRegistration[] {
       displayName !== undefined
       && (typeof displayName !== 'string' || displayName.trim().length === 0)
     ) {
-      throw new BuiltinLlmConfigError(`${path}.displayName`);
+      throw new BuiltinLlmConfigError(`${modelPath}.displayName`);
     }
     const endpoint = entry['endpoint'] === undefined
       ? undefined
-      : validateEndpoint(entry['endpoint'], `${path}.endpoint`);
+      : validateEndpoint(entry['endpoint'], `${modelPath}.endpoint`);
 
     const limits = {
       maximumContextTokens: entry['maximumContextTokens'],
@@ -157,7 +205,7 @@ function validateModels(value: unknown): readonly BuiltinModelRegistration[] {
     };
     for (const [field, limit] of Object.entries(limits)) {
       if (limit !== undefined && (!Number.isSafeInteger(limit) || (limit as number) <= 0)) {
-        throw new BuiltinLlmConfigError(`${path}.${field}`);
+        throw new BuiltinLlmConfigError(`${modelPath}.${field}`);
       }
     }
     if (
@@ -165,28 +213,28 @@ function validateModels(value: unknown): readonly BuiltinModelRegistration[] {
       && typeof limits.maximumPromptTokens === 'number'
       && limits.maximumPromptTokens > limits.maximumContextTokens
     ) {
-      throw new BuiltinLlmConfigError(`${path}.maximumPromptTokens`);
+      throw new BuiltinLlmConfigError(`${modelPath}.maximumPromptTokens`);
     }
     if (
       typeof limits.maximumContextTokens === 'number'
       && typeof limits.maximumOutputTokens === 'number'
       && limits.maximumOutputTokens > limits.maximumContextTokens
     ) {
-      throw new BuiltinLlmConfigError(`${path}.maximumOutputTokens`);
+      throw new BuiltinLlmConfigError(`${modelPath}.maximumOutputTokens`);
     }
 
     const reasoningConfig = normalizeBuiltinReasoningConfig({
       reasoning: entry['reasoning'],
-    }, index);
-    return {
+    }, modelPath);
+    return Object.freeze({
       modelId,
       protocol: protocol as BuiltinProtocol,
       ...(endpoint === undefined ? {} : { endpoint }),
       ...(displayName === undefined ? {} : { displayName }),
       ...copyConfiguredLimits(limits),
       ...reasoningConfig,
-    };
-  });
+    });
+  }));
 }
 
 function validateEndpoint(value: unknown, fieldPath: string): string {
@@ -207,11 +255,9 @@ export function normalizeBuiltinReasoningConfig(
   model: {
     readonly reasoning?: unknown;
   },
-  index: number,
+  modelPath: string,
 ): Pick<BuiltinModelRegistration, 'reasoning'> {
-  const path = `models[${index}]`;
-  const reasoning = validateReasoningCapabilities(model.reasoning, path);
-
+  const reasoning = validateReasoningCapabilities(model.reasoning, modelPath);
   return {
     ...(reasoning === undefined ? {} : { reasoning }),
   };

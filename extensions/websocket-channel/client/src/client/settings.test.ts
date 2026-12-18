@@ -191,10 +191,11 @@ describe('Settings client', () => {
     };
     expect(modelSettings(modelDraft(model))).toEqual(model);
     const section = parseSection({
-      id: 'llm', revision: 'revision', restartRequired: false, settings: { builtin: { models: [model] } },
-      form: { credentials: { '/builtin/apiKey': { configured: true, source: 'environment' } } },
+      id: 'llm', revision: 'revision', restartRequired: false,
+      settings: { builtin: { sources: [{ id: 'relay', baseURL: 'https://example.test', models: [model] }] } },
+      form: { credentials: { '/builtin/sources/relay/apiKey': { configured: true, source: 'environment' } } },
     });
-    expect(section.credentials['/builtin/apiKey']).toEqual({ configured: true, source: 'environment' });
+    expect(section.credentials['/builtin/sources/relay/apiKey']).toEqual({ configured: true, source: 'environment' });
     expect(section.settings).not.toHaveProperty('credentials');
     expect(() => modelSettings({ ...modelDraft(model), advanced: '[]' })).toThrow();
     expect(() => parseSection({})).toThrow();

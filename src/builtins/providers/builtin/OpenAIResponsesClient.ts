@@ -525,6 +525,16 @@ function readResponsesReplay(replay: ProviderReplayState): ResponsesReasoningIte
   return parsed.item;
 }
 
+export function isValidResponsesReplay(replay: ProviderReplayState): boolean {
+  try {
+    readResponsesReplay(replay);
+    return true;
+  } catch (error) {
+    if (error instanceof Error) return false;
+    throw error;
+  }
+}
+
 function reasoningItemToPayload(
   item: ResponsesReasoningItem,
 ): { [key: string]: ReplayJsonValue } {

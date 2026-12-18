@@ -3,26 +3,31 @@ import type {
   ModelInvocationRequest,
   ModelInvocationResponse,
   ModelStreamEvent,
+  ProviderReplayState,
 } from '../../../core/model-invocation/index.js';
 import type {
   ProviderConnection,
   ProviderProjectionEntry,
 } from '../../../core/model-resolution/index.js';
-import { AnthropicMessagesClient } from './AnthropicMessagesClient.js';
-import { OpenAIChatCompletionsClient } from './OpenAIChatCompletionsClient.js';
-import { OpenAIResponsesClient } from './OpenAIResponsesClient.js';
+import { AnthropicMessagesClient, isValidAnthropicReplay } from './AnthropicMessagesClient.js';
+import { isValidChatReplay, OpenAIChatCompletionsClient } from './OpenAIChatCompletionsClient.js';
+import { isValidResponsesReplay, OpenAIResponsesClient } from './OpenAIResponsesClient.js';
 import {
+  BUILTIN_SOURCE_CONNECTION_ID,
+  builtinCatalogModelId,
   DEFAULT_BUILTIN_CONTEXT_LIMIT,
   normalizeBuiltinReasoningConfig,
   type BuiltinLlmProviderConfig,
   type BuiltinModelRegistration,
   type BuiltinProtocol,
+  type BuiltinSourceConfig,
 } from './config.js';
 import type { ProtocolClientOptions } from './client-common.js';
 
 export const BUILTIN_PROVIDER_ID = 'builtin';
 export const BUILTIN_PROVIDER_DISPLAY_NAME = 'Built-in LLM';
 export const BUILTIN_MODEL_ROUTER_PROTOCOL = 'builtin-model-router';
+const SOURCE_REPLAY_FORMAT = 'builtin-source-thinking.v1';
 
 export interface BuiltinLlmProviderOptions {
   readonly fetch?: typeof fetch;
@@ -32,50 +37,72 @@ export interface BuiltinLlmProviderOptions {
   ) => ModelInvocationPort;
 }
 
+interface BuiltinRoute {
+  readonly source: BuiltinSourceConfig;
+  readonly model: BuiltinModelRegistration;
+  readonly catalogModelId: string;
+  readonly client: ModelInvocationPort;
+  readonly routeFingerprint: string;
+}
+
 export class BuiltinLlmProvider {
   readonly entry: ProviderProjectionEntry;
 
   constructor(config: BuiltinLlmProviderConfig, options: BuiltinLlmProviderOptions = {}) {
     const capturedConfig = captureConfig(config);
-    const registrations = new Map(
-      capturedConfig.models.map((model) => [model.modelId, model] as const),
-    );
-    const protocols = new Set(capturedConfig.models.map((model) => model.protocol));
-    const clients = new Map<BuiltinProtocol, ModelInvocationPort>();
-    for (const protocol of protocols) {
-      const clientOptions = Object.freeze({
-        baseURL: capturedConfig.baseURL,
-        modelEndpoints: new Map(capturedConfig.models.flatMap((model) => (
-          model.protocol === protocol && model.endpoint !== undefined
-            ? [[model.modelId, model.endpoint] as const]
-            : []
-        ))),
-        ...(capturedConfig.apiKey === undefined ? {} : { apiKey: capturedConfig.apiKey }),
-        ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-      });
-      clients.set(
-        protocol,
-        options.createClient?.(protocol, clientOptions)
-          ?? createProtocolClient(protocol, clientOptions, capturedConfig.models),
-      );
-    }
-    const invocationPort = new BuiltinModelRouter(registrations, clients);
+    const routes = new Map<string, BuiltinRoute>();
+    const catalogModels: { modelId: string; displayName: string; reasoning?: BuiltinModelRegistration['reasoning'] }[] = [];
 
+    for (const source of capturedConfig.sources) {
+      const clients = new Map<BuiltinProtocol, ModelInvocationPort>();
+      for (const protocol of new Set(source.models.map((model) => model.protocol))) {
+        const protocolModels = source.models.filter((model) => model.protocol === protocol);
+        const clientOptions = Object.freeze({
+          baseURL: source.baseURL,
+          modelEndpoints: new Map(protocolModels.flatMap((model) => (
+            model.endpoint === undefined ? [] : [[model.modelId, model.endpoint] as const]
+          ))),
+          ...(source.apiKey === undefined ? {} : { apiKey: source.apiKey }),
+          ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+        });
+        clients.set(
+          protocol,
+          options.createClient?.(protocol, clientOptions)
+            ?? createProtocolClient(protocol, clientOptions, protocolModels),
+        );
+      }
+
+      for (const model of source.models) {
+        const catalogModelId = builtinCatalogModelId(source.id, model.modelId);
+        const client = clients.get(model.protocol);
+        if (!client) throw new Error(`Built-in source ${JSON.stringify(source.id)} has no protocol Client.`);
+        routes.set(catalogModelId, {
+          source,
+          model,
+          catalogModelId,
+          client,
+          routeFingerprint: JSON.stringify([source.id, source.baseURL, model.protocol, model.endpoint ?? null]),
+        });
+        catalogModels.push({
+          modelId: catalogModelId,
+          displayName: `${source.displayName ?? source.id} / ${model.displayName ?? model.modelId}`,
+          ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+        });
+      }
+    }
+
+    const invocationPort = new BuiltinModelRouter(routes);
     const snapshot = Object.freeze({
-      models: Object.freeze(capturedConfig.models.map((model) => Object.freeze({
+      models: Object.freeze(catalogModels.map((model) => Object.freeze({
         modelId: model.modelId,
-        ...(model.displayName === undefined ? {} : { displayName: model.displayName }),
+        displayName: model.displayName,
         ...(model.reasoning === undefined
           ? {}
-          : {
-              capabilities: Object.freeze({
-                reasoning: model.reasoning,
-              }),
-            }),
+          : { capabilities: Object.freeze({ reasoning: model.reasoning }) }),
       }))),
       resolveModel: (modelId: string, connection: ProviderConnection) => {
-        const registration = registrations.get(modelId);
-        if (!registration) {
+        const route = routes.get(modelId);
+        if (!route) {
           return {
             ok: false,
             category: 'model_rejected',
@@ -92,29 +119,27 @@ export class BuiltinLlmProvider {
             facts: Object.freeze({
               toolResultImages: true,
               effectiveContextLimit:
-                registration.maximumPromptTokens
-                ?? registration.maximumContextTokens
+                route.model.maximumPromptTokens
+                ?? route.model.maximumContextTokens
                 ?? DEFAULT_BUILTIN_CONTEXT_LIMIT,
-              ...(registration.maximumContextTokens === undefined
+              ...(route.model.maximumContextTokens === undefined
                 ? {}
-                : { maximumContextTokens: registration.maximumContextTokens }),
-              ...(registration.maximumPromptTokens === undefined
+                : { maximumContextTokens: route.model.maximumContextTokens }),
+              ...(route.model.maximumPromptTokens === undefined
                 ? {}
-                : { maximumPromptTokens: registration.maximumPromptTokens }),
-              ...(registration.maximumOutputTokens === undefined
+                : { maximumPromptTokens: route.model.maximumPromptTokens }),
+              ...(route.model.maximumOutputTokens === undefined
                 ? {}
-                : { maximumOutputTokens: registration.maximumOutputTokens }),
-              ...(registration.reasoning === undefined
-                ? {}
-                : { reasoning: registration.reasoning }),
+                : { maximumOutputTokens: route.model.maximumOutputTokens }),
+              ...(route.model.reasoning === undefined ? {} : { reasoning: route.model.reasoning }),
             }),
-            ...(registration.outputTokenLimit === undefined
+            ...(route.model.outputTokenLimit === undefined
               ? {}
               : {
                   invocationDefaults: Object.freeze({
                     outputTokenLimit: resolveOutputTokenLimit(
-                      registration.outputTokenLimit,
-                      registration.maximumOutputTokens,
+                      route.model.outputTokenLimit,
+                      route.model.maximumOutputTokens,
                     ),
                   }),
                 }),
@@ -132,59 +157,173 @@ export class BuiltinLlmProvider {
       },
       resolveConnection: () => ({
         ok: true,
-        connection: Object.freeze({ endpointId: capturedConfig.baseURL }),
+        connection: Object.freeze({ endpointId: BUILTIN_SOURCE_CONNECTION_ID }),
       } as const),
     });
   }
 }
 
 export class BuiltinModelRouter implements ModelInvocationPort {
-  constructor(
-    private readonly registrations: ReadonlyMap<string, BuiltinModelRegistration>,
-    private readonly clients: ReadonlyMap<BuiltinProtocol, ModelInvocationPort>,
-  ) {}
+  constructor(private readonly routes: ReadonlyMap<string, BuiltinRoute>) {}
 
   async *chatStream(request: ModelInvocationRequest): AsyncIterable<ModelStreamEvent> {
-    const { client, registration } = this.resolveRoute(request.model);
-    yield* client.chatStream(withRegistrationDefaults(request, registration));
+    const route = this.resolveRoute(request.model);
+    const upstreamRequest = prepareRequest(request, route);
+    for await (const event of route.client.chatStream(upstreamRequest)) {
+      yield projectEvent(event, route);
+    }
   }
 
   async chat(request: ModelInvocationRequest): Promise<ModelInvocationResponse> {
-    const { client, registration } = this.resolveRoute(request.model);
-    return await client.chat(withRegistrationDefaults(request, registration));
+    const route = this.resolveRoute(request.model);
+    const response = await route.client.chat(prepareRequest(request, route));
+    return projectResponse(response, route);
   }
 
-  private resolveRoute(modelId: string): {
-    client: ModelInvocationPort;
-    registration: BuiltinModelRegistration;
-  } {
-    const registration = this.registrations.get(modelId);
-    if (!registration) {
+  private resolveRoute(modelId: string): BuiltinRoute {
+    const route = this.routes.get(modelId);
+    if (!route) {
       throw new Error(`Built-in LLM Provider has no registration for model ${JSON.stringify(modelId)}.`);
     }
-    const client = this.clients.get(registration.protocol);
-    if (!client) {
-      throw new Error(
-        `Built-in LLM Provider has no Client for protocol ${JSON.stringify(registration.protocol)}.`,
-      );
-    }
-    return { client, registration };
+    return route;
   }
 }
 
-function withRegistrationDefaults(
-  request: ModelInvocationRequest,
-  registration: BuiltinModelRegistration,
-): ModelInvocationRequest {
-  const requestedLimit = request.outputTokenLimit ?? registration.outputTokenLimit;
-  if (requestedLimit === undefined) return request;
+function prepareRequest(request: ModelInvocationRequest, route: BuiltinRoute): ModelInvocationRequest {
+  const requestedLimit = request.outputTokenLimit ?? route.model.outputTokenLimit;
   return {
     ...request,
-    outputTokenLimit: resolveOutputTokenLimit(
-      requestedLimit,
-      registration.maximumOutputTokens,
-    ),
+    model: route.model.modelId,
+    ...(requestedLimit === undefined ? {} : {
+      outputTokenLimit: resolveOutputTokenLimit(requestedLimit, route.model.maximumOutputTokens),
+    }),
+    messages: request.messages.flatMap((message) => {
+      if (message.role !== 'assistant' || typeof message.content === 'string') return [message];
+      let replayedThinking = false;
+      const content = message.content.flatMap((block) => {
+        if (block.type !== 'thinking') return [block];
+        if (block.status !== 'complete' || !message.invocation) return [];
+        const source = message.invocation.source;
+        if (
+          source.providerId !== BUILTIN_PROVIDER_ID
+          || source.requestModelId !== route.catalogModelId
+          || source.wireProtocol !== route.model.protocol
+        ) return [];
+        const replay = unwrapReplay(block.replay, route);
+        if (!replay || !isValidProtocolReplay(route.model.protocol, replay)) return [];
+        replayedThinking = true;
+        return [{ ...block, replay }];
+      });
+      if (content.length === 0) return [];
+      if (!replayedThinking) return [{ ...message, content }];
+      return [{
+        ...message,
+        content,
+        invocation: {
+          ...message.invocation!,
+          source: {
+            ...message.invocation!.source,
+            providerId: BUILTIN_PROVIDER_ID,
+            connectionId: route.source.baseURL,
+            requestModelId: route.model.modelId,
+            wireProtocol: route.model.protocol,
+          },
+        },
+      }];
+    }),
   };
+}
+
+function projectEvent(event: ModelStreamEvent, route: BuiltinRoute): ModelStreamEvent {
+  if (event.type === 'message_start' && event.invocation) {
+    return {
+      ...event,
+      invocation: {
+        ...event.invocation,
+        source: projectSource(event.invocation.source, route),
+      },
+    };
+  }
+  if (event.type === 'thinking_end' && event.completion.status === 'complete') {
+    return {
+      ...event,
+      completion: {
+        ...event.completion,
+        replay: wrapReplay(event.completion.replay, route),
+      },
+    };
+  }
+  return event;
+}
+
+function projectResponse(response: ModelInvocationResponse, route: BuiltinRoute): ModelInvocationResponse {
+  return {
+    ...response,
+    ...(response.invocation === undefined ? {} : {
+      invocation: {
+        ...response.invocation,
+        source: projectSource(response.invocation.source, route),
+      },
+    }),
+    content: response.content.map((block) => (
+      block.type === 'thinking' && block.status === 'complete'
+        ? { ...block, replay: wrapReplay(block.replay, route) }
+        : block
+    )),
+  };
+}
+
+function projectSource(
+  source: NonNullable<Extract<ModelStreamEvent, { type: 'message_start' }>['invocation']>['source'],
+  route: BuiltinRoute,
+) {
+  return {
+    ...source,
+    providerId: BUILTIN_PROVIDER_ID,
+    connectionId: BUILTIN_SOURCE_CONNECTION_ID,
+    requestModelId: route.catalogModelId,
+    wireProtocol: route.model.protocol,
+  };
+}
+
+function wrapReplay(replay: ProviderReplayState, route: BuiltinRoute): ProviderReplayState {
+  return {
+    format: SOURCE_REPLAY_FORMAT,
+    payload: {
+      sourceId: route.source.id,
+      routeFingerprint: route.routeFingerprint,
+      upstreamFormat: replay.format,
+      upstreamPayload: replay.payload,
+    },
+  };
+}
+
+function unwrapReplay(replay: ProviderReplayState, route: BuiltinRoute): ProviderReplayState | undefined {
+  const payload = replay.payload;
+  if (
+    replay.format !== SOURCE_REPLAY_FORMAT
+    || payload['sourceId'] !== route.source.id
+    || payload['routeFingerprint'] !== route.routeFingerprint
+    || typeof payload['upstreamFormat'] !== 'string'
+    || typeof payload['upstreamPayload'] !== 'object'
+    || payload['upstreamPayload'] === null
+    || Array.isArray(payload['upstreamPayload'])
+  ) return undefined;
+  return {
+    format: payload['upstreamFormat'],
+    payload: payload['upstreamPayload'] as ProviderReplayState['payload'],
+  };
+}
+
+function isValidProtocolReplay(protocol: BuiltinProtocol, replay: ProviderReplayState): boolean {
+  switch (protocol) {
+    case 'anthropic-messages':
+      return isValidAnthropicReplay(replay);
+    case 'openai-responses':
+      return isValidResponsesReplay(replay);
+    case 'openai-chat-completions':
+      return isValidChatReplay(replay);
+  }
 }
 
 function resolveOutputTokenLimit(
@@ -203,9 +342,7 @@ function createProtocolClient(
 ): ModelInvocationPort {
   switch (protocol) {
     case 'anthropic-messages':
-      return new AnthropicMessagesClient({
-        ...options,
-      });
+      return new AnthropicMessagesClient({ ...options });
     case 'openai-responses':
       return new OpenAIResponsesClient({
         ...options,
@@ -232,14 +369,12 @@ function thinkingSwitchModels(
 
 function captureConfig(config: BuiltinLlmProviderConfig): BuiltinLlmProviderConfig {
   return Object.freeze({
-    baseURL: config.baseURL,
-    ...(config.apiKey === undefined ? {} : { apiKey: config.apiKey }),
-    models: Object.freeze(config.models.map((model, index) => {
-      const reasoningConfig = normalizeBuiltinReasoningConfig(model, index);
-      return Object.freeze({
+    sources: Object.freeze(config.sources.map((source) => Object.freeze({
+      ...source,
+      models: Object.freeze(source.models.map((model, index) => Object.freeze({
         ...model,
-        ...reasoningConfig,
-      });
-    })),
+        ...normalizeBuiltinReasoningConfig(model, `sources[${source.id}].models[${index}]`),
+      }))),
+    }))),
   });
 }

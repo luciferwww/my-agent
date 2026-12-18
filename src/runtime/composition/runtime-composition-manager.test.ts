@@ -166,12 +166,13 @@ function harness(
 describe('RuntimeCompositionManager', () => {
   function llm(modelId: string): LLMConfig {
     return {
-      builtin: {
+      builtin: { sources: [{
+        id: 'relay',
         baseURL: 'https://example.test',
         apiKey: 'not-for-client-results',
         models: [{ modelId, protocol: 'openai-responses' }],
-      },
-      defaultModel: { providerId: 'builtin', modelId },
+      }] },
+      defaultModel: { providerId: 'builtin', modelId: `relay:${modelId}` },
     };
   }
 
@@ -202,8 +203,8 @@ describe('RuntimeCompositionManager', () => {
     expect(second).toMatchObject({ outcome: 'published', generation: 3 });
     expect(third).toMatchObject({ outcome: 'published', generation: 4 });
     expect(oldTree.snapshot.defaultModel?.modelId).toBe('first');
-    expect((await oldTree.snapshot.providers[0]!.getModelCatalog()).models[0]?.modelId).toBe('first');
-    expect(manager.currentSnapshot().defaultModel?.modelId).toBe('third');
+    expect((await oldTree.snapshot.providers[0]!.getModelCatalog()).models[0]?.modelId).toBe('relay:first');
+    expect(manager.currentSnapshot().defaultModel?.modelId).toBe('relay:third');
     expect(coordinator.generationState(2)).toBe('retiring');
     expect(ledger.view(oldInstanceId)).toMatchObject({
       state: 'handed-off', ownerRetained: true,
@@ -226,14 +227,15 @@ describe('RuntimeCompositionManager', () => {
 
   it('captures changed defaults while reusing an unchanged Built-in instance', async () => {
     const initial: LLMConfig = {
-      builtin: {
+      builtin: { sources: [{
+        id: 'relay',
         baseURL: 'https://example.test',
         models: [
           { modelId: 'first', protocol: 'openai-responses' },
           { modelId: 'second', protocol: 'openai-responses' },
         ],
-      },
-      defaultModel: { providerId: 'builtin', modelId: 'first' },
+      }] },
+      defaultModel: { providerId: 'builtin', modelId: 'relay:first' },
     };
     const createBuiltinProviderUnit = vi.fn(createBuiltinLlmProviderUnit);
     const { coordinator, manager } = harness([], { createBuiltinProviderUnit });
@@ -242,11 +244,11 @@ describe('RuntimeCompositionManager', () => {
     const tree = coordinator.captureRootGeneration();
     const instanceId = tree.snapshot.units[0]!.instanceId;
     await manager.applyLlmConfiguration({
-      ...initial, defaultModel: { providerId: 'builtin', modelId: 'second' },
+      ...initial, defaultModel: { providerId: 'builtin', modelId: 'relay:second' },
     });
     expect(manager.currentSnapshot().units[0]!.instanceId).toBe(instanceId);
-    expect(tree.snapshot.defaultModel?.modelId).toBe('first');
-    expect(manager.currentSnapshot().defaultModel?.modelId).toBe('second');
+    expect(tree.snapshot.defaultModel?.modelId).toBe('relay:first');
+    expect(manager.currentSnapshot().defaultModel?.modelId).toBe('relay:second');
     expect(createBuiltinProviderUnit).toHaveBeenCalledTimes(1);
     tree.release();
     await manager.shutdown();

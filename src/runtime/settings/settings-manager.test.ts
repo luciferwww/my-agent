@@ -19,7 +19,7 @@ import { finalizeRegistrySnapshot, resolveStagedRegistryCandidate, stageRegistry
 import { resolveSandboxConfig } from '../../builtins/tools/environment/index.js';
 
 const model = { modelId: 'one', protocol: 'openai-responses' };
-const settings = { builtin: { baseURL: 'https://updated.example/v1', models: [model] } };
+const settings = { builtin: { sources: [{ id: 'relay', baseURL: 'https://updated.example/v1', models: [model] }] } };
 const metadata: Pick<ExtensionAcquisitionResult, 'discovery' | 'diagnostics'> = {
   discovery: {
     candidates: ['relay', 'other'].map((id) => ({
@@ -122,7 +122,7 @@ describe('SettingsManager', () => {
   beforeEach(async () => {
     agentHome = await mkdtemp(join(tmpdir(), 'settings-manager-'));
     document = {
-      llm: { builtin: { ...settings.builtin, apiKey: '${SAVED_KEY}' } },
+      llm: { builtin: { sources: [{ ...settings.builtin.sources[0], apiKey: '${SAVED_KEY}' }] } },
       extensions: { entries: {
         relay: { config: { label: 'initial', token: 'private-secret', hidden: { secret: 'nested-secret' } } },
         other: { enabled: false, config: {} },
@@ -372,7 +372,9 @@ describe('SettingsManager', () => {
     for (const secret of ['SAVED_KEY', 'runtime-secret', 'private-secret', 'nested-secret']) {
       expect(serialized).not.toContain(secret);
     }
-    expect(section(loaded)).toMatchObject({ form: { credentials: { '/builtin/apiKey': { configured: true, source: 'environment' } } } });
+    expect(section(loaded)).toMatchObject({
+      form: { credentials: { '/builtin/sources/relay/apiKey': { configured: true, source: 'environment' } } },
+    });
     expect(section(loaded, 'other')).toMatchObject({ diagnostics: metadata.diagnostics });
     expect(loaded).toMatchObject({ output: { diagnostics: metadata.diagnostics } });
     expect(revision(await f.load())).toBe(revision(loaded));
@@ -432,8 +434,10 @@ describe('SettingsManager', () => {
     const saved = await f.update(initial);
     expect(saved).toMatchObject({ ok: true, output: { section: { applicationStatus: 'current' } } });
     expect(revision(saved)).not.toBe(initial);
-    expect(f.apply).toHaveBeenCalledWith({ builtin: { ...settings.builtin, apiKey: 'runtime-secret' } });
-    expect((await read()).llm.builtin.apiKey).toBe('${SAVED_KEY}');
+    expect(f.apply).toHaveBeenCalledWith({
+      builtin: { sources: [{ ...settings.builtin.sources[0], apiKey: 'runtime-secret' }] },
+    });
+    expect((await read()).llm.builtin.sources[0].apiKey).toBe('${SAVED_KEY}');
     expect(await f.update(initial)).toMatchObject({ ok: false, error: { code: 'revision_conflict' } });
     expect(f.save).toHaveBeenCalledOnce();
   });
@@ -498,7 +502,10 @@ describe('SettingsManager', () => {
       }
       catalog.mockResolvedValueOnce({ generation: 1, defaultSelection: { state: 'unset' }, providers: [] })
         .mockRejectedValueOnce(new Error('Provider contract failure'));
-      const updated = { ...settings, builtin: { ...settings.builtin, baseURL: 'https://updated.test/v1' } };
+      const updated = {
+        ...settings,
+        builtin: { sources: [{ ...settings.builtin.sources[0], baseURL: 'https://updated.test/v1' }] },
+      };
       const result = await f.update(initial, updated);
       expect(result).toMatchObject({
         ok: false, error: { code: 'catalog_failed' },
@@ -509,7 +516,9 @@ describe('SettingsManager', () => {
       expect(f.restore).toHaveBeenCalledTimes(outcome === 'published' ? 0 : 1);
       expect(revision(result)).not.toBe(initial);
       const saved = await read();
-      if (outcome === 'published') expect(saved.llm.builtin.baseURL).toBe(updated.builtin.baseURL);
+      if (outcome === 'published') {
+        expect(saved.llm.builtin.sources[0].baseURL).toBe(updated.builtin.sources[0].baseURL);
+      }
       else expect(saved).toEqual(document);
     },
   );
@@ -519,7 +528,9 @@ describe('SettingsManager', () => {
     await write(document);
     const f = fixture({ environment: {} });
     const initial = revision(await f.load());
-    const result = await f.update(initial, settings, 'llm', { '/builtin/apiKey': { operation: 'replace', value: '${UNAVAILABLE_KEY}' } });
+    const result = await f.update(initial, settings, 'llm', {
+      '/builtin/sources/relay/apiKey': { operation: 'replace', value: '${UNAVAILABLE_KEY}' },
+    });
     expect(result).toMatchObject({ ok: false, error: { code: 'application_failed_rolled_back' }, output: { rollback: 'completed', section: { settings: {} } } });
     expect(revision(result)).not.toBe(initial);
     expect(await read()).toEqual({});
@@ -563,7 +574,9 @@ describe('SettingsManager', () => {
     const previous = await read();
     const nextRevision = record(failed.output)['revision'];
     if (typeof nextRevision !== 'string') throw new Error('Expected current revision.');
-    const next = await f.update(nextRevision, { builtin: { ...settings.builtin, baseURL: 'https://later.example/v1' } });
+    const next = await f.update(nextRevision, {
+      builtin: { sources: [{ ...settings.builtin.sources[0], baseURL: 'https://later.example/v1' }] },
+    });
     expect(next).toMatchObject({ ok: false, error: { code: 'application_failed_rolled_back' } });
     expect(await read()).toEqual(previous);
     expect(await f.load()).toMatchObject({ ok: true, output: { sections: expect.arrayContaining([expect.objectContaining({ applicationStatus: 'not_applied' })]) } });
@@ -671,26 +684,36 @@ describe('SettingsManager', () => {
     const loaded = await f.load();
     const candidate = { settings: settings.builtin, expectedRevision: revision(loaded) };
     const test = (builtin: unknown) => f.manager.execute({
-      requestId: 'draft-test', action: 'test_llm_model', input: { reference: { providerId: 'builtin', modelId: 'one' }, builtin },
+      requestId: 'draft-test', action: 'test_llm_model',
+      input: { reference: { providerId: 'builtin', modelId: 'relay:one' }, builtin },
     });
     expect(await test({ ...candidate, expectedRevision: 'stale' }))
       .toMatchObject({ ok: false, error: { code: 'revision_conflict' } });
     expect(unit.factory).not.toHaveBeenCalled();
     const result = await test(candidate);
-    expect(result).toMatchObject({ ok: true, output: { reference: { providerId: 'builtin', modelId: 'one' }, outcome: 'completed' } });
-    expect(unit.factory.mock.calls[0]?.[0]).toMatchObject({ apiKey: 'runtime-secret' });
+    expect(result).toMatchObject({ ok: true, output: { reference: { providerId: 'builtin', modelId: 'relay:one' }, outcome: 'completed' } });
+    expect(unit.factory.mock.calls[0]?.[0].sources[0]).toMatchObject({ apiKey: 'runtime-secret' });
     expect(chat.mock.calls[0]).toEqual([expect.objectContaining({
       model: 'one', messages: [{ role: 'user', content: 'Reply with OK.' }],
       outputTokenLimit: 64, signal: expect.any(AbortSignal),
     })]);
     expect(chat.mock.calls[0]?.[0]).not.toHaveProperty('sessionId');
     expect(JSON.stringify(result)).not.toContain('private-upstream-body');
-    expect(await test({ ...candidate, expectedRevision: 'stale', credentials: { '/builtin/apiKey': { operation: 'replace', value: '${SAVED_KEY}' } } }))
+    expect(await test({
+      ...candidate, expectedRevision: 'stale',
+      credentials: { '/builtin/sources/relay/apiKey': { operation: 'replace', value: '${SAVED_KEY}' } },
+    }))
       .toMatchObject({ ok: true });
-    expect(await test({ ...candidate, expectedRevision: 'stale', credentials: { '/builtin/apiKey': { operation: 'clear' } } }))
+    expect(await test({
+      ...candidate, expectedRevision: 'stale',
+      credentials: { '/builtin/sources/relay/apiKey': { operation: 'clear' } },
+    }))
       .toMatchObject({ ok: true });
-    expect(unit.factory.mock.calls[2]?.[0]).not.toHaveProperty('apiKey');
-    const missing = await test({ ...candidate, credentials: { '/builtin/apiKey': { operation: 'replace', value: '${PRIVATE_MISSING_KEY}' } } });
+    expect(unit.factory.mock.calls[2]?.[0].sources[0]).not.toHaveProperty('apiKey');
+    const missing = await test({
+      ...candidate,
+      credentials: { '/builtin/sources/relay/apiKey': { operation: 'replace', value: '${PRIVATE_MISSING_KEY}' } },
+    });
     expect(missing.ok).toBe(false);
     expect(JSON.stringify(missing)).not.toContain('PRIVATE_MISSING_KEY');
     expect(chat).toHaveBeenCalledTimes(3);

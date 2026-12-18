@@ -13,6 +13,7 @@ retaining a Change record.
 
 ## Active
 
+- [Built-in Multiple Sources](active/builtin-multiple-sources/design.md) — Delivery authorized; source-scoped URLs/credentials, source-qualified model identity, Source-owned Thinking replay compatibility and breaking configuration cutover. Implementation is in progress.
 - [Session Work Files](active/session-work-files/plan.md) — Windows and Linux Session-scoped host Bridge grant and default output guidance. The owner verified default saving on a real Windows Agent with Sandbox on and off; `exec` grants remain out of scope.
 
 ## Archived

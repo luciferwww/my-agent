@@ -501,8 +501,15 @@ describe('WebSocketChannel', () => {
     it('runs real Settings save, rollback and model Test through the socket without exposing credentials', async () => {
       const directory = await mkdtemp(join(tmpdir(), 'settings-wire-'));
       temporaryDirectories.push(directory);
-      const builtin = { baseURL: 'https://fake.example/v1', models: [{ modelId: 'one', protocol: 'openai-responses' }] };
-      const document = { llm: { builtin: { ...builtin, apiKey: '${WIRE_KEY}' } } };
+      const builtin = {
+        sources: [{
+          id: 'relay', baseURL: 'https://fake.example/v1',
+          models: [{ modelId: 'one', protocol: 'openai-responses' }],
+        }],
+      };
+      const document = { llm: { builtin: { sources: [{
+        ...builtin.sources[0], apiKey: '${WIRE_KEY}',
+      }] } } };
       await writeFile(join(directory, 'config.json'), JSON.stringify(document));
       const chat = vi.fn(async () => ({
         content: [], toolCalls: [], stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 },
@@ -544,13 +551,17 @@ describe('WebSocketChannel', () => {
         if (!Array.isArray(sections)) throw new Error('Expected Settings sections.');
         const initial = parseSection(sections[0]);
         const tested = await execute('test_llm_model', {
-          reference: { providerId: 'builtin', modelId: 'one' },
+          reference: { providerId: 'builtin', modelId: 'relay:one' },
           builtin: { settings: builtin, expectedRevision: initial.revision },
         });
         expect(tested).toMatchObject({ ok: true, output: { outcome: 'completed' } });
         expect(chat).toHaveBeenCalledOnce();
         expect(JSON.parse(await readFile(join(directory, 'config.json'), 'utf8'))).toEqual(document);
-        const draft = { builtin: { ...builtin, baseURL: 'https://changed.example/v1' } };
+        const draft = {
+          builtin: { sources: [{
+            ...builtin.sources[0], baseURL: 'https://changed.example/v1',
+          }] },
+        };
         const rolledBack = await execute('update', { sectionId: 'llm', expectedRevision: initial.revision, settings: draft });
         expect(rolledBack).toMatchObject({ ok: false, output: { rollback: 'completed', fileState: 'restored', modelCatalog: { generation: 1 } } });
         const restored = parseSection(object(rolledBack.output)['section']);
@@ -559,7 +570,9 @@ describe('WebSocketChannel', () => {
         expect(await execute('update', { sectionId: 'llm', expectedRevision: restored.revision, settings: draft }))
           .toMatchObject({ ok: true });
         const saved = JSON.parse(await readFile(join(directory, 'config.json'), 'utf8'));
-        expect(saved.llm.builtin).toMatchObject({ baseURL: draft.builtin.baseURL, apiKey: '${WIRE_KEY}' });
+        expect(saved.llm.builtin.sources[0]).toMatchObject({
+          baseURL: draft.builtin.sources[0].baseURL, apiKey: '${WIRE_KEY}',
+        });
         for (const result of [loaded, tested, rolledBack]) {
           expect(JSON.stringify(result)).not.toContain('WIRE_KEY');
           expect(JSON.stringify(result)).not.toContain('fake-wire-secret');

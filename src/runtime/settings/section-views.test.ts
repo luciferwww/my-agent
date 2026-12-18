@@ -107,7 +107,7 @@ describe('LLM section projection', () => {
     expect(llmView()).toEqual({
       id: 'llm', revision: 'revision-llm', restartRequired: false,
       applicationStatus: 'current', settings: {},
-      form: { credentials: { '/builtin/apiKey': { configured: false } } },
+      form: { credentials: {} },
     });
   });
 
@@ -129,17 +129,21 @@ describe('LLM section projection', () => {
     { key: 'literal-key-sentinel', metadata: { configured: true, source: 'literal' } },
     { key: '${VIEW_KEY_SENTINEL}', metadata: { configured: true, source: 'environment' } },
   ])('redacts Built-in credential while preserving its metadata: $metadata', ({ key, metadata }) => {
-    const builtin = {
+    const source = {
+      id: 'relay',
       baseURL: 'https://example.test/v1',
       models: [{ modelId: 'model', protocol: 'openai-responses' as const }],
       ...(key === undefined ? {} : { apiKey: key }),
     };
+    const builtin = { sources: [source] };
     const before = structuredClone(builtin);
     const view = llmView({ builtin });
     expect(view.settings).toEqual({
-      builtin: { baseURL: builtin.baseURL, models: builtin.models },
+      builtin: { sources: [{
+        id: source.id, baseURL: source.baseURL, models: source.models,
+      }] },
     });
-    expect(view.form.credentials['/builtin/apiKey']).toEqual(metadata);
+    expect(view.form.credentials['/builtin/sources/relay/apiKey']).toEqual(metadata);
     const serialized = JSON.stringify(view);
     expect(serialized).not.toContain('literal-key-sentinel');
     expect(serialized).not.toContain('VIEW_KEY_SENTINEL');
@@ -149,10 +153,13 @@ describe('LLM section projection', () => {
 
   it('propagates invalid LLM validation rather than returning an empty safe-looking section', () => {
     expect(() => llmView({ builtin: {
-      baseURL: 'https://example.test/v1',
-      models: [{ modelId: 'model', protocol: 'openai-responses' }],
-      apiKey: '${invalid-reference-sentinel}',
-    } })).toThrow(/llm\.builtin\.apiKey/);
+      sources: [{
+        id: 'relay',
+        baseURL: 'https://example.test/v1',
+        models: [{ modelId: 'model', protocol: 'openai-responses' }],
+        apiKey: '${invalid-reference-sentinel}',
+      }],
+    } })).toThrow(/llm\.builtin\.sources\[0\]\.apiKey/);
   });
 });
 

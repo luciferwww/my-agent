@@ -1,4 +1,7 @@
 export {
+  BUILTIN_SOURCE_CONNECTION_ID,
+  builtinCatalogModelId,
+  builtinCredentialPath,
   BuiltinLlmConfigError,
   DEFAULT_ANTHROPIC_MAX_TOKENS,
   DEFAULT_BUILTIN_CONTEXT_LIMIT,
@@ -8,6 +11,7 @@ export type {
   BuiltinLlmProviderConfig,
   BuiltinModelRegistration,
   BuiltinProtocol,
+  BuiltinSourceConfig,
   LLMConfig,
 } from './config.js';
 export {

@@ -9,15 +9,18 @@ describe('Built-in LLM Provider Runtime Unit', () => {
   it('captures configuration and publishes the Built-in Provider through registration', async () => {
     const createClient = vi.fn(() => ({}) as never);
     const config = {
-      baseURL: 'https://example.test/v1',
-      models: [{
-        modelId: 'model-a',
-        protocol: 'openai-responses' as const,
-        displayName: 'Model A',
+      sources: [{
+        id: 'relay',
+        baseURL: 'https://example.test/v1',
+        models: [{
+          modelId: 'model-a',
+          protocol: 'openai-responses' as const,
+          displayName: 'Model A',
+        }],
       }],
     };
     const unit = createBuiltinLlmProviderUnit(config, { createClient });
-    config.models[0]!.modelId = 'changed';
+    config.sources[0]!.models[0]!.modelId = 'changed';
 
     expect(unit).toMatchObject({
       unitId: BUILTIN_LLM_PROVIDER_UNIT_ID,
@@ -37,7 +40,7 @@ describe('Built-in LLM Provider Runtime Unit', () => {
       getModelCatalog: expect.any(Function),
     }));
     expect((await registerProvider.mock.calls[0]![0].getModelCatalog()).models).toEqual([
-      { modelId: 'model-a', displayName: 'Model A' },
+      { modelId: 'relay:model-a', displayName: 'relay / Model A' },
     ]);
     expect(createClient).toHaveBeenCalledOnce();
   });
@@ -45,8 +48,7 @@ describe('Built-in LLM Provider Runtime Unit', () => {
   it('publishes an empty Catalog without creating a Protocol Client', async () => {
     const createClient = vi.fn();
     const unit = createBuiltinLlmProviderUnit({
-      baseURL: 'https://example.test/v1',
-      models: [],
+      sources: [],
     }, { createClient });
     const instance = await unit.create(new AbortController().signal);
     const registerProvider = vi.fn();

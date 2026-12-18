@@ -13,7 +13,7 @@ import type { AgentConfigDocument } from './types.js';
 import { replaceAgentConfigFile } from './file-publication.js';
 
 const model = { modelId: 'one', protocol: 'openai-responses' };
-const settings = { builtin: { baseURL: 'https://new.example/v1', models: [model] } };
+const settings = { builtin: { sources: [{ id: 'relay', baseURL: 'https://new.example/v1', models: [model] }] } };
 const schema = {
   type: 'object',
   properties: {
@@ -270,7 +270,9 @@ describe('Agent Home section editing', () => {
 
   it('reads the current file, preserves other sections and keeps an unresolved raw credential', async () => {
     const document: AgentConfigDocument = {
-      llm: { builtin: { baseURL: 'https://old.example', apiKey: '${SETTINGS_UNAVAILABLE_KEY}', models: [model] } },
+      llm: { builtin: { sources: [{
+        id: 'relay', baseURL: 'https://old.example', apiKey: '${SETTINGS_UNAVAILABLE_KEY}', models: [model],
+      }] } },
       agents: { steeringEnabled: false },
       extensions: { entries: { other: { enabled: false, config: { secret: 'untouched' } } } },
     };
@@ -279,7 +281,9 @@ describe('Agent Home section editing', () => {
     expect(committed.previous).toEqual({ kind: 'llm', value: document.llm });
     expect(await read()).toEqual({
       ...document,
-      llm: { builtin: { ...settings.builtin, apiKey: '${SETTINGS_UNAVAILABLE_KEY}' } },
+      llm: { builtin: { sources: [{
+        ...settings.builtin.sources[0], apiKey: '${SETTINGS_UNAVAILABLE_KEY}',
+      }] } },
     });
     expect(committed.document).toEqual(await read());
     expect(await readdir(agentHome)).toEqual(['config.json']);
@@ -287,40 +291,70 @@ describe('Agent Home section editing', () => {
 
   it('preserves unopened fields only on retained model identities and never resurrects deleted rows', () => {
     const current: AgentConfigDocument = {
-      llm: { builtin: { baseURL: 'https://old.example', models: [
+      llm: { builtin: { sources: [{ id: 'relay', baseURL: 'https://old.example', models: [
         { ...model, endpoint: 'old', outputTokenLimit: 256, reasoning: { efforts: ['high'] } },
         { modelId: 'deleted', protocol: 'openai-responses', outputTokenLimit: 128 },
-      ] } },
+      ] }] } },
     };
     const edited = editAgentConfigSection(current, { kind: 'llm', settings });
     expect(edited.document.llm?.builtin).toEqual({
-      ...settings.builtin,
-      models: [{ ...model, outputTokenLimit: 256, reasoning: { efforts: ['high'] } }],
+      sources: [{
+        ...settings.builtin.sources[0],
+        models: [{ ...model, outputTokenLimit: 256, reasoning: { efforts: ['high'] } }],
+      }],
     });
-    expect(current.llm?.builtin).toMatchObject({ models: [{ endpoint: 'old' }, { modelId: 'deleted' }] });
+    expect(current.llm?.builtin).toMatchObject({
+      sources: [{ models: [{ endpoint: 'old' }, { modelId: 'deleted' }] }],
+    });
   });
 
   it.each(['keep', 'clear', 'replace'] as const)('handles the explicit %s credential intent', (operation) => {
     const result = editAgentConfigSection({
-      llm: { builtin: { ...settings.builtin, apiKey: '${OLD_KEY}' } },
+      llm: { builtin: { sources: [{ ...settings.builtin.sources[0], apiKey: '${OLD_KEY}' }] } },
     }, {
       kind: 'llm', settings,
-      credentials: { '/builtin/apiKey': operation === 'replace' ? { operation, value: '${NEW_KEY}' } : { operation } },
+      credentials: {
+        '/builtin/sources/relay/apiKey': operation === 'replace'
+          ? { operation, value: '${NEW_KEY}' } : { operation },
+      },
     });
     expect(result.document.llm?.builtin).toEqual({
-      ...settings.builtin,
-      ...(operation === 'clear' ? {} : { apiKey: operation === 'keep' ? '${OLD_KEY}' : '${NEW_KEY}' }),
+      sources: [{
+        ...settings.builtin.sources[0],
+        ...(operation === 'clear' ? {} : { apiKey: operation === 'keep' ? '${OLD_KEY}' : '${NEW_KEY}' }),
+      }],
+    });
+  });
+
+  it('keeps the existing secret server-side when the same Settings source row is renamed', () => {
+    const renamedSettings = {
+      builtin: { sources: [{ ...settings.builtin.sources[0], id: 'relay-new' }] },
+    };
+    const result = editAgentConfigSection({
+      llm: { builtin: { sources: [{
+        ...settings.builtin.sources[0], apiKey: '${OLD_KEY}',
+      }] } },
+    }, {
+      kind: 'llm',
+      settings: renamedSettings,
+      sourceIdRenames: { 'relay-new': 'relay' },
+      credentials: { '/builtin/sources/relay-new/apiKey': { operation: 'keep' } },
+    });
+    expect(result.document.llm?.builtin).toEqual({
+      sources: [{ ...settings.builtin.sources[0], id: 'relay-new', apiKey: '${OLD_KEY}' }],
     });
   });
 
   it.each([
-    { settings: { builtin: { ...settings.builtin, apiKey: 'not-an-intent' } } },
+    { settings: { builtin: { sources: [{ ...settings.builtin.sources[0], apiKey: 'not-an-intent' }] } } },
     { settings, credentials: { '/unknown': { operation: 'clear' } } },
-    { settings, credentials: { '/builtin/apiKey': { operation: 'replace', value: '' } } },
-    { settings, credentials: { '/builtin/apiKey': { operation: 'replace', value: '${invalid-name}' } } },
-    { settings, credentials: { '/builtin/apiKey': { operation: 'keep', value: 'extra' } } },
+    { settings, credentials: { '/builtin/sources/relay/apiKey': { operation: 'replace', value: '' } } },
+    { settings, credentials: { '/builtin/sources/relay/apiKey': { operation: 'replace', value: '${invalid-name}' } } },
+    { settings, credentials: { '/builtin/sources/relay/apiKey': { operation: 'keep', value: 'extra' } } },
     { settings: { builtin: { models: [model] } } },
-    { settings: { builtin: { ...settings.builtin, models: [model, model] } } },
+    { settings: { builtin: { sources: [{
+      ...settings.builtin.sources[0], models: [model, model],
+    }] } } },
   ])('does not write an invalid or unauthorized edit %#', async (edit) => {
     await write({});
     await expect(saveAgentConfigSection(agentHome, { kind: 'llm', ...edit })).rejects.toThrow();
@@ -328,7 +362,9 @@ describe('Agent Home section editing', () => {
     expect(await readdir(agentHome)).toEqual(['config.json']);
   });
 
-  it.each([undefined, { builtin: { ...settings.builtin, apiKey: '${ORIGINAL_KEY}' } }])(
+  it.each([undefined, { builtin: { sources: [{
+    ...settings.builtin.sources[0], apiKey: '${ORIGINAL_KEY}',
+  }] } }])(
     'restores exact target values or absence without overwriting later unrelated sections',
     async (llm) => {
       await write(llm === undefined ? {} : { llm });

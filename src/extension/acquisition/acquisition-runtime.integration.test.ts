@@ -212,8 +212,12 @@ describe('Extension acquisition to Runtime integration', () => {
               type: 'settings_action', requestId: 'recovered-skills', action: 'skills_catalog', input: {},
             })).toMatchObject({ ok: true, output: { entries: [expect.objectContaining({ name: 'review' })] } });
             const settings = {
-              builtin: { baseURL: 'http://127.0.0.1:9', models: [{ modelId: 'first', protocol: 'openai-responses' }] },
-              defaultModel: { providerId: 'builtin', modelId: 'first' },
+              builtin: { sources: [{
+                id: 'relay',
+                baseURL: 'http://127.0.0.1:9',
+                models: [{ modelId: 'first', protocol: 'openai-responses' }],
+              }] },
+              defaultModel: { providerId: 'builtin', modelId: 'relay:first' },
             };
             expect(await request({
               type: 'settings_action', requestId: 'save', action: 'update',

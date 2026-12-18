@@ -1567,13 +1567,14 @@ async function buildApp(
     applicationConfig: {
       llm: {
         defaultModel: { providerId: 'test', modelId: 'test-model' },
-        builtin: {
+        builtin: { sources: [{
+          id: 'relay',
           baseURL: 'https://example.test/v1',
           models: [
             { modelId: 'test-model', protocol: 'openai-responses' },
             { modelId: 'other-model', protocol: 'openai-responses' },
           ],
-        },
+        }] },
       },
       agents: {
         ...(options.sandboxFiles ? { sandbox: options.sandboxFiles.config } : {}),

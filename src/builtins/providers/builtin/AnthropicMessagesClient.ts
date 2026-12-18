@@ -452,6 +452,16 @@ function readAnthropicReplay(
   throw new Error('Anthropic Messages redacted Thinking replay is invalid.');
 }
 
+export function isValidAnthropicReplay(replay: ProviderReplayState): boolean {
+  try {
+    readAnthropicReplay(replay);
+    return true;
+  } catch (error) {
+    if (error instanceof Error) return false;
+    throw error;
+  }
+}
+
 function anthropicReplayPayload(
   block: { type: 'thinking'; thinking: string; signature: string }
     | { type: 'redacted_thinking'; data: string },

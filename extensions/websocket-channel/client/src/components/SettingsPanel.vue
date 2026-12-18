@@ -2,8 +2,10 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import type { SettingsActionResult } from 'my-agent/extension-api';
 import {
-  agentPolicySettings, executionPolicySettings, sandboxPolicySettings, parseSandboxSettings, modelDraft, modelSettings, object, parseSection, settingsProviders, settingsTools, settingsSkills,
-  type SandboxSettings, type ModelDraft, type SettingsSection, type SettingsProvider, type SettingsTool, type SettingsField, type SettingsSkill,
+  agentPolicySettings, builtinCatalogModelId, builtinCredentialPath, executionPolicySettings, sandboxPolicySettings,
+  parseSandboxSettings, modelDraft, modelSettings, object, parseSection, settingsProviders, settingsTools, settingsSkills,
+  type BuiltinSourceDraft, type SandboxSettings, type ModelDraft, type SettingsSection, type SettingsProvider,
+  type SettingsTool, type SettingsField, type SettingsSkill,
 } from '../client/settings';
 import SettingsCredential, { type SecretDraft } from './SettingsCredential.vue';
 import SettingsToolSelect from './SettingsToolSelect.vue';
@@ -21,8 +23,7 @@ const emit = defineEmits<{ close: []; catalog: [catalog: unknown]; selectTheme: 
 interface Draft {
   section: SettingsSection;
   baseline: string;
-  baseURL: string;
-  models: ModelDraft[];
+  sources: BuiltinSourceDraft[];
   defaultModel?: { providerId: string; modelId: string };
   enabled: boolean;
   config: Record<string, unknown>;
@@ -41,10 +42,11 @@ interface Draft {
 }
 const dialog = ref<HTMLDialogElement>();
 const drafts = ref<Draft[]>([]);
+let sourceDraftKey = 0;
 const selectedSection = ref('llm');
 const selectedProviderId = ref('');
 const visibleDrafts = computed(() => drafts.value.filter((draft) =>
-  draft.section.id === (selectedSection.value === 'builtin' ? 'llm' : selectedSection.value)));
+  draft.section.id === (['builtin', 'builtin-source'].includes(selectedSection.value) ? 'llm' : selectedSection.value)));
 const extensions = computed(() => drafts.value.filter((draft) => draft.section.id.startsWith('extension:')));
 const agents = computed(() => drafts.value.filter(draft => draft.section.agent));
 const sharedDefaults = computed(() => drafts.value.find(draft => draft.section.id === 'agents:defaults'));
@@ -52,7 +54,7 @@ const globalSettings = computed(() => drafts.value.filter(draft =>
   draft.section.id === 'agents:execution' || draft.section.id === 'agents:defaults' || draft.section.id === 'agents:skills' || draft.section.id === 'agents:memory' || draft.section.sandbox));
 const agentSettings = computed(() => drafts.value.filter(draft => draft.section.agent || draft.section.execution || draft.section.skills || draft.section.sandbox || draft.section.id === 'agents:memory'));
 const selectedCategory = computed(() => selectedSection.value === 'general' ? 'general'
-  : ['llm', 'builtin', 'provider'].includes(selectedSection.value) ? 'llm'
+  : ['llm', 'builtin', 'builtin-source', 'provider'].includes(selectedSection.value) ? 'llm'
   : ['agents', 'agent-global', 'agent-list', 'general-purpose'].includes(selectedSection.value)
     || visibleDrafts.value[0]?.section.agent || visibleDrafts.value[0]?.section.execution || visibleDrafts.value[0]?.section.skills
     || visibleDrafts.value[0]?.section.sandbox || visibleDrafts.value[0]?.section.id === 'agents:memory' ? 'agents' : 'extensions');
@@ -89,12 +91,14 @@ const skillError = ref('');
 const selectedProvider = computed(() => providers.value.find((provider) => provider.providerId === selectedProviderId.value));
 const restartRequired = computed(() => drafts.value.some((draft) => draft.section.restartRequired));
 const llm = computed(() => drafts.value.find((draft) => draft.section.id === 'llm'));
-const saveDraft = computed(() => selectedSection.value === 'provider' ? llm.value
+const saveDraft = computed(() => ['provider', 'builtin', 'builtin-source'].includes(selectedSection.value) ? llm.value
   : visibleDrafts.value[0]?.section.agent && agentTab.value === 'context' ? undefined : visibleDrafts.value[0]);
 const modelChoices = computed(() => [
-  ...(llm.value?.models ?? []).filter((model) => model.modelId).map((model) => ({
-    providerId: 'builtin', modelId: model.modelId, label: `Built-in / ${model.displayName || model.modelId}`,
-  })),
+  ...(llm.value?.sources ?? []).flatMap((source) => source.models.filter((model) => model.modelId).map((model) => ({
+    providerId: 'builtin',
+    modelId: builtinCatalogModelId(source.id, model.modelId),
+    label: `Built-in / ${source.displayName || source.id} / ${model.displayName || model.modelId}`,
+  }))),
   ...providers.value.filter((provider) => provider.providerId !== 'builtin').flatMap((provider) =>
     provider.models.map((model) => ({ providerId: provider.providerId, modelId: model.modelId, label: `${provider.name} / ${model.name}` }))),
 ]);
@@ -144,7 +148,7 @@ function enumOptions(field: SettingsField) {
 
 function draftSignature(draft: Draft): string {
   return JSON.stringify([
-    draft.baseURL, draft.models, draft.defaultModel,
+    draft.sources, draft.defaultModel,
     draft.enabled, draft.config, draft.secrets,
     draft.deny,
     draft.skillMode, draft.skills,
@@ -160,15 +164,31 @@ function makeDraft(section: SettingsSection): Draft {
   const savedConfig = section.settings['config'] === undefined ? {} : object(section.settings['config']);
   const sandbox = section.sandbox ? parseSandboxSettings(section.settings) : undefined;
   const tools = section.agent && section.settings['tools'] !== undefined ? object(section.settings['tools']) : {};
-  if (builtin && (!Array.isArray(builtin['models']) || typeof builtin['baseURL'] !== 'string')) {
+  if (builtin && !Array.isArray(builtin['sources'])) {
     throw new Error('Malformed Built-in settings.');
   }
   if (reference && (typeof reference['providerId'] !== 'string' || typeof reference['modelId'] !== 'string')) {
     throw new Error('Malformed default model.');
   }
+  const sources: BuiltinSourceDraft[] = (Array.isArray(builtin?.['sources']) ? builtin['sources'] : [])
+    .map((value: unknown) => {
+      const source = object(value);
+      if (typeof source['id'] !== 'string' || typeof source['baseURL'] !== 'string' || !Array.isArray(source['models'])) {
+        throw new Error('Malformed Built-in source.');
+      }
+      const id = source['id'];
+      return {
+        draftKey: sourceDraftKey++,
+        originalId: id,
+        id,
+        displayName: typeof source['displayName'] === 'string' ? source['displayName'] : '',
+        baseURL: source['baseURL'],
+        models: source['models'].map(modelDraft),
+        secret: { operation: 'keep', value: '' },
+      };
+    });
   const draft: Draft = {
-    section, baseline: '', baseURL: String(builtin?.['baseURL'] ?? ''),
-    models: Array.isArray(builtin?.['models']) ? builtin['models'].map(modelDraft) : [],
+    section, baseline: '', sources,
     defaultModel: reference ? { providerId: String(reference['providerId']), modelId: String(reference['modelId']) } : undefined,
     enabled: section.agent ? section.agent.enabled : section.settings['enabled'] === true,
     deny: Array.isArray(tools['deny']) ? tools['deny'].join('\n') : '',
@@ -187,7 +207,10 @@ function makeDraft(section: SettingsSection): Draft {
   return draft;
 }
 function clearSecretValues(target?: Draft) {
-  for (const draft of target ? [target] : drafts.value) for (const secret of Object.values(draft.secrets)) secret.value = '';
+  for (const draft of target ? [target] : drafts.value) {
+    for (const secret of Object.values(draft.secrets)) secret.value = '';
+    for (const source of draft.sources) source.secret.value = '';
+  }
 }
 function applyCatalog(value: unknown) {
   providers.value = settingsProviders(value);
@@ -237,6 +260,15 @@ async function load() {
   } finally { busy.value = false; }
 }
 function credentials(draft: Draft) {
+  if (draft.section.id === 'llm') {
+    return Object.fromEntries(draft.sources.map((source) => {
+      if (source.secret.operation === 'replace') {
+        if (!source.secret.value.trim()) throw new Error('Re-enter replacement credentials before submitting.');
+        return [builtinCredentialPath(source.id), { operation: 'replace', value: source.secret.value }];
+      }
+      return [builtinCredentialPath(source.id), { operation: source.secret.operation }];
+    }));
+  }
   return Object.fromEntries(Object.entries(draft.secrets).map(([path, secret]) => {
     if (secret.operation === 'replace') {
       if (!secret.value.trim()) throw new Error('Re-enter replacement credentials before submitting.');
@@ -246,7 +278,21 @@ function credentials(draft: Draft) {
   }));
 }
 function builtin(draft: Draft) {
-  return { baseURL: draft.baseURL, models: draft.models.map(modelSettings) };
+  return {
+    sources: draft.sources.map((source) => ({
+      id: source.id,
+      ...(source.displayName.trim() ? { displayName: source.displayName } : {}),
+      baseURL: source.baseURL,
+      models: source.models.map(modelSettings),
+    })),
+  };
+}
+function sourceIdRenames(draft: Draft): Record<string, string> {
+  return Object.fromEntries(draft.sources.flatMap((source) => (
+    source.originalId !== undefined && source.id !== source.originalId
+      ? [[source.id, source.originalId]]
+      : []
+  )));
 }
 function settings(draft: Draft) {
   if (draft.section.id === 'agents:memory') return { enabled: draft.enabled };
@@ -262,8 +308,8 @@ function settings(draft: Draft) {
   }
   if (draft.section.skills) return draft.skillMode === 'inherit' ? {} : { skills: [...draft.skills] };
   if (draft.section.id === 'llm') return {
-    ...(draft.section.settings['builtin'] !== undefined || draft.baseURL !== '' || draft.models.length > 0
-      || draft.secrets['/builtin/apiKey']?.operation === 'replace' ? { builtin: builtin(draft) } : {}),
+    ...(draft.section.settings['builtin'] !== undefined || draft.sources.length > 0
+      || draft.sources.some((source) => source.secret.operation === 'replace') ? { builtin: builtin(draft) } : {}),
     ...(draft.defaultModel ? { defaultModel: { ...draft.defaultModel } } : {}),
   };
   const config = { ...draft.config };
@@ -282,6 +328,8 @@ async function save(draft: Draft) {
     const input = {
       sectionId: draft.section.id, expectedRevision: draft.section.revision,
       settings: settings(draft),
+      ...(draft.section.id === 'llm' && Object.keys(sourceIdRenames(draft)).length > 0
+        ? { sourceIdRenames: sourceIdRenames(draft) } : {}),
       ...(draft.section.agent || draft.section.execution || draft.section.skills || draft.section.sandbox || draft.section.id === 'agents:memory' ? {} : { credentials: credentials(draft) }),
     };
     const response = props.execute('update', input);
@@ -361,7 +409,11 @@ async function testModel(providerId: string, modelId: string) {
     const input = {
       reference: { providerId, modelId },
       ...(providerId === 'builtin' && draft ? {
-        builtin: { settings: builtin(draft), credentials: credentials(draft), expectedRevision: draft.section.revision },
+        builtin: {
+          settings: builtin(draft), credentials: credentials(draft),
+          ...(Object.keys(sourceIdRenames(draft)).length > 0 ? { sourceIdRenames: sourceIdRenames(draft) } : {}),
+          expectedRevision: draft.section.revision,
+        },
       } : {}),
     };
     const response = props.execute('test_llm_model', input);
@@ -382,22 +434,51 @@ function setDefault(providerId: string, modelId: string) {
   llm.value.defaultModel = { providerId, modelId };
   reportFeedback('info', `${providerId}/${modelId}: default changed in the LLM draft only. Save LLM to apply it.`);
 }
-function addModel(draft: Draft) {
+function addSource(draft: Draft) {
+  let index = draft.sources.length + 1;
+  while (draft.sources.some((source) => source.id === `source-${index}`)) index += 1;
+  const source: BuiltinSourceDraft = {
+    draftKey: sourceDraftKey++,
+    id: `source-${index}`,
+    displayName: '',
+    baseURL: '',
+    models: [],
+    secret: { operation: 'keep', value: '' },
+  };
+  draft.sources.push(source);
+  selectedSourceKey.value = source.draftKey;
+  selectedSection.value = 'builtin-source';
+  reportFeedback('info', 'Source added to the LLM draft. Save LLM to apply it.');
+}
+function addModel(draft: Draft, source: BuiltinSourceDraft) {
   const model: ModelDraft = { modelId: '', protocol: 'openai-responses', displayName: '', endpoint: '', advanced: '{}' };
-  draft.models.push(model);
+  source.models.push(model);
   editingModel.value = model;
   reportFeedback('info', 'Model added to the LLM draft. Save LLM to apply it.');
 }
-function removeModel(draft: Draft, index: number) {
-  const removed = draft.models.splice(index, 1)[0];
+function removeModel(draft: Draft, source: BuiltinSourceDraft, index: number) {
+  const removed = source.models.splice(index, 1)[0];
   if (editingModel.value === removed) editingModel.value = undefined;
   let message = `${removed?.modelId || 'Model'} removed from the LLM draft. Save LLM to apply it.`;
-  if (draft.defaultModel?.providerId === 'builtin' && draft.defaultModel.modelId === removed?.modelId) {
+  if (draft.defaultModel?.providerId === 'builtin'
+    && draft.defaultModel.modelId === builtinCatalogModelId(source.id, removed?.modelId ?? '')) {
     draft.defaultModel = undefined;
     message = 'The deleted model was the draft default; that draft selection was cleared. Save LLM to apply it.';
   }
   reportFeedback('info', message);
 }
+function removeSource(draft: Draft, source: BuiltinSourceDraft) {
+  draft.sources = draft.sources.filter((candidate) => candidate !== source);
+  if (draft.defaultModel?.providerId === 'builtin'
+    && source.models.some((model) => draft.defaultModel?.modelId === builtinCatalogModelId(source.id, model.modelId))) {
+    draft.defaultModel = undefined;
+  }
+  selectedSourceKey.value = undefined;
+  selectedSection.value = 'builtin';
+  reportFeedback('info', `${source.displayName || source.id} removed from the LLM draft. Save LLM to apply it.`);
+}
+const selectedSourceKey = ref<number>();
+const selectedSource = computed(() => llm.value?.sources.find((source) => source.draftKey === selectedSourceKey.value));
 watch(() => props.open, async (open) => {
   await nextTick();
   if (open) {
@@ -601,10 +682,11 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
     </section>
     <section v-for="draft in visibleDrafts" :key="draft.section.id" class="settings-section">
       <button v-if="selectedSection !== 'llm'" type="button" class="secondary settings-back"
-        @click="selectedSection = backTarget(draft)">
-        Back to {{ backLabel(draft) }}
+        @click="selectedSection = selectedSection === 'builtin-source' ? 'builtin' : backTarget(draft)">
+        Back to {{ selectedSection === 'builtin-source' ? 'Built-in sources' : backLabel(draft) }}
       </button>
-      <h3>{{ selectedSection === 'builtin' ? 'Built-in Provider' : draft.section.id === 'llm' ? 'LLM' : draft.section.name }}</h3>
+      <h3>{{ selectedSection === 'builtin-source' ? (selectedSource?.displayName || selectedSource?.id || 'Built-in source')
+        : selectedSection === 'builtin' ? 'Built-in Provider' : draft.section.id === 'llm' ? 'LLM' : draft.section.name }}</h3>
       <p v-if="draft.section.restartRequired" class="settings-warning">Saved, not applied: restart required.</p>
       <p v-if="draft.section.applicationStatus && draft.section.applicationStatus !== 'current' && !draft.section.restartRequired" class="settings-warning">
         Saved configuration application status: {{ draft.section.applicationStatus }}. Successful file saving alone does not confirm Runtime application.
@@ -629,7 +711,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               <div class="settings-list-row">
                 <div class="settings-list-copy">
                   <strong>Built-in</strong>
-                  <span>{{ draft.models.length }} draft model{{ draft.models.length === 1 ? '' : 's' }}</span>
+                  <span>{{ draft.sources.reduce((total, source) => total + source.models.length, 0) }} draft models in {{ draft.sources.length }} source{{ draft.sources.length === 1 ? '' : 's' }}</span>
                 </div>
                 <button type="button" class="secondary" aria-label="Built-in details" @click="selectedSection = 'builtin'">Details</button>
               </div>
@@ -644,12 +726,31 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               </div>
             </div>
           </template>
-          <template v-else>
+          <template v-else-if="selectedSection === 'builtin'">
+            <p class="settings-description">Each source owns its API prefix and credential. Models are explicitly registered under one source.</p>
+            <div class="settings-list">
+              <div v-for="source in draft.sources" :key="source.draftKey" class="settings-list-row">
+                <div class="settings-list-copy">
+                  <strong>{{ source.displayName || source.id || 'New source' }}</strong>
+                  <span>{{ source.id }} · {{ source.models.length }} model{{ source.models.length === 1 ? '' : 's' }}</span>
+                  <span>{{ source.baseURL || 'Base URL not configured' }}</span>
+                </div>
+                <button type="button" class="secondary" :aria-label="`Edit ${source.displayName || source.id || 'source'}`"
+                  @click="selectedSourceKey = source.draftKey; selectedSection = 'builtin-source'">Details</button>
+              </div>
+            </div>
+            <button type="button" class="secondary settings-add" @click="addSource(draft)">Add source</button>
+            <p class="settings-description">Source and model edits share the LLM draft and are applied atomically when you save LLM.</p>
+          </template>
+          <template v-else-if="selectedSection === 'builtin-source' && selectedSource">
           <div class="settings-group">
-            <label>Base URL<input v-model="draft.baseURL" type="url" autocomplete="off"></label>
-            <SettingsCredential v-for="(secret, path) in draft.secrets" :key="path" v-model="draft.secrets[path]"
-              :metadata="draft.section.credentials[path]" label="Built-in API key" />
-            <article v-for="(model, index) in draft.models" :key="index" class="settings-model-item">
+            <label>Source ID<input v-model="selectedSource.id" autocomplete="off"></label>
+            <label>Display name (optional)<input v-model="selectedSource.displayName" autocomplete="off"></label>
+            <label>Base URL<input v-model="selectedSource.baseURL" type="url" autocomplete="off"></label>
+            <SettingsCredential v-model="selectedSource.secret"
+              :metadata="draft.section.credentials[builtinCredentialPath(selectedSource.originalId ?? selectedSource.id)] ?? { configured: false }"
+              label="API key" />
+            <article v-for="(model, index) in selectedSource.models" :key="index" class="settings-model-item">
               <div class="settings-model-row">
                 <div class="settings-model-copy">
                   <div class="settings-model-title">
@@ -659,15 +760,17 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
                       <strong>{{ model.displayName || model.modelId || 'New model' }}</strong>
                       <span class="settings-description">{{ editingModel === model ? 'Done' : 'Edit' }}</span>
                     </button>
-                    <span v-if="isDefault('builtin', model.modelId)" class="settings-badge">Default</span>
+                    <span v-if="isDefault('builtin', builtinCatalogModelId(selectedSource.id, model.modelId))" class="settings-badge">Default</span>
                   </div>
                   <span class="settings-description">{{ model.displayName && model.modelId ? `${model.modelId} / ` : '' }}{{ model.protocol }}</span>
                 </div>
                 <div class="settings-actions">
-                  <button type="button" class="secondary" :disabled="!model.modelId.trim()" @click="testModel('builtin', model.modelId)">Test</button>
-                  <button type="button" class="secondary" :disabled="!model.modelId.trim() || isDefault('builtin', model.modelId)"
-                    @click="setDefault('builtin', model.modelId)">Set default</button>
-                  <button type="button" class="secondary" @click="removeModel(draft, index)">Delete</button>
+                  <button type="button" class="secondary" :disabled="!selectedSource.id.trim() || !model.modelId.trim()"
+                    @click="testModel('builtin', builtinCatalogModelId(selectedSource.id, model.modelId))">Test</button>
+                  <button type="button" class="secondary"
+                    :disabled="!selectedSource.id.trim() || !model.modelId.trim() || isDefault('builtin', builtinCatalogModelId(selectedSource.id, model.modelId))"
+                    @click="setDefault('builtin', builtinCatalogModelId(selectedSource.id, model.modelId))">Set default</button>
+                  <button type="button" class="secondary" @click="removeModel(draft, selectedSource, index)">Delete</button>
                 </div>
               </div>
               <div v-if="editingModel === model" class="settings-model">
@@ -682,7 +785,8 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               </details>
               </div>
             </article>
-            <button type="button" class="secondary settings-add" @click="addModel(draft)">Add model</button>
+            <button type="button" class="secondary settings-add" @click="addModel(draft, selectedSource)">Add model</button>
+            <button type="button" class="secondary" @click="removeSource(draft, selectedSource)">Delete source</button>
           </div>
           <p class="settings-description">Save LLM also saves the default model selected on the Providers page.</p>
           </template>

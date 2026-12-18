@@ -7,6 +7,7 @@
 > Supersedes: the built-in Anthropic-only assembly after validated cutover, and ADR-004's requirement that every published model fact retain provenance
 > Amendment: Model-Aware Output Control (2026-09-24) supersedes Decision 11 only for the new separate per-model invocation policy; the legacy global control remains removed.
 > Amendment: [ADR-027](adr-027-provider-owned-model-catalog.md) supersedes Decision 3 only for the Provider ABI with Provider-owned async catalog reads and model-bound invocation.
+> Amendment: [Multiple Built-in Sources](#amendment-multiple-built-in-sources-2026-12-18) (2026-12-18) replaces the single endpoint/credential boundary with source-scoped configuration; public Provider and Core contracts remain unchanged.
 
 ## Context
 
@@ -95,6 +96,77 @@ Adopt option 3 with these durable boundaries:
 ## Migration and rollback
 
 The cutover removes the old Agent-level LLM configuration and required Anthropic Built-in Unit in one delivery. No dual configuration reader or Feature Flag is retained. Before users adopt the new configuration, rollback is a code rollback. After configuration migration, rollback requires restoring the previous configuration shape.
+
+## Amendment: Multiple Built-in Sources (2026-12-18)
+
+This amendment extends Decisions 1, 2, 5–7 and 14. Other decisions and the
+public Provider/Extension ABI remain unchanged.
+
+### Context
+
+The original Built-in configuration binds every model to one endpoint and
+credential. Users now need multiple upstream endpoints and credentials while
+retaining one Built-in Provider and the existing model-resolution contract.
+
+### Decision
+
+- Keep `builtin` as the sole Built-in Provider identity. The Built-in Catalog
+  publishes source-qualified model IDs in the existing `{ providerId, modelId }`
+  reference shape.
+- Configure `llm.builtin.sources[]`. Each source owns its ID, API-prefix
+  `baseURL`, optional shared `apiKey`, and zero or more model registrations.
+  Each model owns its opaque upstream ID, explicit protocol, optional relative
+  operation endpoint, and existing model facts and invocation policy.
+- Allow an empty `sources` list and empty per-source model lists. They publish
+  an empty Catalog and create no Protocol Clients or network traffic.
+- Generate a Catalog ID as `<sourceId>:<escapedUpstreamModelId>`. A source ID
+  cannot contain `:`; escape `%` as `%25` and then `:` as `%3A` in the upstream
+  ID. Resolve the generated ID through the captured registration and send only
+  the original upstream ID to the selected source. Renaming a source changes
+  its model identities; old references are not aliased or rewritten.
+- Keep source routing, credentials, and protocol selection private to
+  Built-in. Do not change `ProviderProjectionEntry`, the Extension API, Core
+  Model Resolver, or the Core Thinking-history filter.
+- Keep source/model edits in the existing atomic LLM Settings transaction.
+  Each source has independent credential keep/replace/clear intent; Model Test
+  uses the complete candidate configuration without saving it.
+- Keep a stable Built-in Provider connection identity for the Core filter.
+  Each source owns compatibility checks for its protocol-specific Thinking
+  replay state and omits incompatible or unverifiable Thinking rather than
+  failing the Turn. A route change affects only that source's incompatible
+  Thinking; it does not clear or rewrite transcripts.
+- Reject the old flat `llm.builtin` configuration. Add no legacy reader,
+  compatibility alias, automatic migration, or source inference. Settings
+  validates a submitted default against the candidate Catalog and rejects
+  unresolved references; client-side draft reconciliation remains UX policy.
+  Other references are not rewritten.
+
+### Consequences
+
+- Multiple endpoints and credential boundaries are available without
+  multiplying public Providers or changing Core resolution.
+- The Built-in Catalog model ID changes from a bare upstream ID to a
+  source-qualified ID. Configuration and existing references require an
+  explicit cutover; old IDs do not silently resolve.
+- Source-local replay compatibility avoids invalidating unrelated sources'
+  Thinking when one route changes. Incompatible Thinking is omitted from the
+  request while the stored transcript remains unchanged.
+- Runtime resolution remains exact and does not replace an unavailable
+  configured or explicit model. Client-side model selection and reconciliation
+  may evolve independently and do not constitute server-side fallback.
+
+### Validation
+
+- Configuration validation proves source/model uniqueness, empty-list
+  behavior, source-scoped credentials, endpoint rules, identity escaping, and
+  explicit rejection of the old shape.
+- Provider tests prove source routing and raw upstream IDs on the wire while
+  preserving Catalog IDs in Core-visible metadata.
+- Thinking tests prove source-local route invalidation, no Turn failure for
+  incompatible replay, unchanged-route reuse, and no invalidation of unrelated
+  sources.
+- Settings tests prove atomic source/model edits, candidate Model Test, and
+  rejection of a submitted default absent from the candidate Catalog.
 
 ## Follow-up
 

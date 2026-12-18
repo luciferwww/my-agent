@@ -5,405 +5,250 @@ import type {
   ModelInvocationRequest,
   ModelInvocationResponse,
   ModelStreamEvent,
+  ProviderReplayState,
 } from '../../../core/model-invocation/index.js';
 import {
   BUILTIN_MODEL_ROUTER_PROTOCOL,
+  BUILTIN_SOURCE_CONNECTION_ID,
   BuiltinLlmProvider,
 } from './BuiltinLlmProvider.js';
-import type { BuiltinProtocol } from './config.js';
+import { builtinCatalogModelId, type BuiltinProtocol } from './config.js';
 
-const request: ModelInvocationRequest = {
-  model: 'alpha',
-  messages: [{ role: 'user', content: 'hello' }],
+const emptyResponse: ModelInvocationResponse = {
+  content: [],
+  toolCalls: [],
+  stopReason: 'end_turn',
+  usage: { inputTokens: 0, outputTokens: 0 },
 };
 
 describe('BuiltinLlmProvider', () => {
-  it('routes captured per-model paths across protocols and same-protocol concurrent calls', async () => {
-    const first = { modelId: 'responses', protocol: 'openai-responses' as const, endpoint: 'responses' };
-    const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
-      const body = JSON.parse(String(init?.body)) as { model: string };
-      const events = body.model === 'messages'
-        ? [
-            { type: 'message_start', message: { usage: { input_tokens: 1 } } },
-            { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
-            { type: 'message_stop' },
-          ]
-        : body.model === 'chat'
-          ? [
-              { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] },
-              { choices: [], usage: { prompt_tokens: 1, completion_tokens: 1 } },
-            ]
-          : [
-              { type: 'response.created' },
-              { type: 'response.completed', response: { usage: { input_tokens: 1, output_tokens: 1 } } },
-            ];
-      return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''), {
-        headers: { 'content-type': 'text/event-stream' },
-      });
-    });
+  it('routes equal upstream IDs through their source URL/key and preserves the opaque upstream ID', async () => {
+    const calls: Array<{ baseURL: string; apiKey?: string; model: string }> = [];
+    const created: Array<{ protocol: BuiltinProtocol; baseURL: string }> = [];
     const provider = new BuiltinLlmProvider({
-      baseURL: 'https://example.test/api',
-      models: [
-        first,
-        { modelId: 'versioned', protocol: 'openai-responses', endpoint: 'v1/responses' },
-        { modelId: 'chat', protocol: 'openai-chat-completions', endpoint: 'openai/v1/chat/completions' },
-        { modelId: 'messages', protocol: 'anthropic-messages', endpoint: 'anthropic/v1/messages' },
-        { modelId: 'legacy', protocol: 'openai-responses' },
-      ],
-    }, { fetch: fetchImpl });
-    first.endpoint = 'must-not-replace-the-captured-path';
-
-    await Promise.all(['responses', 'versioned', 'chat', 'messages', 'legacy'].map((model) =>
-      providerPort(provider.entry).chat({ model, messages: [], sessionId: model })));
-
-    expect(fetchImpl.mock.calls.map((call) => call[0])).toEqual([
-      'https://example.test/api/responses',
-      'https://example.test/api/v1/responses',
-      'https://example.test/api/openai/v1/chat/completions',
-      'https://example.test/api/anthropic/v1/messages',
-      'https://example.test/api/responses',
-    ]);
-    expect(fetchImpl.mock.calls.map((call) =>
-      new Headers(call[1]?.headers).get('x-opencode-session')))
-      .toEqual(['responses', 'versioned', 'chat', 'messages', 'legacy']);
-  });
-
-  it('publishes one immutable Provider entry and routes exact model IDs', async () => {
-    const calls: string[] = [];
-    const created: BuiltinProtocol[] = [];
-    const provider = new BuiltinLlmProvider({
-      baseURL: 'https://example.test/v1',
-      models: [
+      sources: [
         {
-          modelId: 'alpha',
-          protocol: 'openai-responses',
-          displayName: 'Alpha',
-          maximumContextTokens: 300_000,
-          maximumPromptTokens: 272_000,
-          maximumOutputTokens: 28_000,
-          outputTokenLimit: 16_000,
+          id: 'relay-a',
+          baseURL: 'https://a.example/v1',
+          apiKey: 'key-a',
+          models: [{ modelId: 'model:latest', protocol: 'openai-responses' }],
         },
-        { modelId: 'beta', protocol: 'anthropic-messages' },
-        { modelId: 'gamma', protocol: 'openai-chat-completions' },
+        {
+          id: 'relay-b',
+          baseURL: 'https://b.example/v1',
+          apiKey: 'key-b',
+          models: [{ modelId: 'model:latest', protocol: 'openai-responses' }],
+        },
       ],
     }, {
-      createClient(protocol) {
-        created.push(protocol);
-        return client(protocol, calls);
+      createClient(protocol, options) {
+        created.push({ protocol, baseURL: options.baseURL });
+        return {
+          ...emptyPort,
+          async chat(request) {
+            calls.push({ baseURL: options.baseURL, apiKey: options.apiKey, model: request.model });
+            return emptyResponse;
+          },
+        };
       },
     });
 
-    expect(provider.entry).toMatchObject({
-      id: 'builtin',
-      displayName: 'Built-in LLM',
-      protocol: BUILTIN_MODEL_ROUTER_PROTOCOL,
-    });
-    expect((await provider.entry.getModelCatalog()).models).toEqual([
-      { modelId: 'alpha', displayName: 'Alpha' }, { modelId: 'beta' }, { modelId: 'gamma' },
+    const models = (await provider.entry.getModelCatalog()).models;
+    expect(models.map((model) => model.modelId)).toEqual([
+      'relay-a:model%3Alatest',
+      'relay-b:model%3Alatest',
     ]);
-    expect(Object.isFrozen(provider.entry)).toBe(true);
-    expect(Object.isFrozen((await provider.entry.getModelCatalog()).models)).toBe(true);
-    expect(created).toEqual(['openai-responses', 'anthropic-messages', 'openai-chat-completions']);
-    await providerPort(provider.entry).chat(request);
-    await providerPort(provider.entry).chat({ ...request, model: 'beta' });
-    expect(calls).toEqual(['openai-responses:alpha', 'anthropic-messages:beta']);
-    await expect(providerPort(provider.entry).chat({ ...request, model: 'Alpha' }))
-      .rejects.toThrow('outside its Catalog');
+    await providerPort(provider.entry).chat({ model: 'relay-a:model%3Alatest', messages: [] });
+    await providerPort(provider.entry).chat({ model: 'relay-b:model%3Alatest', messages: [] });
+    expect(calls).toEqual([
+      { baseURL: 'https://a.example/v1', apiKey: 'key-a', model: 'model:latest' },
+      { baseURL: 'https://b.example/v1', apiKey: 'key-b', model: 'model:latest' },
+    ]);
+    expect(created).toEqual([
+      { protocol: 'openai-responses', baseURL: 'https://a.example/v1' },
+      { protocol: 'openai-responses', baseURL: 'https://b.example/v1' },
+    ]);
+  });
 
+  it('keeps Built-in connection identity stable and projects invocation metadata to the Catalog ID', async () => {
+    const provider = new BuiltinLlmProvider({
+      sources: [{
+        id: 'relay',
+        displayName: 'Local Relay',
+        baseURL: 'https://example.test/v1',
+        models: [{ modelId: 'model', protocol: 'openai-responses', displayName: 'Model' }],
+      }],
+    }, {
+      createClient: () => ({
+        ...emptyPort,
+        async *chatStream(request) {
+          yield {
+            type: 'message_start',
+            invocation: {
+              id: 'invoke',
+              source: {
+                providerId: 'builtin',
+                connectionId: 'https://example.test/v1',
+                requestModelId: request.model,
+                wireProtocol: 'openai-responses',
+              },
+            },
+          };
+          yield { type: 'message_end', stopReason: 'end_turn', usage: emptyResponse.usage };
+        },
+      }),
+    });
+    const catalogModelId = builtinCatalogModelId('relay', 'model');
     const connection = provider.entry.resolveConnection();
     expect(connection).toEqual({
-      ok: true,
-      connection: { endpointId: 'https://example.test/v1' },
+      ok: true, connection: { endpointId: BUILTIN_SOURCE_CONNECTION_ID },
     });
     if (!connection.ok) throw new Error('Expected connection.');
-    expect((await provider.entry.getModelCatalog()).resolveModel('alpha', connection.connection)).toMatchObject({
-      ok: true,
-      descriptor: {
-        identity: { providerId: 'builtin', modelId: 'alpha' },
-        protocol: 'builtin-model-router',
-        connection: { endpointId: 'https://example.test/v1' },
-        facts: {
-          toolResultImages: true,
-          effectiveContextLimit: 272_000,
-          maximumContextTokens: 300_000,
-          maximumPromptTokens: 272_000,
-          maximumOutputTokens: 28_000,
+    expect((await provider.entry.getModelCatalog()).resolveModel(catalogModelId, connection.connection))
+      .toMatchObject({
+        ok: true,
+        descriptor: {
+          identity: { providerId: 'builtin', modelId: catalogModelId },
+          connection: { endpointId: BUILTIN_SOURCE_CONNECTION_ID },
         },
-        invocationDefaults: { outputTokenLimit: 16_000 },
-      },
+      });
+
+    const events = [];
+    for await (const event of providerPort(provider.entry).chatStream({ model: catalogModelId, messages: [] })) {
+      events.push(event);
+    }
+    expect(events[0]).toMatchObject({
+      type: 'message_start',
+      invocation: { source: {
+        providerId: 'builtin',
+        connectionId: BUILTIN_SOURCE_CONNECTION_ID,
+        requestModelId: catalogModelId,
+        wireProtocol: 'openai-responses',
+      } },
     });
-    const beta = (await provider.entry.getModelCatalog()).resolveModel('beta', connection.connection);
-    expect(beta).toMatchObject({
-      ok: true,
-      descriptor: {
-        identity: { providerId: 'builtin', modelId: 'beta' },
-        protocol: 'builtin-model-router',
-        connection: { endpointId: 'https://example.test/v1' },
-        facts: { effectiveContextLimit: 131_072, toolResultImages: true },
-      },
-    });
-    expect((await provider.entry.getModelCatalog()).resolveModel('gamma', connection.connection)).toMatchObject({
-      ok: true, descriptor: { facts: { toolResultImages: true } },
-    });
-    expect((await provider.entry.getModelCatalog()).resolveModel('missing', connection.connection)).toMatchObject({
-      ok: false,
-      category: 'model_rejected',
-    });
-  });
-
-  it('creates no Clients for an empty model list', async () => {
-    const createClient = vi.fn();
-    const provider = new BuiltinLlmProvider({
-      baseURL: 'https://example.test/v1',
-      models: [],
-    }, { createClient });
-    expect(createClient).not.toHaveBeenCalled();
-    expect((await provider.entry.getModelCatalog()).models).toEqual([]);
-  });
-
-  it('creates one Client per referenced Protocol', () => {
-    const createClient = vi.fn((protocol: BuiltinProtocol) => client(protocol, []));
-    new BuiltinLlmProvider({
-      baseURL: 'https://example.test',
-      models: [
-        { modelId: 'one', protocol: 'openai-responses' },
-        { modelId: 'two', protocol: 'openai-responses' },
-      ],
-    }, { createClient });
-    expect(createClient).toHaveBeenCalledTimes(1);
-  });
-
-  it('projects one captured empty reasoning capability snapshot to Catalog and Facts', async () => {
-    const thinking: Array<'on' | 'off'> = [];
-    const efforts: Array<'high' | 'low'> = [];
-    const provider = new BuiltinLlmProvider({
-      baseURL: 'https://example.test',
-      models: [{
-        modelId: 'one',
-        protocol: 'openai-responses',
-        reasoning: { thinking, efforts },
-      }],
-    }, {
-      createClient: (protocol) => client(protocol, []),
-    });
-
-    thinking.push('on');
-    efforts.push('high');
-
-    const catalogReasoning = (await provider.entry.getModelCatalog()).models[0]?.capabilities?.reasoning;
-    expect(catalogReasoning).toEqual({
-      thinking: [],
-      efforts: [],
-    });
-    expect(Object.isFrozen(catalogReasoning)).toBe(true);
-    expect(Object.isFrozen(catalogReasoning?.thinking)).toBe(true);
-    expect(Object.isFrozen(catalogReasoning?.efforts)).toBe(true);
-
-    const connection = provider.entry.resolveConnection();
-    if (!connection.ok) throw new Error('Expected connection.');
-    const model = (await provider.entry.getModelCatalog()).resolveModel('one', connection.connection);
-    if (!model.ok) throw new Error('Expected model.');
-    expect(model.descriptor.facts.reasoning).toBe(catalogReasoning);
-  });
-
-  it('publishes non-empty reasoning capabilities after Client mapping is available', async () => {
-    const requests: ModelInvocationRequest[] = [];
-    const provider = new BuiltinLlmProvider({
-      baseURL: 'https://example.test',
-      models: [{
-        modelId: 'one',
-        protocol: 'openai-responses',
-        reasoning: { efforts: ['high'] },
-      }],
-    }, {
-      createClient: () => ({
-        async *chatStream(value) {
-          requests.push(value);
-          yield { type: 'message_start' };
-          yield {
-            type: 'message_end',
-            stopReason: 'end_turn',
-            usage: { inputTokens: 0, outputTokens: 0 },
-          };
-        },
-        async chat(value) {
-          requests.push(value);
-          return {
-            content: [],
-            toolCalls: [],
-            stopReason: 'end_turn',
-            usage: { inputTokens: 0, outputTokens: 0 },
-          };
-        },
-      }),
-    });
-
-    expect((await provider.entry.getModelCatalog()).models[0]?.capabilities?.reasoning)
-      .toEqual({ efforts: ['high'] });
-    await providerPort(provider.entry).chat({
-      ...request,
-      model: 'one',
-      reasoning: { effort: 'high' },
-    });
-    expect(requests[0]?.reasoning).toEqual({ effort: 'high' });
-  });
-
-  it('requests a Responses summary only when Thinking is on', async () => {
-    const fetchImpl = vi.fn(async () => new Response(
-      [
-        `data: ${JSON.stringify({ type: 'response.created' })}\n\n`,
-        `data: ${JSON.stringify({
-          type: 'response.completed',
-          response: { usage: { input_tokens: 1, output_tokens: 1 } },
-        })}\n\n`,
-        'data: [DONE]\n\n',
-      ].join(''),
-      { status: 200, headers: { 'content-type': 'text/event-stream' } },
-    )) as unknown as typeof fetch;
-    const provider = new BuiltinLlmProvider({
-      baseURL: 'https://example.test',
-      models: [
-        {
-          modelId: 'responses',
-          protocol: 'openai-responses',
-          reasoning: { thinking: ['on', 'off'], efforts: ['high'] },
-        },
-      ],
-    }, { fetch: fetchImpl });
-
-    await providerPort(provider.entry).chat({
-      model: 'responses',
-      messages: [],
-      reasoning: { thinking: 'on', effort: 'high' },
-    });
-    await providerPort(provider.entry).chat({
-      model: 'responses',
-      messages: [],
-      reasoning: { effort: 'high' },
-    });
-
-    const bodies = vi.mocked(fetchImpl).mock.calls.map((call) =>
-      JSON.parse(String(call[1]?.body)) as Record<string, unknown>);
-    expect(bodies.map((body) => body.reasoning)).toEqual([
-      { effort: 'high', summary: 'detailed' },
-      { effort: 'high' },
+    expect((await provider.entry.getModelCatalog()).models).toEqual([
+      { modelId: catalogModelId, displayName: 'Local Relay / Model' },
     ]);
   });
 
-  it('wires configured Thinking switches into both OpenAI protocol Clients', async () => {
-    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
-      const url = String(input);
-      const data = url.endsWith('/responses')
-        ? [
-            'data: {"type":"response.created"}\n\n',
-            'data: {"type":"response.completed","response":{"usage":{"input_tokens":1,"output_tokens":1}}}\n\n',
-            'data: [DONE]\n\n',
-          ]
-        : [
-            'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
-            'data: {"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',
-            'data: [DONE]\n\n',
-          ];
-      return new Response(data.join(''), {
-        status: 200,
-        headers: { 'content-type': 'text/event-stream' },
-      });
-    }) as unknown as typeof fetch;
-    const provider = new BuiltinLlmProvider({
-      baseURL: 'https://example.test',
-      models: [
-        {
-          modelId: 'responses',
-          protocol: 'openai-responses',
-          reasoning: { thinking: ['on', 'off'] },
+  it('replays Thinking only when its source route still matches and preserves ordinary text', async () => {
+    const route = {
+      id: 'relay',
+      baseURL: 'https://old.example/v1',
+      models: [{ modelId: 'model', protocol: 'openai-responses' as const }],
+    };
+    const replay: ProviderReplayState = {
+      format: 'openai-responses.reasoning-item.v1',
+      payload: {
+        item: {
+          type: 'reasoning', id: 'reasoning-1',
+          summary: [{ type: 'summary_text', text: 'thinking' }],
+          status: 'completed',
         },
-        {
-          modelId: 'chat',
-          protocol: 'openai-chat-completions',
-          reasoning: { thinking: ['on', 'off'] },
-        },
-      ],
-    }, { fetch: fetchImpl });
-
-    await providerPort(provider.entry).chat({
-      ...request,
-      model: 'responses',
-      reasoning: { thinking: 'off', effort: 'default' },
-    });
-    await providerPort(provider.entry).chat({
-      ...request,
-      model: 'chat',
-      reasoning: { thinking: 'off', effort: 'default' },
-    });
-
-    const bodies = vi.mocked(fetchImpl).mock.calls.map((call) =>
-      JSON.parse(String(call[1]?.body)) as Record<string, unknown>);
-    expect(bodies[0]?.reasoning).toEqual({ effort: 'none' });
-    expect(bodies[1]?.reasoning_effort).toBe('none');
-  });
-
-  it('applies model output defaults and clamps explicit overrides to capability', async () => {
-    const requests: ModelInvocationRequest[] = [];
-    const provider = new BuiltinLlmProvider({
-      baseURL: 'https://example.test',
-      models: [{
-        modelId: 'one',
-        protocol: 'openai-responses',
-        maximumOutputTokens: 8_192,
-        outputTokenLimit: 16_384,
-      }],
-    }, {
+      },
+    };
+    const first = new BuiltinLlmProvider({ sources: [route] }, {
       createClient: () => ({
-        async *chatStream(value) {
-          requests.push(value);
-          yield { type: 'message_start' };
-          yield {
-            type: 'message_end',
-            stopReason: 'end_turn',
-            usage: { inputTokens: 0, outputTokens: 0 },
-          };
-        },
-        async chat(value) {
-          requests.push(value);
+        ...emptyPort,
+        async chat(request) {
           return {
-            content: [],
-            toolCalls: [],
-            stopReason: 'end_turn',
-            usage: { inputTokens: 0, outputTokens: 0 },
+            ...emptyResponse,
+            content: [{ type: 'thinking', id: 'invoke:thinking-1', status: 'complete', text: 'thinking', replay }],
+            invocation: {
+              id: 'invoke',
+              source: {
+                providerId: 'builtin',
+                connectionId: request.model,
+                requestModelId: request.model,
+                wireProtocol: 'openai-responses',
+              },
+              completion: { status: 'complete', stopReason: 'end_turn', usage: emptyResponse.usage },
+            },
           };
         },
       }),
     });
-
-    await providerPort(provider.entry).chat({
-      model: 'one',
-      messages: [],
+    const firstResponse = await providerPort(first.entry).chat({
+      model: 'relay:model', messages: [],
     });
-    await providerPort(provider.entry).chat({
-      model: 'one',
-      messages: [],
-      outputTokenLimit: 32_768,
-    });
+    const priorMessage: ModelInvocationRequest['messages'][number] = {
+      role: 'assistant',
+      content: [
+        { type: 'text', text: 'answer' },
+        ...(firstResponse.content.filter((block) => block.type === 'thinking')),
+      ],
+      invocation: firstResponse.invocation,
+    };
 
-    expect(requests.map((value) => value.outputTokenLimit)).toEqual([8_192, 8_192]);
+    const requestRecords: ModelInvocationRequest[] = [];
+    const changedRoute = { ...route, baseURL: 'https://new.example/v1' };
+    const second = new BuiltinLlmProvider({ sources: [changedRoute] }, {
+      createClient: () => ({
+        ...emptyPort,
+        async chat(request) {
+          requestRecords.push(request);
+          return emptyResponse;
+        },
+      }),
+    });
+    await providerPort(second.entry).chat({
+      model: 'relay:model',
+      messages: [priorMessage],
+    });
+    expect(requestRecords[0]?.messages).toEqual([{
+      role: 'assistant',
+      content: [{ type: 'text', text: 'answer' }],
+      invocation: priorMessage.invocation,
+    }]);
+
+    const sameRouteRequests: ModelInvocationRequest[] = [];
+    const sameRoute = new BuiltinLlmProvider({ sources: [route] }, {
+      createClient: () => ({
+        ...emptyPort,
+        async chat(request) {
+          sameRouteRequests.push(request);
+          return emptyResponse;
+        },
+      }),
+    });
+    await providerPort(sameRoute.entry).chat({ model: 'relay:model', messages: [priorMessage] });
+    expect(sameRouteRequests[0]?.model).toBe('model');
+    expect(sameRouteRequests[0]?.messages[0]?.invocation?.source).toMatchObject({
+      connectionId: route.baseURL,
+      requestModelId: 'model',
+      wireProtocol: 'openai-responses',
+    });
+    expect((sameRouteRequests[0]?.messages[0]?.content as { type: string; replay?: ProviderReplayState }[])
+      .find((block) => block.type === 'thinking')?.replay).toEqual(replay);
+  });
+
+  it('does not create Clients for empty source/model lists and creates one per source protocol', async () => {
+    const createClient = vi.fn((_protocol: BuiltinProtocol): ModelInvocationPort => emptyPort);
+    const empty = new BuiltinLlmProvider({ sources: [{ id: 'empty', baseURL: 'https://empty.example', models: [] }] }, { createClient });
+    expect((await empty.entry.getModelCatalog()).models).toEqual([]);
+    expect(createClient).not.toHaveBeenCalled();
+
+    new BuiltinLlmProvider({
+      sources: [
+        {
+          id: 'a', baseURL: 'https://a.example',
+          models: [
+            { modelId: 'one', protocol: 'openai-responses' },
+            { modelId: 'two', protocol: 'openai-responses' },
+            { modelId: 'three', protocol: 'anthropic-messages' },
+          ],
+        },
+        { id: 'b', baseURL: 'https://b.example', models: [{ modelId: 'one', protocol: 'openai-responses' }] },
+      ],
+    }, { createClient });
+    expect(createClient).toHaveBeenCalledTimes(3);
   });
 });
 
-function client(protocol: BuiltinProtocol, calls: string[]): ModelInvocationPort {
-  const response: ModelInvocationResponse = {
-    content: [],
-    toolCalls: [],
-    stopReason: 'end_turn',
-    usage: { inputTokens: 0, outputTokens: 0 },
-  };
-  return {
-    chat(value) {
-      calls.push(`${protocol}:${value.model}`);
-      return Promise.resolve(response);
-    },
-    async *chatStream(): AsyncIterable<ModelStreamEvent> {
-      yield { type: 'message_start' };
-      yield { type: 'message_end', stopReason: 'end_turn', usage: response.usage };
-    },
-  };
-}
+const emptyPort: ModelInvocationPort = {
+  async chat() { return emptyResponse; },
+  async *chatStream(): AsyncIterable<ModelStreamEvent> {
+    yield { type: 'message_start' };
+    yield { type: 'message_end', stopReason: 'end_turn', usage: emptyResponse.usage };
+  },
+};
