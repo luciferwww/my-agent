@@ -226,6 +226,9 @@ async function load() {
   if (busy.value || !props.connected) return;
   busy.value = true;
   const version = reportFeedback('pending', 'Loading Settings...');
+  const activeSourceId = selectedSection.value === 'builtin-source'
+    ? selectedSource.value?.originalId ?? selectedSource.value?.id
+    : undefined;
   try {
     const result = await props.execute('load', {});
     if (!result.ok) throw new Error(result.error.message);
@@ -248,6 +251,11 @@ async function load() {
     clearSecretValues();
     drafts.value = loaded;
     editingModel.value = undefined;
+    if (activeSourceId !== undefined) {
+      const savedSource = llm.value?.sources.find(source => source.id === activeSourceId);
+      selectedSourceKey.value = savedSource?.draftKey;
+      if (!savedSource) selectedSection.value = 'builtin';
+    }
     if (!['general', 'llm', 'builtin', 'builtin-source', 'provider', 'extensions', 'agents', 'agent-global', 'agent-list', 'general-purpose'].includes(selectedSection.value)
       && !loaded.some((draft) => draft.section.id === selectedSection.value)) {
       selectedSection.value = 'extensions';

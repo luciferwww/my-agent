@@ -837,6 +837,18 @@ describe('SettingsPanel', () => {
     });
   });
 
+  it('rebinds the selected source after reloading saved settings', async () => {
+    await mount();
+    await openRelaySource();
+    await fill('Base URL', 'https://updated.example.invalid/v1');
+    await click('Save LLM');
+    await click('Reload saved settings');
+
+    expect(element('h3').textContent).toBe('Relay');
+    expect(element<HTMLInputElement>('input[type="url"]').value).toBe('https://updated.example.invalid/v1');
+    expect(rows()).toHaveLength(2);
+  });
+
   it('keeps collapsed edits and advanced fields and opens a new model immediately', async () => {
     const f = await mount();
     await openRelaySource();
