@@ -47,6 +47,9 @@ Global Agent execution policy precedence is `module default -> agents top-level 
   field. Accepted endpoints survive immutable configuration capture and
   supported model round trips. No provider-wide URL is inherited; no protocol
   or vendor inference is performed.
+- `sources` is the only supported field directly under `llm.builtin`.
+  Built-in validation rejects other fields without migration or source
+  inference.
 - The legacy global `llm.maxTokens` is removed. Built-in output control is per-model `outputTokenLimit`; there is no global, Agent-level, Channel-level, or compatibility alias.
 - `agents.steeringEnabled` is a global Runner-owned boolean and defaults to `true`; explicit `false` disables steering.
 - `agents.maxLlmCallsPerTurn` is a global Runner-owned optional positive integer. Omission means no Model-call count limit. Every Root and Child Turn applies the same configured limit independently.
