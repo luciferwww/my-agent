@@ -2,71 +2,73 @@
 	"llm": {
 		"defaultModel": {
 			"providerId": "builtin",
-			"modelId": "gpt-5.6-sol"
+			"modelId": "relay:gpt-5.6-sol"
 		},
 		"builtin": {
-			"baseURL": "http://127.0.0.1:5000/v1",
-			"models": [
+			"sources": [
 				{
-					"modelId": "gpt-5.6-sol",
-					"protocol": "openai-responses",
-					"displayName": "GPT-5.6 Sol",
-					"maximumContextTokens": 1050000,
-					"maximumPromptTokens": 272000,
-					"maximumOutputTokens": 128000,
-					"reasoning": {
-						"thinking": [
-							"on",
-							"off"
-						],
-						"efforts": [
-							"none",
-							"low",
-							"medium",
-							"high",
-							"xhigh",
-							"max"
-						]
-					}
-				},
-				{
-					"modelId": "gemini-3.8-flash",
-					"protocol": "openai-chat-completions",
-					"displayName": "Gemini 3.8 Flash",
-					"maximumContextTokens": 1048576,
-					"maximumPromptTokens": 983040,
-					"maximumOutputTokens": 65536,
-					"reasoning": {
-						"thinking": [
-							"on",
-							"off"
-						],
-						"efforts": [
-							"low",
-							"medium",
-							"high"
-						]
-					}
+					"id": "relay",
+					"baseURL": "http://127.0.0.1:5000/v1",
+					"models": [
+						{
+							"modelId": "gpt-5.6-sol",
+							"protocol": "openai-responses",
+							"displayName": "GPT-5.6 Sol",
+							"maximumContextTokens": 1050000,
+							"maximumPromptTokens": 272000,
+							"maximumOutputTokens": 128000,
+							"reasoning": {
+								"thinking": [
+									"on",
+									"off"
+								],
+								"efforts": [
+									"none",
+									"low",
+									"medium",
+									"high",
+									"xhigh",
+									"max"
+								]
+							}
+						},
+						{
+							"modelId": "gemini-3.8-flash",
+							"protocol": "openai-chat-completions",
+							"displayName": "Gemini 3.8 Flash",
+							"maximumContextTokens": 1048576,
+							"maximumPromptTokens": 983040,
+							"maximumOutputTokens": 65536,
+							"reasoning": {
+								"thinking": [
+									"on",
+									"off"
+								],
+								"efforts": [
+									"low",
+									"medium",
+									"high"
+								]
+							}
+						}
+					]
 				}
 			]
 		}
 	},
-	"runner": {
-		"steeringEnabled": true,
-		"maxLlmCalls": 12
-	},
 	"agents": {
+		"steeringEnabled": true,
+		"maxLlmCallsPerTurn": 12,
+		"memory": {
+			"enabled": false
+		},
 		"defaults": {
-			"memory": {
-				"enabled": false
-			},
 			"tools": {
 				"deny": []
 			}
 		}
 	},
 	"extensions": {
-		"enabled": true,
 		"entries": {
 			"copilot-relay-provider": {
 				"enabled": true,
@@ -88,12 +90,6 @@
 		}
 	},
 	"logger": {
-		"minLevel": "info",
-		"console": {
-			"enabled": true
-		},
-		"file": {
-			"enabled": false
-		}
+		"minLevel": "info"
 	}
 }

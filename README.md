@@ -46,15 +46,20 @@ mutable state. Create `agent-home/config.json`:
   "llm": {
     "defaultModel": {
       "providerId": "builtin",
-      "modelId": "<model-id>"
+      "modelId": "relay:<model-id>"
     },
     "builtin": {
-      "baseURL": "https://llm.example.com/v1",
-      "apiKey": "${MY_AGENT_LLM_API_KEY}",
-      "models": [
+      "sources": [
         {
-          "modelId": "<model-id>",
-          "protocol": "openai-chat-completions"
+          "id": "relay",
+          "baseURL": "https://llm.example.com/v1",
+          "apiKey": "${MY_AGENT_LLM_API_KEY}",
+          "models": [
+            {
+              "modelId": "<model-id>",
+              "protocol": "openai-chat-completions"
+            }
+          ]
         }
       ]
     }
@@ -68,8 +73,12 @@ mutable state. Create `agent-home/config.json`:
 ```
 
 Replace the example URL and `<model-id>` with your endpoint's API prefix and
-exact model ID. Match `protocol` to `openai-chat-completions`, `openai-responses`,
-or `anthropic-messages`; the default operation is appended to `baseURL`.
+exact upstream model ID. Each source owns its URL, optional credential, and
+models; add another source for a different URL or credential. The default uses
+`<source-id>:<model-id>` (escape `%` as `%25` and `:` as `%3A` in the upstream
+model ID). Match `protocol` to `openai-chat-completions`, `openai-responses`,
+or `anthropic-messages`; the default operation is appended to the source's
+`baseURL`.
 Memory defaults to enabled; this example explicitly disables it to avoid local
 embedding downloads during startup.
 
