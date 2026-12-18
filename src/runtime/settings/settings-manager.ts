@@ -9,6 +9,7 @@ import {
 import type { AgentConfigDocument } from '../../platform/config/types.js';
 import type { ExtensionAcquisitionResult, ExtensionDescriptorV1 } from '../../extension/acquisition/types.js';
 import { BUILTIN_PROVIDER_ID, createBuiltinLlmProviderUnit, type LLMConfig } from '../../builtins/providers/builtin/index.js';
+import { builtinCatalogModelId } from '../../builtins/providers/builtin/config.js';
 import { Logger } from '../../platform/logger/index.js';
 import { resolveSandboxConfig, type SandboxConfig } from '../../builtins/tools/environment/index.js';
 import type { RuntimeReloadResult } from '../composition/runtime-composition.js';
@@ -221,7 +222,7 @@ export class SettingsManager implements SettingsCapability {
 
   private async update(request: SettingsActionRequest): Promise<SettingsActionResult> {
     const input = object(request.input, '/input');
-    onlyKeys(input, ['sectionId', 'expectedRevision', 'settings', 'credentials']);
+    onlyKeys(input, ['sectionId', 'expectedRevision', 'settings', 'credentials', 'sourceIdRenames']);
     const id = input['sectionId'];
     if (typeof id !== 'string' || !this.revisions.has(id)) throw new ConfigEditError('/sectionId', 'Unknown Settings section.');
     if (typeof input['expectedRevision'] !== 'string') throw new ConfigEditError('/expectedRevision');
@@ -234,6 +235,7 @@ export class SettingsManager implements SettingsCapability {
     const memorySection = id === 'agents:memory';
     const sandboxSection = id === 'agents:sandbox';
     if ((agentSection || executionSection || memorySection || sandboxSection) && input['credentials'] !== undefined) throw new ConfigEditError('/credentials');
+    if (id !== 'llm' && input['sourceIdRenames'] !== undefined) throw new ConfigEditError('/sourceIdRenames');
     const edit: ConfigSectionEdit = sandboxSection
       ? { kind: 'sandbox', settings: input['settings'] }
       : memorySection
@@ -248,7 +250,10 @@ export class SettingsManager implements SettingsCapability {
         : { kind: 'agent', agentId: id.slice('agent:'.length), settings: input['settings'] }
       : descriptor
       ? { kind: 'extension', extensionId: descriptor.id, schema: descriptor.configSchema, settings: input['settings'], credentials: input['credentials'] }
-      : { kind: 'llm', settings: input['settings'], credentials: input['credentials'] };
+      : {
+          kind: 'llm', settings: input['settings'], credentials: input['credentials'],
+          sourceIdRenames: input['sourceIdRenames'],
+        };
     const publishAgentPolicy = edit.kind === 'agent' || edit.kind === 'agent-defaults' || edit.kind === 'agent-skills' || edit.kind === 'agent-execution'
       ? this.options.agentPolicies!.prepare(edit) : undefined;
     const previousApplicationState = this.applicationState;
@@ -429,7 +434,9 @@ export class SettingsManager implements SettingsCapability {
     const reference = configuration.defaultModel;
     if (!reference) return;
     const models = reference.providerId === BUILTIN_PROVIDER_ID
-      ? configuration.builtin?.models
+      ? configuration.builtin?.sources.flatMap((source) => source.models.map((model) => ({
+          modelId: builtinCatalogModelId(source.id, model.modelId),
+        })))
       : catalog.providers.find((provider) => provider.providerId === reference.providerId)?.models;
     if (!models?.some((model) => model.modelId === reference.modelId)) {
       throw new ConfigEditError('/settings/defaultModel', 'The selected default model is not in the candidate Built-in or current Runtime model catalog.');

@@ -1,7 +1,7 @@
 # Configuration Specification
 
 > Status: Stable Authority
-> Contract status: Built-in multi-source configuration accepted; implementation pending
+> Contract status: Existing contracts implemented; Built-in multi-source contract accepted, implementation pending
 > Verified: 2026-11-11
 > Authority: Stable Agent configuration contract
 
@@ -14,10 +14,10 @@ Agent fields, ignoring unknown Agent/default/entry/nested-leaf content rather th
 interpreting it as a legacy form. Recognized invalid values still fail with the
 exact composed field path in `NAMESPACE_INVALID`; other namespaces retain their
 own strict contracts.
-The accepted exception is retired `tools.allow`: reject it explicitly at shared
-or named Tool-policy locations, including startup projection and Settings save;
-never ignore it as unknown Agent content, retain bypass compatibility or
-automatically modify user files.
+Tool policy rejects `tools.allow` explicitly at shared or named locations,
+including startup projection and Settings save. It is not ignored as unknown
+Agent content, supported as a compatibility bypass, or removed automatically
+from user files.
 
 ## Loading and precedence
 
@@ -215,6 +215,7 @@ enforces the configured denials.
 ## Related authority
 
 [Configuration](../architecture/configuration.md) owns current implementation facts. [ADR-012](../decisions/adr-012-agent-home-path-unification.md) owns Agent Home path unification and [ADR-013](../decisions/adr-013-standalone-host-arguments-and-channels.md) owns Host-private argument selection.
+
 [Agent Management](agent-management.md) owns named-Agent discovery, sparse
 overrides and subsequent-Turn shared/named Tool policy. See
 [ADR-016](../decisions/adr-016-unified-builtin-llm-provider.md) for Built-in

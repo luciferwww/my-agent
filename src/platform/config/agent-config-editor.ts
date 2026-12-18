@@ -10,6 +10,7 @@ import { replaceAgentConfigFile } from './file-publication.js';
 import { extensionSettingsFields, prepareExtensionConfig } from '../../extension/acquisition/configuration.js';
 import { validateSkillSelection, SkillSelectionValidationError } from '../../core/skills/index.js';
 import { resolveSandboxConfig, SandboxConfigValidationError, type SandboxConfig } from '../../builtins/tools/environment/index.js';
+import { builtinCredentialPath } from '../../builtins/providers/builtin/config.js';
 
 export type CredentialChange =
   | { readonly operation: 'keep' }
@@ -25,6 +26,7 @@ export type ConfigSectionEdit =
       readonly kind: 'llm';
       readonly settings: unknown;
       readonly credentials?: unknown;
+      readonly sourceIdRenames?: unknown;
     }
   | {
       readonly kind: 'extension';
@@ -144,20 +146,42 @@ export function editAgentConfigSection(
       }
       llm.defaultModel = { providerId: reference['providerId'], modelId: reference['modelId'] };
     }
-    const changes = credentialChanges(edit.credentials, ['/builtin/apiKey']);
+    const rawRenames = edit.sourceIdRenames;
     if (settings['builtin'] !== undefined) {
       const builtin = object(settings['builtin'], '/settings/builtin');
-      onlyKeys(builtin, ['baseURL', 'models'], '/settings/builtin');
-      const next = {
-        ...(isObject(document.llm?.builtin) ? document.llm.builtin : {}),
-        ...builtin,
-        baseURL: builtin['baseURL'],
-        models: mergeBuiltinModels(document.llm?.builtin, builtin['models']),
-      };
-      applyCredential(next, 'apiKey', changes['/builtin/apiKey']);
-      llm.builtin = next;
-    } else if (changes['/builtin/apiKey']?.operation === 'replace') {
-      throw new ConfigEditError('/credentials/builtin/apiKey', 'A credential requires Built-in configuration.');
+      onlyKeys(builtin, ['sources'], '/settings/builtin');
+      const sourceSettings = builtin['sources'];
+      if (!Array.isArray(sourceSettings)) throw new ConfigEditError('/settings/builtin/sources');
+      const previousSources = isObject(document.llm?.builtin) && Array.isArray(document.llm.builtin['sources'])
+        ? document.llm.builtin['sources'].filter(isObject)
+        : [];
+      const candidateIds = sourceSettings.map((value, index) => {
+        const source = object(value, `/settings/builtin/sources[${index}]`);
+        onlyKeys(source, ['id', 'displayName', 'baseURL', 'models'], `/settings/builtin/sources[${index}]`);
+        if (typeof source['id'] !== 'string') throw new ConfigEditError(`/settings/builtin/sources[${index}]/id`);
+        return source['id'];
+      });
+      const renames = validateSourceIdRenames(rawRenames, previousSources, candidateIds);
+      const changes = credentialChanges(edit.credentials, candidateIds.map(builtinCredentialPath));
+      const sources = sourceSettings.map((value, index) => {
+        const source = object(value, `/settings/builtin/sources[${index}]`);
+        const id = source['id'] as string;
+        const oldId = renames[id] ?? id;
+        const old = previousSources.find((candidate) => candidate['id'] === oldId);
+        const next: Record<string, unknown> = {
+          ...(old ?? {}),
+          ...source,
+          models: mergeBuiltinModels(old, source['models']),
+        };
+        applyCredential(next, 'apiKey', changes[builtinCredentialPath(id)]);
+        return next;
+      });
+      llm.builtin = { sources };
+    } else {
+      if (rawRenames !== undefined && Object.keys(object(rawRenames, '/sourceIdRenames')).length > 0) {
+        throw new ConfigEditError('/sourceIdRenames');
+      }
+      credentialChanges(edit.credentials, []);
     }
     const candidate = { ...document, llm };
     validateLlm(candidate.llm);
@@ -392,6 +416,40 @@ function credentialChanges(input: unknown, paths: readonly string[]): Record<str
     }
     return [path, { operation: change['operation'] }];
   }));
+}
+
+function validateSourceIdRenames(
+  input: unknown,
+  previousSources: readonly Record<string, unknown>[],
+  candidateIds: readonly string[],
+): Record<string, string> {
+  if (input === undefined) return {};
+  const mappings = object(input, '/sourceIdRenames');
+  onlyKeys(mappings, candidateIds, '/sourceIdRenames');
+  const previousIds = new Set(previousSources.map((source) => source['id']).filter((id): id is string => typeof id === 'string'));
+  const claimedSources = new Set<string>();
+  const renames: Record<string, string> = {};
+  for (const [newId, oldId] of Object.entries(mappings)) {
+    if (
+      typeof oldId !== 'string'
+      || oldId === newId
+      || !previousIds.has(oldId)
+      || claimedSources.has(oldId)
+    ) {
+      throw new ConfigEditError('/sourceIdRenames');
+    }
+    claimedSources.add(oldId);
+    renames[newId] = oldId;
+  }
+  const boundSources = new Set<string>();
+  for (const candidateId of candidateIds) {
+    const oldId = renames[candidateId] ?? candidateId;
+    if (previousIds.has(oldId)) {
+      if (boundSources.has(oldId)) throw new ConfigEditError('/sourceIdRenames');
+      boundSources.add(oldId);
+    }
+  }
+  return renames;
 }
 
 function mergeBuiltinModels(previous: unknown, input: unknown): unknown {

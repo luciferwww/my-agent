@@ -151,8 +151,11 @@ function createHarness(options: {
           ? {}
           : {
               builtin: {
-            baseURL: 'https://example.test/v1',
-            models: [{ modelId: 'test-model', protocol: 'openai-responses' }],
+                sources: [{
+                  id: 'relay',
+                  baseURL: 'https://example.test/v1',
+                  models: [{ modelId: 'test-model', protocol: 'openai-responses' }],
+                }],
               },
             },
         agents: {

@@ -134,15 +134,18 @@ describe('loadAgentConfig', () => {
         list: [{
           id: 'reviewer',
           description: 'Reviews code',
-          model: { providerId: 'builtin', modelId: 'model-a' },
+          model: { providerId: 'builtin', modelId: 'relay:model-a' },
         }],
       },
       llm: {
-        defaultModel: { providerId: 'builtin', modelId: 'model-a' },
+        defaultModel: { providerId: 'builtin', modelId: 'relay:model-a' },
         builtin: {
-          baseURL: 'https://example.test/v1///',
-          apiKey: '${BUILTIN_API_KEY}',
-          models: [{ modelId: 'model-a', protocol: 'openai-responses', endpoint: 'responses' }],
+          sources: [{
+            id: 'relay',
+            baseURL: 'https://example.test/v1///',
+            apiKey: '${BUILTIN_API_KEY}',
+            models: [{ modelId: 'model-a', protocol: 'openai-responses', endpoint: 'responses' }],
+          }],
         },
       },
       logger: {
@@ -163,15 +166,18 @@ describe('loadAgentConfig', () => {
     });
 
     expect(Object.keys(snapshot)).toEqual(['document', 'application', 'extensions']);
-    expect(snapshot.document?.llm?.builtin).toMatchObject({ apiKey: '${BUILTIN_API_KEY}' });
+    expect(snapshot.document?.llm?.builtin).toMatchObject({
+      sources: [{ apiKey: '${BUILTIN_API_KEY}' }],
+    });
     expect(Object.isFrozen(snapshot.document)).toBe(true);
     expect(snapshot.application.llm).toEqual({
-      defaultModel: { providerId: 'builtin', modelId: 'model-a' },
-      builtin: {
+      defaultModel: { providerId: 'builtin', modelId: 'relay:model-a' },
+      builtin: { sources: [{
+        id: 'relay',
         baseURL: 'https://example.test/v1',
         apiKey: 'secret',
         models: [{ modelId: 'model-a', protocol: 'openai-responses', endpoint: 'responses' }],
-      },
+      }] },
     });
     expect(snapshot.application.agents).toMatchObject({
       steeringEnabled: true,
@@ -182,7 +188,7 @@ describe('loadAgentConfig', () => {
       {
         id: 'reviewer',
         description: 'Reviews code',
-        model: { providerId: 'builtin', modelId: 'model-a' },
+        model: { providerId: 'builtin', modelId: 'relay:model-a' },
       },
     ]);
     expect(snapshot.application.logger).toEqual({
@@ -229,9 +235,12 @@ describe('loadAgentConfig', () => {
     await writeConfig({
       llm: {
         builtin: {
-          baseURL: 'https://example.test',
-          apiKey: '${BUILTIN_API_KEY}',
-          models: [],
+          sources: [{
+            id: 'relay',
+            baseURL: 'https://example.test',
+            apiKey: '${BUILTIN_API_KEY}',
+            models: [],
+          }],
         },
       },
     });
@@ -240,7 +249,7 @@ describe('loadAgentConfig', () => {
 
     expect(error).toMatchObject({
       code: 'SECRET_UNAVAILABLE',
-      fieldPath: 'llm.builtin.apiKey',
+      fieldPath: 'llm.builtin.sources[0].apiKey',
     });
     expect(error.message).toContain('BUILTIN_API_KEY');
     expect(error.message).not.toContain('   ');
@@ -323,16 +332,19 @@ describe('loadAgentConfig', () => {
     [{ agents: { maxSubagentDepth: 1.5 } }, 'agents.maxSubagentDepth'],
     [{ llm: [] }, 'llm'],
     [{ llm: { defaultModel: 'unstructured' } }, 'llm.defaultModel'],
-    [{ llm: { builtin: {} } }, 'llm.builtin.baseURL'],
-    [{ llm: { builtin: { baseURL: 'https://example.test', models: {} } } }, 'llm.builtin.models'],
+    [{ llm: { builtin: {} } }, 'llm.builtin.sources'],
+    [{ llm: { builtin: { sources: {} } } }, 'llm.builtin.sources'],
     [{
       llm: {
         builtin: {
-          baseURL: 'https://example.test',
-          models: [{ modelId: 'a', protocol: 'openai-responses', endpoint: '../responses' }],
+          sources: [{
+            id: 'relay',
+            baseURL: 'https://example.test',
+            models: [{ modelId: 'a', protocol: 'openai-responses', endpoint: '../responses' }],
+          }],
         },
       },
-    }, 'llm.builtin.models[0].endpoint'],
+    }, 'llm.builtin.sources[0].models[0].endpoint'],
     [{ agents: { steeringEnabled: 'yes' } }, 'agents.steeringEnabled'],
     [{ agents: { maxLlmCallsPerTurn: 0 } }, 'agents.maxLlmCallsPerTurn'],
     [{ agents: { maxLlmCallsPerTurn: 1.5 } }, 'agents.maxLlmCallsPerTurn'],

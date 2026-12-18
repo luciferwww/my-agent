@@ -443,6 +443,16 @@ function readChatReplay(
   };
 }
 
+export function isValidChatReplay(replay: ProviderReplayState): boolean {
+  try {
+    readChatReplay(replay);
+    return true;
+  } catch (error) {
+    if (error instanceof Error) return false;
+    throw error;
+  }
+}
+
 function appendToolDeltas(value: unknown, tools: Map<number, PendingTool>): void {
   if (value === undefined) return;
   if (!Array.isArray(value)) throw new Error('OpenAI Chat Completions Tool deltas are invalid.');

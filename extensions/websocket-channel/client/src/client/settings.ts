@@ -465,6 +465,24 @@ export interface ModelDraft {
   advanced: string;
 }
 
+export interface BuiltinSourceDraft {
+  draftKey: number;
+  originalId?: string;
+  id: string;
+  displayName: string;
+  baseURL: string;
+  models: ModelDraft[];
+  secret: SecretDraft;
+}
+
+export function builtinCredentialPath(sourceId: string): string {
+  return `/builtin/sources/${sourceId.replace(/~/gu, '~0').replace(/\//gu, '~1')}/apiKey`;
+}
+
+export function builtinCatalogModelId(sourceId: string, upstreamModelId: string): string {
+  return `${sourceId}:${upstreamModelId.replace(/%/gu, '%25').replace(/:/gu, '%3A')}`;
+}
+
 export function modelDraft(value: unknown): ModelDraft {
   const { modelId, protocol, displayName, endpoint, ...advanced } = object(value);
   if (typeof modelId !== 'string' || typeof protocol !== 'string') throw new Error('Malformed Built-in model.');

@@ -13,10 +13,8 @@ retaining a Change record.
 
 ## Active
 
-- [Built-in Multiple Sources](active/builtin-multiple-sources/design.md) — Design accepted for authority updates; source-scoped URLs/credentials, source-qualified model identity, Source-owned Thinking replay compatibility and breaking configuration cutover. Delivery is not authorized.
+- [Built-in Multiple Sources](active/builtin-multiple-sources/design.md) — Delivery authorized; source-scoped URLs/credentials, source-qualified model identity, Source-owned Thinking replay compatibility and breaking configuration cutover. Implementation is in progress.
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Approved for Delivery: unified Light/Dark appearance with System / Light / Dark selection, retiring Classic/Botanical while retaining user-message bubbles; includes Chinese-friendly typography and a [static visual prototype](active/classic-theme-refresh/mockup.html). Implementation and validation are in progress.
-
-
 
 ## Archived
 

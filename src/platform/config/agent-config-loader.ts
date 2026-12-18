@@ -218,24 +218,27 @@ export function validateLlm(
       : `llm.builtin.${error.fieldPath}`;
     throw invalidAgentConfigField(fieldPath);
   }
-  if (builtin?.apiKey !== undefined) {
-    try {
-      parseCredentialEnvironmentReference(builtin.apiKey);
-      const apiKey = environment === undefined
-        ? builtin.apiKey
-        : materializeExactStringCredential(builtin.apiKey, environment);
-      builtin = {
-        ...builtin,
-        ...(apiKey === undefined ? {} : { apiKey }),
-      };
-      if (apiKey === undefined) delete (builtin as { apiKey?: string }).apiKey;
-    } catch (error) {
-      if (!(error instanceof CredentialMaterializationError)) throw error;
-      if (error.secretUnavailable && error.environmentVariable !== undefined) {
-        throw unavailableConfigSecret('llm.builtin.apiKey', error.environmentVariable);
-      }
-      throw invalidAgentConfigField('llm.builtin.apiKey');
-    }
+  if (builtin !== undefined) {
+    builtin = {
+      sources: builtin.sources.map((source, index) => {
+        if (source.apiKey === undefined) return source;
+        const path = `llm.builtin.sources[${index}].apiKey`;
+        try {
+          const { apiKey: savedApiKey, ...withoutApiKey } = source;
+          parseCredentialEnvironmentReference(savedApiKey);
+          const apiKey = environment === undefined
+            ? savedApiKey
+            : materializeExactStringCredential(savedApiKey, environment);
+          return apiKey === undefined ? withoutApiKey : { ...withoutApiKey, apiKey };
+        } catch (error) {
+          if (!(error instanceof CredentialMaterializationError)) throw error;
+          if (error.secretUnavailable && error.environmentVariable !== undefined) {
+            throw unavailableConfigSecret(path, error.environmentVariable);
+          }
+          throw invalidAgentConfigField(path);
+        }
+      }),
+    };
   }
 
   return {

@@ -62,17 +62,27 @@ const skillCatalog = { entries: [
 function initialSettings(): Record<string, unknown> {
   return {
     builtin: {
-      baseURL: 'https://example.invalid/v1',
-      models: ['first', 'second'].map((modelId) => ({ modelId, protocol: 'openai-responses' })),
+      sources: [{
+        id: 'relay',
+        displayName: 'Relay',
+        baseURL: 'https://example.invalid/v1',
+        models: ['first', 'second'].map((modelId) => ({ modelId, protocol: 'openai-responses' })),
+      }],
     },
-    defaultModel: { providerId: 'builtin', modelId: 'first' },
+    defaultModel: { providerId: 'builtin', modelId: 'relay:first' },
   };
 }
 
 function section(settings: Record<string, unknown>) {
+  const builtin = settings['builtin'] === undefined ? undefined : object(settings['builtin']);
+  const sources = Array.isArray(builtin?.['sources']) ? builtin['sources'].map(object) : [];
+  const credentials = Object.fromEntries(sources.map((source) => [
+    `/builtin/sources/${String(source['id'])}/apiKey`,
+    { configured: true, source: 'environment' },
+  ]));
   return {
     id: 'llm', name: 'LLM', revision: 'revision', restartRequired: false, settings,
-    form: { credentials: { '/builtin/apiKey': { configured: settings['builtin'] !== undefined, source: 'environment' } } },
+    form: { credentials },
   };
 }
 
@@ -95,8 +105,8 @@ async function click(name: string, root: ParentNode = host) {
   await flush();
 }
 
-async function fill(name: string, value: string) {
-  const label = [...host.querySelectorAll('label')].find((label) => label.firstChild?.textContent?.trim() === name);
+async function fill(name: string, value: string, root: ParentNode = host) {
+  const label = [...root.querySelectorAll('label')].find((label) => label.firstChild?.textContent?.trim() === name);
   if (!label) throw new Error(`Missing field: ${name}`);
   const input = element<HTMLInputElement | HTMLTextAreaElement>('input, textarea', label);
   input.value = value;
@@ -267,6 +277,11 @@ function rows() {
   return [...host.querySelectorAll<HTMLElement>('.settings-model-item')];
 }
 
+async function openRelaySource() {
+  await click('Built-in details');
+  await click('Edit Relay');
+}
+
 function latestUpdate(execute: Awaited<ReturnType<typeof mount>>['execute']) {
   const call = execute.mock.calls.filter(([action]) => action === 'update').at(-1);
   if (!call) throw new Error('No Settings update.');
@@ -364,11 +379,13 @@ describe('SettingsPanel', () => {
       code: 'skills_catalog_failed', message: 'Skills root must be a regular directory, not a link.',
     });
     expect(host.textContent).toContain('Settings loaded.');
-    await click('Built-in details');
+    await openRelaySource();
     await fill('Base URL', 'https://updated.example.invalid/v1');
     await click('Save LLM');
-    expect(object(object(latestUpdate(f.execute)['settings'])['builtin'])['baseURL'])
-      .toBe('https://updated.example.invalid/v1');
+    const savedSources = object(latestUpdate(f.execute)['settings'])['builtin'];
+    const savedSourceList = object(savedSources)['sources'];
+    if (!Array.isArray(savedSourceList)) throw new Error('Missing saved Built-in sources.');
+    expect(object(savedSourceList[0])['baseURL']).toBe('https://updated.example.invalid/v1');
     await category('Agents');
     await click('Agent list');
     await click('Configure reviewer');
@@ -720,17 +737,20 @@ describe('SettingsPanel', () => {
     const f = await mount(initialSettings(), [extension]);
     await click('Default model');
     await click('Relay / Remote model');
-    await click('Built-in details');
+    await openRelaySource();
     await click('Edit first');
     await click('Protocol');
     await click('openai-chat-completions');
     await click('Save LLM');
     expect(latestUpdate(f.execute)['settings']).toMatchObject({
       defaultModel: { providerId: 'relay', modelId: 'remote' },
-      builtin: { models: [
-        { modelId: 'first', protocol: 'openai-chat-completions' },
-        { modelId: 'second', protocol: 'openai-responses' },
-      ] },
+      builtin: { sources: [{
+        id: 'relay', displayName: 'Relay', baseURL: 'https://example.invalid/v1',
+        models: [
+          { modelId: 'first', protocol: 'openai-chat-completions' },
+          { modelId: 'second', protocol: 'openai-responses' },
+        ],
+      }] },
     });
     await category('Extensions');
     await click('Configure Test Extension');
@@ -753,38 +773,97 @@ describe('SettingsPanel', () => {
   it('shows the Built-in form without a checkbox and leaves untouched absent configuration absent', async () => {
     const f = await mount({});
     await click('Built-in details');
-    expect(element('input[type="url"]')).toBeDefined();
+    expect(host.querySelector('input[type="url"]')).toBeNull();
     expect(host.querySelector('input[type="checkbox"]')).toBeNull();
     await click('Save LLM');
     expect(latestUpdate(f.execute)['settings']).toEqual({});
+    await click('Add source');
     await fill('Base URL', 'https://new.example.invalid/v1');
     await click('Add model');
     await fill('Model ID', 'new-model');
     await click('Save LLM');
     expect(latestUpdate(f.execute)['settings']).toEqual({
-      builtin: { baseURL: 'https://new.example.invalid/v1', models: [{ modelId: 'new-model', protocol: 'openai-responses' }] },
+      builtin: { sources: [{
+        id: 'source-1', baseURL: 'https://new.example.invalid/v1',
+        models: [{ modelId: 'new-model', protocol: 'openai-responses' }],
+      }] },
     });
   });
 
-  it('deletes every model without removing the saved URL or credential', async () => {
+  it('deletes every model without removing the saved source or credential', async () => {
     const f = await mount();
-    await click('Built-in details');
+    await openRelaySource();
     await click('Delete', rows()[0]);
     await click('Delete', rows()[0]);
     await click('Save LLM');
     expect(latestUpdate(f.execute)).toMatchObject({
-      settings: { builtin: { baseURL: 'https://example.invalid/v1', models: [] } },
-      credentials: { '/builtin/apiKey': { operation: 'keep' } },
+      settings: { builtin: { sources: [{
+        id: 'relay', displayName: 'Relay', baseURL: 'https://example.invalid/v1', models: [],
+      }] } },
+      credentials: { '/builtin/sources/relay/apiKey': { operation: 'keep' } },
     });
     expect(object(latestUpdate(f.execute)['settings'])).not.toHaveProperty('defaultModel');
   });
 
-  it('keeps collapsed edits and advanced fields and opens a new model immediately', async () => {
+  it('keeps the selected source open after saving source and model edits', async () => {
+    const f = await mount();
+    await openRelaySource();
+    await fill('Base URL', 'https://updated.example.invalid/v1');
+    await click('Save LLM');
+    expect(element('h3').textContent).toBe('Relay');
+    expect(element<HTMLInputElement>('input[type="url"]').value).toBe('https://updated.example.invalid/v1');
+    expect(rows()).toHaveLength(2);
+
+    await click('Edit first');
+    await fill('Display name (optional)', 'Updated model', element('.settings-model'));
+    await click('Save LLM');
+    expect(element('h3').textContent).toBe('Relay');
+    expect(host.textContent).toContain('Updated model');
+    expect(rows()).toHaveLength(2);
+    expect(latestUpdate(f.execute)['settings']).toMatchObject({
+      builtin: { sources: [{ id: 'relay', models: [
+        { modelId: 'first', displayName: 'Updated model' },
+        { modelId: 'second' },
+      ] }] },
+    });
+  });
+
+  it('keeps a newly added source open after saving it with a model', async () => {
     const f = await mount();
     await click('Built-in details');
+    await click('Add source');
+    await fill('Base URL', 'https://new.example.invalid/v1');
+    await click('Add model');
+    await fill('Model ID', 'new-model');
+    await click('Save LLM');
+
+    expect(element('h3').textContent).toBe('source-2');
+    expect(element<HTMLInputElement>('input[type="url"]').value).toBe('https://new.example.invalid/v1');
+    expect(rows()).toHaveLength(1);
+    expect(host.textContent).toContain('new-model');
+    expect(latestUpdate(f.execute)['settings']).toMatchObject({
+      builtin: { sources: [{ id: 'relay' }, { id: 'source-2', models: [{ modelId: 'new-model' }] }] },
+    });
+  });
+
+  it('rebinds the selected source after reloading saved settings', async () => {
+    await mount();
+    await openRelaySource();
+    await fill('Base URL', 'https://updated.example.invalid/v1');
+    await click('Save LLM');
+    await click('Reload saved settings');
+
+    expect(element('h3').textContent).toBe('Relay');
+    expect(element<HTMLInputElement>('input[type="url"]').value).toBe('https://updated.example.invalid/v1');
+    expect(rows()).toHaveLength(2);
+  });
+
+  it('keeps collapsed edits and advanced fields and opens a new model immediately', async () => {
+    const f = await mount();
+    await openRelaySource();
     expect(host.querySelectorAll('.settings-model')).toHaveLength(0);
     await click('Edit first');
-    await fill('Display name (optional)', 'Edited model');
+    await fill('Display name (optional)', 'Edited model', element('.settings-model'));
     element<HTMLDetailsElement>('.settings-model details').open = true;
     await fill('Advanced fields', '{"outputTokenLimit":32}');
     await click('Edit second');
@@ -798,20 +877,24 @@ describe('SettingsPanel', () => {
     expect(element<HTMLInputElement>('.settings-model input').value).toBe('');
     await fill('Model ID', 'added');
     await click('Save LLM');
-    expect(object(object(latestUpdate(f.execute)['settings'])['builtin'])['models']).toEqual([
-      { modelId: 'first', displayName: 'Edited model', protocol: 'openai-responses', outputTokenLimit: 32 },
-      { modelId: 'second', protocol: 'openai-responses' },
-      { modelId: 'added', protocol: 'openai-responses' },
-    ]);
+    expect(object(object(latestUpdate(f.execute)['settings'])['builtin'])['sources']).toEqual([{
+      id: 'relay', displayName: 'Relay', baseURL: 'https://example.invalid/v1',
+      models: [
+        { modelId: 'first', displayName: 'Edited model', protocol: 'openai-responses', outputTokenLimit: 32 },
+        { modelId: 'second', protocol: 'openai-responses' },
+        { modelId: 'added', protocol: 'openai-responses' },
+      ],
+    }]);
   });
 
   it('marks the draft default across Providers and permits Save LLM from Provider details', async () => {
     const f = await mount();
-    await click('Built-in details');
+    await openRelaySource();
     expect(element('.settings-badge', rows()[0]).textContent).toBe('Default');
     await click('Set default', rows()[1]);
     expect(rows()[0].querySelector('.settings-badge')).toBeNull();
     expect(element('.settings-badge', rows()[1]).textContent).toBe('Default');
+    await click('Back to Built-in sources');
     await click('Back to Providers');
     await click('Relay details');
     await click('Set default');
@@ -824,7 +907,7 @@ describe('SettingsPanel', () => {
 
   it.each(['load', 'update', 'test_llm_model'])('replaces %s failure with pending feedback and then success', async (action) => {
     const f = await mount();
-    await click('Built-in details');
+    await openRelaySource();
     const trigger = () => action === 'load' ? click('Reload saved settings')
       : action === 'update' ? click('Save LLM') : click('Test', rows()[0]);
     f.execute.mockResolvedValueOnce({
@@ -846,7 +929,7 @@ describe('SettingsPanel', () => {
 
   it('reports local validation failures and lets a later default action replace the error', async () => {
     const f = await mount();
-    await click('Built-in details');
+    await openRelaySource();
     await click('Edit first');
     element<HTMLDetailsElement>('.settings-model details').open = true;
     await fill('Advanced fields', '[]');
@@ -860,7 +943,7 @@ describe('SettingsPanel', () => {
 
   it('does not let a late Test result replace a newer disconnect warning', async () => {
     const f = await mount();
-    await click('Built-in details');
+    await openRelaySource();
     const pending = deferredResult();
     f.execute.mockReturnValueOnce(pending.promise);
     await click('Test', rows()[0]);
@@ -879,7 +962,7 @@ describe('SettingsPanel', () => {
 
   it('keeps the fixed footer outside the sidebar grid and groups model actions separately', async () => {
     await mount();
-    await click('Built-in details');
+    await openRelaySource();
     const footer = element('.settings-footer');
     expect(footer.parentElement).toBe(element('dialog'));
     expect(element('.settings-layout').contains(footer)).toBe(false);

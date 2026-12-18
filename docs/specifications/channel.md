@@ -1,7 +1,7 @@
 # Channel Specification
 
 > Status: Stable Authority
-> Contract status: Built-in source editing accepted; implementation pending
+> Contract status: Existing contracts implemented; Built-in source editing accepted, implementation pending
 > Verified: 2026-11-18
 > Authority: Stable Channel contract
 
@@ -588,6 +588,7 @@ Cover identical Builtin/External staging; invalid/duplicate IDs; staging without
 ## Related authority
 
 [Channels](../architecture/channels.md) owns current facts and [ADR-014](../decisions/adr-014-extension-packages-and-runtime-composition.md) owns the composition decision. Related contracts: [Approval Lifecycle](approval-lifecycle.md), [Attachments](attachments-support.md), and [Multi-client User Messages](multi-client-user-messages.md).
+
 See [ADR-016](../decisions/adr-016-unified-builtin-llm-provider.md) for Built-in
 Provider decisions and [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
 for Tool-owned authorization.

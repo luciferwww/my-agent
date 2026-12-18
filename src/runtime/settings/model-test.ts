@@ -5,6 +5,7 @@ import { toModelInvocationError } from '../../core/model-invocation/index.js';
 import { AgentConfigError, ConfigEditError, editAgentConfigSection, validateLlmConfiguration } from '../../platform/config/index.js';
 import type { AgentConfigDocument } from '../../platform/config/types.js';
 import { BUILTIN_PROVIDER_ID, createBuiltinLlmProviderUnit } from '../../builtins/providers/builtin/index.js';
+import { builtinCredentialPath } from '../../builtins/providers/builtin/config.js';
 import { Logger } from '../../platform/logger/index.js';
 import { createSystemRuntimeDeadlineDriver } from '../runtime-deadline.js';
 import type { RuntimeDeadlineBudget, RuntimeDeadlineDriver } from '../runtime-deadline.js';
@@ -138,13 +139,32 @@ export class ModelTestRunner {
           throw new ConfigEditError('/builtin', 'Extension model Tests use the current loaded instance, not candidate settings.');
         }
         const candidate = object(input['builtin'], '/builtin');
-        onlyKeys(candidate, ['settings', 'credentials', 'expectedRevision']);
+        onlyKeys(candidate, ['settings', 'credentials', 'sourceIdRenames', 'expectedRevision']);
         const changes = candidate['credentials'] === undefined ? {} : object(candidate['credentials'], '/builtin/credentials');
-        const intent = changes['/builtin/apiKey'];
-        const keep = intent === undefined || object(intent, '/builtin/credentials')['operation'] === 'keep';
         const saved = this.options.getSavedState();
         const savedBuiltin = saved.document.llm?.builtin;
-        if (keep && isObject(savedBuiltin) && savedBuiltin['apiKey'] !== undefined) {
+        const candidateSettings = object(candidate['settings'], '/builtin/settings');
+        const sourceRenames = candidate['sourceIdRenames'] === undefined
+          ? {}
+          : object(candidate['sourceIdRenames'], '/builtin/sourceIdRenames');
+        const savedSources = isObject(savedBuiltin) && Array.isArray(savedBuiltin['sources'])
+          ? savedBuiltin['sources'].filter(isObject)
+          : [];
+        const candidateSources = Array.isArray(candidateSettings['sources'])
+          ? candidateSettings['sources'].filter(isObject)
+          : [];
+        const retainsSavedCredential = candidateSources.some((source) => {
+          if (typeof source['id'] !== 'string') return false;
+          const intent = changes[builtinCredentialPath(source['id'])];
+          if (intent !== undefined && object(intent, '/builtin/credentials')['operation'] !== 'keep') return false;
+          const oldId = sourceRenames[source['id']] ?? source['id'];
+          return savedSources.some((savedSource) => (
+            savedSource['id'] === oldId
+            && typeof savedSource['apiKey'] === 'string'
+            && savedSource['apiKey'].trim().length > 0
+          ));
+        });
+        if (retainsSavedCredential) {
           if (saved.fileStateUnknown) {
             return settingsFailure(request, 'file_state_unknown', 'Reload the saved file state before retaining its credential.');
           }
@@ -153,7 +173,8 @@ export class ModelTestRunner {
           }
         }
         const edited = editAgentConfigSection(saved.document, {
-          kind: 'llm', settings: { builtin: candidate['settings'] }, credentials: candidate['credentials'],
+          kind: 'llm', settings: { builtin: candidateSettings }, credentials: candidate['credentials'],
+          sourceIdRenames: candidate['sourceIdRenames'],
         });
         const configuration = validateLlmConfiguration(edited.document.llm, this.options.environment);
         if (!configuration.builtin) throw new ConfigEditError('/builtin/settings');

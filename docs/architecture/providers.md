@@ -158,10 +158,10 @@ The three fetch-based Protocol Clients directly implement the Core
 the complete operation path, or appends its existing protocol-default path when
 the field is absent. Explicit endpoints join the configured `baseURL` with one
 boundary slash; they do not discard its path or receive another protocol suffix.
-The Provider captures a per-protocol model-to-endpoint map once; concurrent
-requests select their own model path without mutating shared client state.
-Protocol conversion, credential source, and shared connection identity remain
-unchanged. Chat Completions retains its existing `max_tokens` HTTP 400
+The Provider captures a per-source, per-protocol model-to-endpoint map once;
+concurrent requests select their own source, key, and model path without
+mutating shared client state. Its Provider-level connection identity remains
+`builtin`. Chat Completions retains its existing `max_tokens` HTTP 400
 compatibility retry; other calls make one HTTP attempt.
 
 All three Clients send `User-Agent: my-agent/0.1.0` and `x-opencode-session`
@@ -206,11 +206,15 @@ Responses boundary through its own Client implementation.
 
 `BuiltinLlmProvider` publishes Provider `builtin`, protocol
 `builtin-model-router`, and only explicitly configured models. Its private
-router selects the Client declared by each model registration without changing
-the public Provider identity or opaque model ID. A registration may
+router resolves source-qualified Catalog IDs to a captured source and passes
+the original upstream model ID to the source's Protocol Client. Source-specific
+credentials and endpoints do not change the public Provider identity. Each
+source validates its own Thinking replay against its captured route; an
+incompatible block is omitted without removing ordinary text or Tool history.
+A registration may
 independently declare positive safe-integer total Context, Prompt, and output
 limits. Its compatibility effective limit is the Prompt limit, otherwise the
-Context limit, otherwise the conservative `32,768` fallback. Tool and Media
+Context limit, otherwise the conservative `131,072` fallback. Tool and Media
 capabilities remain unknown and therefore fail open. Unknown models fail
 closed. Optional `outputTokenLimit` is published separately as an invocation
 default and clamped to known maximum output capability.
@@ -225,7 +229,7 @@ router protocol without retrying through the other wire protocol.
 
 `createBuiltinLlmProviderUnit()` captures frozen configuration and returns required, initially enabled Unit `builtin-llm-provider`. The Unit exists only when `llm.builtin` is configured. Provider construction is deferred until Unit `create()`; its projection remains enclosed in the instance registration closure and enters Registry staging only through `registerProvider()`.
 
-An empty model registration list publishes an empty Catalog and creates no Protocol Clients or network traffic. Without `llm.builtin`, Runtime does not create the Unit, so empty and Extension-only configurations remain valid. Generic Runtime composition continues to own Unit creation, staging, publication, generation reload, rollback, retirement, and immutable per-Turn binding.
+Empty `sources` or source model lists publish an empty Catalog and create no Protocol Clients or network traffic. Without `llm.builtin`, Runtime does not create the Unit, so empty and Extension-only configurations remain valid. Generic Runtime composition continues to own Unit creation, staging, publication, generation reload, rollback, retirement, and immutable per-Turn binding.
 
 ## 7. Copilot external Unit
 

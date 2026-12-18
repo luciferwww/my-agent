@@ -14,8 +14,11 @@ import type { RuntimeUnitInstance } from '../composition/runtime-unit.js';
 import { ModelTestRunner } from './model-test.js';
 
 const settings = {
-  baseURL: 'https://test.example/v1',
-  models: [{ modelId: 'one', protocol: 'openai-responses' }],
+  sources: [{
+    id: 'relay',
+    baseURL: 'https://test.example/v1',
+    models: [{ modelId: 'one', protocol: 'openai-responses' }],
+  }],
 };
 
 function deferred<T>() {
@@ -74,7 +77,7 @@ function candidate(expectedRevision = 'saved', credentials?: unknown): SettingsA
   return {
     requestId: 'candidate-test', action: 'test_llm_model',
     input: {
-      reference: { providerId: 'builtin', modelId: 'one' },
+      reference: { providerId: 'builtin', modelId: 'relay:one' },
       builtin: { settings, expectedRevision, credentials },
     },
   };
@@ -91,7 +94,9 @@ function fixture(overrides: Partial<ConstructorParameters<typeof ModelTestRunner
     revision: string | undefined;
     fileStateUnknown: boolean;
   } = {
-    document: { llm: { builtin: { ...settings, apiKey: '${SAVED_KEY}' } } },
+    document: { llm: { builtin: { ...settings, sources: [{
+      ...settings.sources[0], apiKey: '${SAVED_KEY}',
+    }] } } },
     revision: 'saved', fileStateUnknown: false,
   };
   const getSavedState = vi.fn(() => state);
@@ -112,14 +117,14 @@ describe('ModelTestRunner', () => {
     expect(await runner.execute(candidate('stale'))).toMatchObject({ ok: false, error: { code: 'revision_conflict' } });
     expect(unit.factory).not.toHaveBeenCalled();
     expect(await runner.execute(candidate())).toMatchObject({ ok: true });
-    expect(unit.factory.mock.calls[0]?.[0].apiKey).toBe('runtime-secret');
+    expect(unit.factory.mock.calls[0]?.[0].sources[0]?.apiKey).toBe('runtime-secret');
     expect(state.document).toEqual(original);
     state.revision = 'new-revision';
     expect(await runner.execute(candidate())).toMatchObject({ ok: false, error: { code: 'revision_conflict' } });
     state.fileStateUnknown = true;
     expect(await runner.execute(candidate('new-revision'))).toMatchObject({ ok: false, error: { code: 'file_state_unknown' } });
-    expect(await runner.execute(candidate('stale', { '/builtin/apiKey': { operation: 'clear' } }))).toMatchObject({ ok: true });
-    expect(unit.factory.mock.calls[1]?.[0]).not.toHaveProperty('apiKey');
+    expect(await runner.execute(candidate('stale', { '/builtin/sources/relay/apiKey': { operation: 'clear' } }))).toMatchObject({ ok: true });
+    expect(unit.factory.mock.calls[1]?.[0].sources[0]).not.toHaveProperty('apiKey');
     expect(unit.stop).toHaveBeenCalledTimes(2);
   });
 
@@ -152,7 +157,7 @@ describe('ModelTestRunner', () => {
     const { runner } = fixture({ createBuiltinProviderUnit: unit.factory });
     expect(await runner.execute(candidate())).toMatchObject({
       ok: false, error: { code: 'test_invocation_failed', message: 'Model Test invocation failed: authentication.' },
-      output: { reference: { providerId: 'builtin', modelId: 'one' } },
+      output: { reference: { providerId: 'builtin', modelId: 'relay:one' } },
     });
     expect(await runner.execute(candidate())).toMatchObject({ ok: false, error: { code: 'test_incomplete' } });
     expect(await runner.execute({

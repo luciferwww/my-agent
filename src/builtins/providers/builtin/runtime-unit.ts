@@ -37,8 +37,9 @@ export function createBuiltinLlmProviderUnit(
 
 function captureConfig(config: BuiltinLlmProviderConfig): BuiltinLlmProviderConfig {
   return Object.freeze({
-    baseURL: config.baseURL,
-    ...(config.apiKey === undefined ? {} : { apiKey: config.apiKey }),
-    models: Object.freeze(config.models.map((model) => Object.freeze({ ...model }))),
+    sources: Object.freeze(config.sources.map((source) => Object.freeze({
+      ...source,
+      models: Object.freeze(source.models.map((model) => Object.freeze({ ...model }))),
+    }))),
   });
 }

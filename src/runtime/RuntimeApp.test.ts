@@ -101,10 +101,11 @@ function testApplicationConfig(
   return {
     llm: {
       ...(defaultModel === null ? {} : { defaultModel }),
-      builtin: {
+      builtin: { sources: [{
+        id: 'relay',
         baseURL: 'https://example.test/v1',
         models: [{ modelId: 'test-model', protocol: 'openai-responses' }],
-      },
+      }] },
     },
     agents: {
       memory: { ...DEFAULT_MEMORY_CONFIG, enabled: memoryEnabled },
@@ -957,11 +958,13 @@ describe('RuntimeApp', () => {
       content: [], toolCalls: [], stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 },
     }));
     const builtin = {
-      baseURL: 'https://settings.example/v1',
-      models: [{ modelId: 'one', protocol: 'openai-responses' }],
+      sources: [{
+        id: 'relay', baseURL: 'https://settings.example/v1',
+        models: [{ modelId: 'one', protocol: 'openai-responses' }],
+      }],
     };
     await writeFile(join(agentHome, 'config.json'), JSON.stringify({
-      llm: { builtin, defaultModel: { providerId: 'builtin', modelId: 'one' } },
+      llm: { builtin, defaultModel: { providerId: 'builtin', modelId: 'relay:one' } },
     }));
     const configuration = await loadAgentConfig({ agentHome, environment: {} });
     const testChannel = createTestChannel('settings-channel');
@@ -999,7 +1002,7 @@ describe('RuntimeApp', () => {
       expect(await app.application.settings.execute({
         requestId: 'test-draft', action: 'test_llm_model',
         input: {
-          reference: { providerId: 'builtin', modelId: 'one' },
+          reference: { providerId: 'builtin', modelId: 'relay:one' },
           builtin: { settings: builtin },
         },
       })).toMatchObject({ ok: true, output: { outcome: 'completed' } });
@@ -1007,8 +1010,13 @@ describe('RuntimeApp', () => {
       expect((await app.application.getModelCatalog())).toEqual(beforeCatalog);
       expect(await readFile(join(agentHome, 'config.json'), 'utf8')).toBe(beforeTest);
       const draft = {
-        builtin: { ...builtin, models: [...builtin.models, { modelId: 'two', protocol: 'openai-responses' }] },
-        defaultModel: { providerId: 'builtin', modelId: 'two' },
+        builtin: {
+          sources: [{
+            ...builtin.sources[0],
+            models: [...builtin.sources[0].models, { modelId: 'two', protocol: 'openai-responses' }],
+          }],
+        },
+        defaultModel: { providerId: 'builtin', modelId: 'relay:two' },
       };
       const saved = await app.application.settings.execute({
         requestId: 'save', action: 'update',
@@ -1018,13 +1026,13 @@ describe('RuntimeApp', () => {
       const catalog = (await app.application.getModelCatalog());
       expect(catalog).toMatchObject({
         generation: 2,
-        defaultSelection: { state: 'available', reference: { providerId: 'builtin', modelId: 'two' } },
+        defaultSelection: { state: 'available', reference: { providerId: 'builtin', modelId: 'relay:two' } },
       });
       const failed = await app.application.settings.execute({
         requestId: 'failed-draft', action: 'update',
         input: {
           sectionId: 'llm', expectedRevision: revisionOf(saved.output), settings: draft,
-          credentials: { '/builtin/apiKey': { operation: 'replace', value: '${UNAVAILABLE_KEY}' } },
+          credentials: { '/builtin/sources/relay/apiKey': { operation: 'replace', value: '${UNAVAILABLE_KEY}' } },
         },
       });
       expect(failed).toMatchObject({ ok: false, error: { code: 'application_failed_rolled_back' } });
@@ -1699,7 +1707,7 @@ describe('RuntimeApp', () => {
       applicationConfig: {
         llm: {
           defaultModel: { providerId: 'builtin', modelId: 'staged-model' },
-          builtin: { baseURL: 'https://example.test/v1', models: [] },
+          builtin: { sources: [] },
         },
         agents: {
           memory: { ...DEFAULT_MEMORY_CONFIG, enabled: false },
@@ -2574,14 +2582,15 @@ describe('RuntimeApp', () => {
     const release = createDeferred<void>();
     const observed = new Map<string, string>();
     const llm = {
-      builtin: {
+      builtin: { sources: [{
+        id: 'relay',
         baseURL: 'https://example.test',
         models: [
           { modelId: 'first', protocol: 'openai-responses' as const },
           { modelId: 'second', protocol: 'openai-responses' as const },
         ],
-      },
-      defaultModel: { providerId: 'builtin', modelId: 'first' },
+      }] },
+      defaultModel: { providerId: 'builtin', modelId: 'relay:first' },
     };
     const start = vi.spyOn(RuntimeCompositionManager.prototype, 'start');
     let app: RuntimeHandle | undefined;
@@ -4113,7 +4122,7 @@ describe('RuntimeApp', () => {
       input?: WireMessage[];
       messages?: WireMessage[];
     }> = [];
-    const baseConfig = testApplicationConfig({ providerId: 'builtin', modelId: 'test-model' });
+    const baseConfig = testApplicationConfig({ providerId: 'builtin', modelId: 'relay:test-model' });
     const builtin = baseConfig.llm.builtin;
     if (!builtin) throw new Error('Expected a builtin Provider fixture.');
     const app = await RuntimeApp.create({
@@ -4121,7 +4130,9 @@ describe('RuntimeApp', () => {
       loadedUnits: [channel.unit],
       applicationConfig: {
         ...baseConfig,
-        llm: { ...baseConfig.llm, builtin: { ...builtin, models: [{ modelId: 'test-model', protocol }] } },
+        llm: { ...baseConfig.llm, builtin: { sources: [{
+          ...builtin.sources[0]!, models: [{ modelId: 'test-model', protocol }],
+        }] } },
       },
       onEvent: event => events.push(event),
       dependencies: {

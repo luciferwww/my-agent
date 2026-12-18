@@ -156,9 +156,10 @@ async function createAgentHome(agentHome, webSocketPort, modelBaseURL) {
     llm: {
       defaultModel: {
         providerId: 'builtin',
-        modelId: MODEL_ID,
+        modelId: `smoke:${MODEL_ID}`,
       },
-      builtin: {
+      builtin: { sources: [{
+        id: 'smoke',
         baseURL: `${modelBaseURL}/v1`,
         apiKey: '${MY_AGENT_SMOKE_API_KEY}',
         models: [{
@@ -166,7 +167,7 @@ async function createAgentHome(agentHome, webSocketPort, modelBaseURL) {
           maximumPromptTokens: 100_000, maximumOutputTokens: 256,
           reasoning: { efforts: ['high'] },
         }],
-      },
+      }] },
     },
     extensions: {
       entries: {

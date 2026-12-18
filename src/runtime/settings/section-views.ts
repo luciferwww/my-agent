@@ -8,6 +8,7 @@ import {
   CredentialMaterializationError,
   parseCredentialEnvironmentReference,
 } from '../../platform/config/credential-materialization.js';
+import { builtinCredentialPath } from '../../builtins/providers/builtin/config.js';
 import {
   extensionSettingsFields,
   prepareExtensionConfig,
@@ -78,15 +79,19 @@ export function buildLlmSectionView(input: {
   readonly applicationStatus: SettingsApplicationState;
 }) {
   const llm = validateLlmConfiguration(input.llm);
-  const { apiKey, ...builtin } = llm.builtin ?? {};
+  const sources = llm.builtin?.sources.map(({ apiKey, ...source }) => source);
+  const credentials = Object.fromEntries((llm.builtin?.sources ?? []).map((source) => [
+    builtinCredentialPath(source.id),
+    credentialMetadata(source.apiKey),
+  ]));
   return {
     id: input.id, revision: input.revision, restartRequired: false,
     applicationStatus: input.applicationStatus,
     settings: {
       ...(llm.defaultModel === undefined ? {} : { defaultModel: llm.defaultModel }),
-      ...(llm.builtin === undefined ? {} : { builtin }),
+      ...(sources === undefined ? {} : { builtin: { sources } }),
     },
-    form: { credentials: { '/builtin/apiKey': credentialMetadata(apiKey) } },
+    form: { credentials },
   };
 }
 

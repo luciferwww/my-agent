@@ -1,6 +1,6 @@
 # Built-in Multiple Sources
 
-> Status: Design accepted for authority updates; not authorized for Delivery
+> Status: Delivery authorized; implementation in progress
 > Date: 2026-12-18
 > Classification: Proposed Architecture Slice
 > Supersedes: No authority document until accepted
@@ -316,8 +316,8 @@ Acceptance must demonstrate:
 ## 8. Open decisions blocking acceptance
 
 No remaining design choice has been identified for the currently proposed
-scope. The design is accepted for authority updates; Delivery remains
-unauthorized.
+scope. The design is accepted; Delivery was authorized by the owner on
+2026-12-18 and implementation is in progress.
 
 ## 9. Authority transfer
 

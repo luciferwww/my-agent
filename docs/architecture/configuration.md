@@ -21,7 +21,7 @@ Agent Home owns the configuration document and mutable Agent state. Platform Con
 ```text
 AgentConfigDocument
 ├── llm.defaultModel?: ModelReference
-├── llm.builtin?: { baseURL, apiKey?, models[] }
+├── llm.builtin?: { sources: [{ id, displayName?, baseURL, apiKey?, models[] }] }
 ├── agents.steeringEnabled?: boolean
 ├── agents.maxLlmCallsPerTurn?: number
 ├── agents.maxSubagentDepth?: number
@@ -65,7 +65,7 @@ Stages 3–5 apply only to Agent-scoped configuration. Global Agent execution po
 | Section | Current fields and defaults |
 |---|---|
 | `llm.defaultModel` | Optional preferred Root-Turn `{ providerId, modelId }`; also projected to clients as `unset`, `available`, or `unavailable`; never a fallback list |
-| `llm.builtin` | Optional `{ baseURL, apiKey?, models[] }`; each model has `modelId`, `protocol`, optional `displayName`, optional positive safe-integer capability facts `maximumContextTokens`, `maximumPromptTokens`, and `maximumOutputTokens`, plus separate optional invocation policy `outputTokenLimit`; omitting Prompt and Context limits uses `131072`; an empty model list is valid |
+| `llm.builtin` | Optional `{ sources: [{ id, displayName?, baseURL, apiKey?, models[] }] }`; source IDs are unique, each source owns its URL and credential, and each model has an upstream `modelId`, `protocol`, optional `displayName`, capability facts and `outputTokenLimit`. Catalog IDs are `<sourceId>:<escapedUpstreamModelId>`; omitting Prompt and Context limits uses `131072`. Empty sources and model lists are valid; the old flat shape is rejected |
 | `agents.steeringEnabled` | Global boolean; defaults to `true`; explicit `false` disables steering |
 | `agents.maxLlmCallsPerTurn` | Global optional positive integer applied independently to each Root or Child Turn; omitted means no Model-call count limit |
 | `agents.memory` | Global; enabled; local `Xenova/all-MiniLM-L6-v2`; chunk `1600/320`; search `6`, `0.25`, weights `0.7/0.3` |
