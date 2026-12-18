@@ -16,7 +16,9 @@ describe('sandbox section projection', () => {
     const startupConfig = resolveSandboxConfig({ enabled: true, network: 'outbound', write: [process.cwd()] });
     const view = buildSandboxSectionView({
       revision: 'sandbox-revision', startupConfig,
-      document: { llm: { builtin: { apiKey: 'sandbox-secret-sentinel' } } },
+      document: { llm: { builtin: { sources: [{
+        id: 'relay', baseURL: 'https://example.test', apiKey: 'sandbox-secret-sentinel', models: [],
+      }] } } },
     });
     expect(view).toMatchObject({
       id: 'agents:sandbox', kind: 'sandbox', settings: resolveSandboxConfig(),
@@ -43,7 +45,9 @@ describe('execution section projection', () => {
     const running = resolveAgentExecutionConfig();
     const view = buildExecutionSectionView({
       revision: 'execution-revision', applied: running,
-      document: { llm: { builtin: { apiKey: 'secret-sentinel' } } },
+      document: { llm: { builtin: { sources: [{
+        id: 'relay', baseURL: 'https://example.test', apiKey: 'secret-sentinel', models: [],
+      }] } } },
     });
     expect(view).toMatchObject({
       id: 'agents:execution', settings: {}, defaults: running,

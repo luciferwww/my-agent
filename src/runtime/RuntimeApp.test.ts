@@ -3096,7 +3096,7 @@ describe('RuntimeApp', () => {
       input?: WireMessage[];
       messages?: WireMessage[];
     }> = [];
-    const baseConfig = testApplicationConfig({ providerId: 'builtin', modelId: 'test-model' });
+    const baseConfig = testApplicationConfig({ providerId: 'builtin', modelId: 'relay:test-model' });
     const builtin = baseConfig.llm.builtin;
     if (!builtin) throw new Error('Expected a builtin Provider fixture.');
     const app = await RuntimeApp.create({
@@ -3104,7 +3104,9 @@ describe('RuntimeApp', () => {
       loadedUnits: [channel.unit],
       applicationConfig: {
         ...baseConfig,
-        llm: { ...baseConfig.llm, builtin: { ...builtin, models: [{ modelId: 'test-model', protocol }] } },
+        llm: { ...baseConfig.llm, builtin: { sources: [{
+          ...builtin.sources[0]!, models: [{ modelId: 'test-model', protocol }],
+        }] } },
       },
       onEvent: event => events.push(event),
       dependencies: {

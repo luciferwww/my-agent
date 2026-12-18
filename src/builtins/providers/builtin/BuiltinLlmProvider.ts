@@ -1,4 +1,6 @@
 import type {
+  ChatContentBlock,
+  ChatMessage,
   ModelInvocationPort,
   ModelInvocationRequest,
   ModelInvocationResponse,
@@ -197,10 +199,10 @@ function prepareRequest(request: ModelInvocationRequest, route: BuiltinRoute): M
     ...(requestedLimit === undefined ? {} : {
       outputTokenLimit: resolveOutputTokenLimit(requestedLimit, route.model.maximumOutputTokens),
     }),
-    messages: request.messages.flatMap((message) => {
+    messages: request.messages.flatMap<ChatMessage>((message) => {
       if (message.role !== 'assistant' || typeof message.content === 'string') return [message];
       let replayedThinking = false;
-      const content = message.content.flatMap((block) => {
+      const content = message.content.flatMap<ChatContentBlock>((block) => {
         if (block.type !== 'thinking') return [block];
         if (block.status !== 'complete' || !message.invocation) return [];
         const source = message.invocation.source;

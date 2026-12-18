@@ -9,10 +9,9 @@ import type {
 } from '../../../core/model-invocation/index.js';
 import {
   BUILTIN_MODEL_ROUTER_PROTOCOL,
-  BUILTIN_SOURCE_CONNECTION_ID,
   BuiltinLlmProvider,
 } from './BuiltinLlmProvider.js';
-import { builtinCatalogModelId, type BuiltinProtocol } from './config.js';
+import { BUILTIN_SOURCE_CONNECTION_ID, builtinCatalogModelId, type BuiltinProtocol } from './config.js';
 
 const emptyResponse: ModelInvocationResponse = {
   content: [],
@@ -109,6 +108,7 @@ describe('BuiltinLlmProvider', () => {
         ok: true,
         descriptor: {
           identity: { providerId: 'builtin', modelId: catalogModelId },
+          protocol: BUILTIN_MODEL_ROUTER_PROTOCOL,
           connection: { endpointId: BUILTIN_SOURCE_CONNECTION_ID },
         },
       });
@@ -202,7 +202,7 @@ describe('BuiltinLlmProvider', () => {
     }]);
 
     const sameRouteRequests: ModelInvocationRequest[] = [];
-    const sameRoute = new BuiltinLlmProvider({ sources: [route] }, {
+    const sameRoute = new BuiltinLlmProvider({ sources: [{ ...route, apiKey: 'rotated-key' }] }, {
       createClient: () => ({
         ...emptyPort,
         async chat(request) {

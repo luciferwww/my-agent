@@ -148,7 +148,7 @@ describe('Agent Home section editing', () => {
         defaults: { tools: { }, extra: true },
         list: [{ id: 'reviewer', enabled: false }],
       },
-      llm: { builtin: { ...settings.builtin, apiKey: '${UNCHANGED_KEY}' } },
+      llm: { builtin: { sources: [{ ...settings.builtin.sources[0], apiKey: '${UNCHANGED_KEY}' }] } },
       extensions: { entries: { example: { enabled: false } } },
     };
     await write(document);
@@ -186,7 +186,7 @@ describe('Agent Home section editing', () => {
 
   it('saves only named Agent controls while preserving other fields and list ordering', async () => {
     const document: AgentConfigDocument = {
-      llm: { builtin: { ...settings.builtin, apiKey: '${UNCHANGED_KEY}' } },
+      llm: { builtin: { sources: [{ ...settings.builtin.sources[0], apiKey: '${UNCHANGED_KEY}' }] } },
       agents: {
         steeringEnabled: true, maxLlmCallsPerTurn: 7,
         memory: { enabled: false },

@@ -789,7 +789,7 @@ describe('SettingsManager', () => {
     const initial = revision(await f.load());
     const testing = f.manager.execute({
       requestId: 'mixed-test', action: 'test_llm_model',
-      input: { reference: { providerId: 'builtin', modelId: 'one' }, builtin: { settings: settings.builtin, expectedRevision: initial } },
+      input: { reference: { providerId: 'builtin', modelId: 'relay:one' }, builtin: { settings: settings.builtin, expectedRevision: initial } },
     });
     await testEntered.promise;
     const updating = f.update(initial);
@@ -823,7 +823,7 @@ describe('SettingsManager', () => {
     const initial = revision(await f.load());
     const result = await f.manager.execute({
       requestId: 'cleanup-test', action: 'test_llm_model',
-      input: { reference: { providerId: 'builtin', modelId: 'one' }, builtin: { settings: settings.builtin, expectedRevision: initial } },
+      input: { reference: { providerId: 'builtin', modelId: 'relay:one' }, builtin: { settings: settings.builtin, expectedRevision: initial } },
     });
     expect(result).toMatchObject({ ok: false, error: { code: 'test_cleanup_failed' } });
     expect(JSON.stringify(result)).not.toContain('private-stop-error');
