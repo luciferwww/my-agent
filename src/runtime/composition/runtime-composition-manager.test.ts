@@ -202,7 +202,7 @@ describe('RuntimeCompositionManager', () => {
     const third = await manager.applyLlmConfiguration(llm('third'));
     expect(second).toMatchObject({ outcome: 'published', generation: 3 });
     expect(third).toMatchObject({ outcome: 'published', generation: 4 });
-    expect(oldTree.snapshot.defaultModel?.modelId).toBe('first');
+    expect(oldTree.snapshot.defaultModel?.modelId).toBe('relay:first');
     expect((await oldTree.snapshot.providers[0]!.getModelCatalog()).models[0]?.modelId).toBe('relay:first');
     expect(manager.currentSnapshot().defaultModel?.modelId).toBe('relay:third');
     expect(coordinator.generationState(2)).toBe('retiring');
@@ -269,7 +269,7 @@ describe('RuntimeCompositionManager', () => {
       outcome: 'published', generation: 2,
     });
     expect(createBuiltinProviderUnit).toHaveBeenCalledTimes(2);
-    expect(manager.currentSnapshot().defaultModel?.modelId).toBe('candidate');
+    expect(manager.currentSnapshot().defaultModel?.modelId).toBe('relay:candidate');
     await manager.shutdown();
   });
 
@@ -298,8 +298,8 @@ describe('RuntimeCompositionManager', () => {
     });
     expect(manager.currentSnapshot().providers).toEqual([]);
     expect(manager.currentSnapshot().defaultModel).toBeUndefined();
-    expect((await tree.snapshot.providers[0]!.getModelCatalog()).models[0]?.modelId).toBe('first');
-    expect(tree.snapshot.defaultModel?.modelId).toBe('first');
+    expect((await tree.snapshot.providers[0]!.getModelCatalog()).models[0]?.modelId).toBe('relay:first');
+    expect(tree.snapshot.defaultModel?.modelId).toBe('relay:first');
     tree.release();
     await manager.shutdown();
   });
