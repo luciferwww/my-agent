@@ -248,7 +248,7 @@ async function load() {
     clearSecretValues();
     drafts.value = loaded;
     editingModel.value = undefined;
-    if (!['general', 'llm', 'builtin', 'provider', 'extensions', 'agents', 'agent-global', 'agent-list', 'general-purpose'].includes(selectedSection.value)
+    if (!['general', 'llm', 'builtin', 'builtin-source', 'provider', 'extensions', 'agents', 'agent-global', 'agent-list', 'general-purpose'].includes(selectedSection.value)
       && !loaded.some((draft) => draft.section.id === selectedSection.value)) {
       selectedSection.value = 'extensions';
     }
@@ -325,6 +325,9 @@ async function save(draft: Draft) {
   busy.value = true;
   const version = reportFeedback('pending', `Saving ${draft.section.name}...`);
   try {
+    const activeSourceId = draft.section.id === 'llm' && selectedSection.value === 'builtin-source'
+      ? draft.sources.find(source => source.draftKey === selectedSourceKey.value)?.id
+      : undefined;
     const input = {
       sectionId: draft.section.id, expectedRevision: draft.section.revision,
       settings: settings(draft),
@@ -346,6 +349,11 @@ async function save(draft: Draft) {
       }
       const index = drafts.value.indexOf(draft);
       if (index >= 0) drafts.value[index] = confirmed;
+      if (activeSourceId !== undefined) {
+        const savedSource = confirmed.sources.find(source => source.id === activeSourceId);
+        selectedSourceKey.value = savedSource?.draftKey;
+        if (!savedSource) selectedSection.value = 'builtin';
+      }
       editingModel.value = undefined;
     }
     if (output?.['modelCatalog'] !== undefined) applyCatalog(output['modelCatalog']);

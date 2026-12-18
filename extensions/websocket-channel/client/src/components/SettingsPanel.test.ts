@@ -105,8 +105,8 @@ async function click(name: string, root: ParentNode = host) {
   await flush();
 }
 
-async function fill(name: string, value: string) {
-  const label = [...host.querySelectorAll('label')].find((label) => label.firstChild?.textContent?.trim() === name);
+async function fill(name: string, value: string, root: ParentNode = host) {
+  const label = [...root.querySelectorAll('label')].find((label) => label.firstChild?.textContent?.trim() === name);
   if (!label) throw new Error(`Missing field: ${name}`);
   const input = element<HTMLInputElement | HTMLTextAreaElement>('input, textarea', label);
   input.value = value;
@@ -373,8 +373,10 @@ describe('SettingsPanel', () => {
     await openRelaySource();
     await fill('Base URL', 'https://updated.example.invalid/v1');
     await click('Save LLM');
-    expect(object(object(object(latestUpdate(f.execute)['settings'])['builtin'])['sources'][0])['baseURL'])
-      .toBe('https://updated.example.invalid/v1');
+    const savedSources = object(latestUpdate(f.execute)['settings'])['builtin'];
+    const savedSourceList = object(savedSources)['sources'];
+    if (!Array.isArray(savedSourceList)) throw new Error('Missing saved Built-in sources.');
+    expect(object(savedSourceList[0])['baseURL']).toBe('https://updated.example.invalid/v1');
     await category('Agents');
     await click('Agent list');
     await click('Configure reviewer');
@@ -794,12 +796,53 @@ describe('SettingsPanel', () => {
     expect(object(latestUpdate(f.execute)['settings'])).not.toHaveProperty('defaultModel');
   });
 
+  it('keeps the selected source open after saving source and model edits', async () => {
+    const f = await mount();
+    await openRelaySource();
+    await fill('Base URL', 'https://updated.example.invalid/v1');
+    await click('Save LLM');
+    expect(element('h3').textContent).toBe('Relay');
+    expect(element<HTMLInputElement>('input[type="url"]').value).toBe('https://updated.example.invalid/v1');
+    expect(rows()).toHaveLength(2);
+
+    await click('Edit first');
+    await fill('Display name (optional)', 'Updated model', element('.settings-model'));
+    await click('Save LLM');
+    expect(element('h3').textContent).toBe('Relay');
+    expect(host.textContent).toContain('Updated model');
+    expect(rows()).toHaveLength(2);
+    expect(latestUpdate(f.execute)['settings']).toMatchObject({
+      builtin: { sources: [{ id: 'relay', models: [
+        { modelId: 'first', displayName: 'Updated model' },
+        { modelId: 'second' },
+      ] }] },
+    });
+  });
+
+  it('keeps a newly added source open after saving it with a model', async () => {
+    const f = await mount();
+    await click('Built-in details');
+    await click('Add source');
+    await fill('Base URL', 'https://new.example.invalid/v1');
+    await click('Add model');
+    await fill('Model ID', 'new-model');
+    await click('Save LLM');
+
+    expect(element('h3').textContent).toBe('source-2');
+    expect(element<HTMLInputElement>('input[type="url"]').value).toBe('https://new.example.invalid/v1');
+    expect(rows()).toHaveLength(1);
+    expect(host.textContent).toContain('new-model');
+    expect(latestUpdate(f.execute)['settings']).toMatchObject({
+      builtin: { sources: [{ id: 'relay' }, { id: 'source-2', models: [{ modelId: 'new-model' }] }] },
+    });
+  });
+
   it('keeps collapsed edits and advanced fields and opens a new model immediately', async () => {
     const f = await mount();
     await openRelaySource();
     expect(host.querySelectorAll('.settings-model')).toHaveLength(0);
     await click('Edit first');
-    await fill('Display name (optional)', 'Edited model');
+    await fill('Display name (optional)', 'Edited model', element('.settings-model'));
     element<HTMLDetailsElement>('.settings-model details').open = true;
     await fill('Advanced fields', '{"outputTokenLimit":32}');
     await click('Edit second');
