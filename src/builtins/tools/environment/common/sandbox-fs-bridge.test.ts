@@ -29,7 +29,7 @@ afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
 describe('sandbox filesystem bridge', () => {
   it('resolves admitted paths and rejects unplanned paths', async () => {
-    const bridge = bridgeFor(resolveSandboxConfig({ enabled: true, read: [work] }));
+    const bridge = bridgeFor(resolveSandboxConfig({ mode: 'strict', read: [work] }));
     const resolved = await bridge.resolve(join(work, 'inside.txt'), 'read');
     expect(resolved.hostPath).toBe(join(work, 'inside.txt'));
     expect(resolved.relativePath).toBe('inside.txt');
@@ -39,7 +39,7 @@ describe('sandbox filesystem bridge', () => {
 
   it('applies deny and read-only boundaries to bridge operations', async () => {
     const bridge = bridgeFor(resolveSandboxConfig({
-      enabled: true,
+      mode: 'strict',
       read: [work],
       deny: [join(work, 'secret.txt')],
     }));
@@ -47,31 +47,31 @@ describe('sandbox filesystem bridge', () => {
     await expect(bridge.readFile(join(work, 'secret.txt'))).rejects.toThrow('rejects read');
     await expect(bridge.writeFile(join(work, 'new.txt'), 'NEW')).rejects.toThrow('rejects write');
 
-    const writable = bridgeFor(resolveSandboxConfig({ enabled: true, write: [work] }));
+    const writable = bridgeFor(resolveSandboxConfig({ mode: 'strict', write: [work] }));
     await writable.writeFile(join(work, 'new.txt'), 'NEW');
     expect((await writable.readFile(join(work, 'new.txt'))).toString('utf8')).toBe('NEW');
   });
 
   it('lists entries and returns null stats for missing writable targets', async () => {
-    const bridge = bridgeFor(resolveSandboxConfig({ enabled: true, write: [work] }));
+    const bridge = bridgeFor(resolveSandboxConfig({ mode: 'strict', write: [work] }));
     const entries = await bridge.readDirectory(work);
     expect(entries).toContainEqual({ name: 'inside.txt', type: 'file' });
     await expect(bridge.stat(join(work, 'missing.txt'))).resolves.toBeNull();
   });
 
   it('conservatively rejects multiply-linked files for content operations', async () => {
-    const bridge = bridgeFor(resolveSandboxConfig({ enabled: true, read: [work] }));
+    const bridge = bridgeFor(resolveSandboxConfig({ mode: 'strict', read: [work] }));
     await link(join(outside, 'outside.txt'), join(work, 'linked.txt'));
     await expect(bridge.readFile(join(work, 'linked.txt'))).rejects.toThrow('hard-linked file');
   });
 
   it('rejects alias escapes and cross-grant renames', async () => {
-    const readOnly = bridgeFor(resolveSandboxConfig({ enabled: true, read: [work] }));
+    const readOnly = bridgeFor(resolveSandboxConfig({ mode: 'strict', read: [work] }));
     const alias = join(work, 'alias');
     await symlink(outside, alias, process.platform === 'win32' ? 'junction' : 'dir');
     await expect(readOnly.readFile(join(alias, 'outside.txt'))).rejects.toThrow('rejects read');
 
-    const bridge = bridgeFor(resolveSandboxConfig({ enabled: true, write: [work, outside] }));
+    const bridge = bridgeFor(resolveSandboxConfig({ mode: 'strict', write: [work, outside] }));
     await expect(bridge.rename(join(work, 'inside.txt'), join(outside, 'moved.txt')))
       .rejects.toThrow('rename across grant roots');
   });

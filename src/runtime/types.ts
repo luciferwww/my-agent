@@ -9,7 +9,9 @@ import type {
 } from '../core/model-invocation/index.js';
 import type { ModelReference } from '../core/model-resolution/index.js';
 import type { BuiltinLlmProviderConfig } from '../builtins/providers/builtin/index.js';
-import type { CommandRunner, FilesystemPlan, ResolveFilesystemPlan, SandboxConfig } from '../builtins/tools/environment/index.js';
+import type {
+  CommandRunner, FilesystemPlan, ResolveFilesystemPlan, SandboxConfig,
+} from '../builtins/tools/environment/index.js';
 import type { MemoryManager } from '../core/memory/MemoryManager.js';
 import type { SystemPromptBuilder } from '../core/prompt/SystemPromptBuilder.js';
 import type { SessionManager, SessionManagerOptions } from '../core/session/SessionManager.js';
@@ -29,15 +31,24 @@ import type { RuntimeDeadlineDriver, RuntimeDeadlinePolicy } from './runtime-dea
 export interface SandboxRuntime {
   readonly generation: number;
   readonly config: SandboxConfig;
-  readonly filesystemPlan?: FilesystemPlan;
   readonly commandRunner?: CommandRunner;
-  readonly dependencyReads?: readonly string[];
-  readonly execTempDirectory?: string;
+}
+
+export interface SandboxTurnFilesystemAccess {
+  readonly execTempDirectory: string | undefined;
+  resolveBasePlan(): FilesystemPlan | undefined;
+  resolveEffectivePlan(): Promise<FilesystemPlan | undefined>;
+  canGrantSessionFiles(directory: string): Promise<boolean>;
+  withSessionFilesDirectory(directory: string): SandboxTurnFilesystemAccess;
+  canWritePath(path: string): Promise<boolean>;
+}
+
+export interface SandboxTurnRuntime extends SandboxRuntime {
+  readonly access: SandboxTurnFilesystemAccess;
 }
 
 export interface RuntimeResourceSet {
   readonly appConfig: AppConfig;
-  readonly filesystemPlan?: FilesystemPlan;
   readonly runnerConfig: RunnerConfig;
   readonly resolvedConfig: AgentDefaults;
   readonly agentHome: string;
@@ -66,8 +77,6 @@ export interface RuntimeMemoryOptions {
 
 export interface RuntimeBuiltinToolOptions {
   readonly commandRunner?: CommandRunner;
-  readonly filesystemPlan?: FilesystemPlan;
-  readonly dependencyReads?: readonly string[];
   readonly resolveFilesystemPlan?: ResolveFilesystemPlan;
   agentHome: string;
   webFetchEnabled?: boolean;
@@ -88,7 +97,6 @@ export interface RuntimeDependencies {
     config: SandboxConfig,
     agentHome: string,
     dependencyReads: readonly string[] | undefined,
-    filesystemPlan: FilesystemPlan,
   ): Promise<CommandRunner>;
   getBuiltinContributionUnits(
     options: RuntimeBuiltinToolOptions,

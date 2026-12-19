@@ -28,7 +28,7 @@ import type {
   SessionPermissionMode,
   SessionPermissionState,
 } from '../core/approval/index.js';
-import type { SandboxRuntime } from './types.js';
+import type { SandboxTurnRuntime } from './types.js';
 
 const log = Logger.get('SubagentOrchestration');
 
@@ -39,7 +39,7 @@ export interface ActiveParentTurn {
   readonly turnId: string;
   readonly rootTurnId: string;
   readonly signal: AbortSignal;
-  readonly sandboxRuntime: SandboxRuntime;
+  readonly sandboxRuntime: SandboxTurnRuntime;
   readonly skills: readonly string[];
   readonly resolveFilesystemPlan?: () => Promise<FilesystemPlan | undefined>;
   readonly effectiveReference: ModelReference;

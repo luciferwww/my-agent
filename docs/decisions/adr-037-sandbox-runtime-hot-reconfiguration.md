@@ -99,7 +99,7 @@ Two constraints frame the decision:
    no factory signature change. The apply reports `warnings`, the field the LLM
    section already returns, and adds no separate client notice.
 6. The permission-mode prerequisite reads the published generation, not the
-   bootstrap configuration, so a hot enable makes `smart` selectable and a hot
+   bootstrap configuration, so a hot enable makes `allow_all` selectable and a hot
    disable cannot leave a selectable mode the runtime cannot satisfy.
 7. Publication is internal. It is not a public Extension hot-load or
    code-replacement API, and it does not add a second production path for

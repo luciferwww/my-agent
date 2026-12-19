@@ -4,7 +4,7 @@ import type { SettingsActionResult } from 'my-agent/extension-api';
 import {
   agentPolicySettings, builtinCatalogModelId, builtinCredentialPath, executionPolicySettings, sandboxPolicySettings,
   parseSandboxSettings, modelDraft, modelSettings, object, parseSection, settingsProviders, settingsTools, settingsSkills,
-  type BuiltinSourceDraft, type SandboxSettings, type ModelDraft, type SettingsSection, type SettingsProvider,
+  type BuiltinSourceDraft, type SandboxMode, type SandboxSettings, type ModelDraft, type SettingsSection, type SettingsProvider,
   type SettingsTool, type SettingsField, type SettingsSkill,
 } from '../client/settings';
 import SettingsCredential, { type SecretDraft } from './SettingsCredential.vue';
@@ -34,6 +34,7 @@ interface Draft {
   skillMode: 'inherit' | 'explicit';
   skills: string[];
   sandbox?: {
+    mode: SandboxMode;
     network: SandboxSettings['network'];
     read: string;
     write: string;
@@ -78,6 +79,11 @@ const agentDiagnostics = ref<unknown[]>([]);
 const agentTab = ref<'configuration' | 'context'>('configuration');
 const contextFile = ref('IDENTITY.md');
 const contextNames = ['IDENTITY.md', 'SOUL.md', 'AGENTS.md', 'TOOLS.md'];
+const sandboxModeOptions: { value: SandboxMode; label: string }[] = [
+  { value: 'off', label: 'Off — host-direct Exec' },
+  { value: 'permissive', label: 'Permissive — broad read, explicit writes' },
+  { value: 'strict', label: 'Strict — explicit paths only' },
+];
 const sandboxNetworkOptions: { value: SandboxSettings['network']; label: string }[] = [
   { value: 'none', label: 'No external network' },
   { value: 'outbound', label: 'Outbound, no host loopback' },
@@ -199,7 +205,7 @@ function makeDraft(section: SettingsSection): Draft {
     secrets: Object.fromEntries(Object.keys(section.credentials).map((path) => [path, { operation: 'keep', value: '' }])),
     stale: false, fileUnknown: false,
     ...(sandbox ? { sandbox: {
-      network: sandbox.network, read: sandbox.read.join('\n'),
+      mode: sandbox.mode, network: sandbox.network, read: sandbox.read.join('\n'),
       write: sandbox.write.join('\n'), deny: sandbox.deny.join('\n'),
     } } : {}),
   };
@@ -304,7 +310,7 @@ function sourceIdRenames(draft: Draft): Record<string, string> {
 }
 function settings(draft: Draft) {
   if (draft.section.id === 'agents:memory') return { enabled: draft.enabled };
-  if (draft.sandbox) return sandboxPolicySettings({ ...draft.sandbox, enabled: draft.enabled }, parseSandboxSettings(draft.section.settings));
+  if (draft.sandbox) return sandboxPolicySettings({ ...draft.sandbox }, parseSandboxSettings(draft.section.settings));
   if (draft.section.execution) return executionPolicySettings(draft.config);
   if (draft.section.agent) {
     const result = agentPolicySettings(draft.section, draft);
@@ -816,22 +822,24 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
           <p class="settings-description">Saved changes require a service restart.</p>
         </template>
         <template v-else-if="draft.sandbox && draft.section.sandbox">
-          <p class="settings-help">OS containment for Exec and its descendants; software path checks for Builtin file/search tools while enabled. Explicit dependency reads are added to your path lists at execution, not saved here. Host web tools and arbitrary Extensions remain outside this boundary. Tool approval remains separate.</p>
-          <p class="settings-description" role="status">Currently running: Sandbox {{ draft.section.sandbox.applied.enabled ? 'enabled' : 'disabled (host-direct Exec)' }}.
-            Network policy: {{ draft.section.sandbox.applied.enabled ? draft.section.sandbox.applied.network : 'not enforced while Sandbox is disabled' }}.</p>
-          <label class="settings-checkbox"><input v-model="draft.enabled" type="checkbox"><span>Enable Sandbox</span></label>
-          <SettingsSelect v-model="draft.sandbox.network" label="Network access" :options="sandboxNetworkOptions" />
-          <p v-if="!draft.enabled" class="settings-warning">Turning Sandbox off makes Exec run directly on the host for new Root Turns and their Child Turns. Those commands use normal account access without Sandbox network or path restrictions.</p>
-          <p v-if="draft.sandbox.network === 'outbound-and-loopback'" class="settings-warning" role="status">Host loopback lets commands and dependencies reach local services that may trust localhost. Access is bidirectional. Selecting and saving this mode explicitly authorizes it.</p>
-          <p v-if="draft.enabled && draft.section.sandbox.platform === 'linux' && draft.sandbox.network === 'outbound-and-loopback'" class="settings-warning" role="status">Linux MXC 1.1.0 does not support host-loopback access. Saving this enabled configuration will fail without changing the applied Sandbox settings.</p>
-          <p v-if="draft.enabled && !['win32', 'linux'].includes(draft.section.sandbox.platform)" class="settings-warning" role="status">Sandbox execution is not supported on this Host platform. Saving an enabled configuration will fail without changing the applied Sandbox settings.</p>
-          <p v-if="draft.section.sandbox.platform === 'linux' && draft.sandbox.network !== 'none'" class="settings-help">Linux outbound requires operator-provisioned private-network helpers and can reach private-network destinations. The Agent does not install helpers automatically.</p>
+          <p class="settings-help">OS containment and software path checks for Exec and Builtin file/search tools in enabled modes. Explicit dependency reads are added at execution, not saved here. Host web tools and arbitrary Extensions remain outside this boundary. Tool approval remains separate.</p>
+          <p class="settings-description" role="status">Currently running: Sandbox {{ draft.section.sandbox.applied.mode === 'off' ? 'off (host-direct Exec)' : draft.section.sandbox.applied.mode }}.
+            Network policy: {{ draft.section.sandbox.applied.mode === 'off' ? 'inactive while Sandbox is off' : draft.section.sandbox.applied.network }}.</p>
+          <SettingsSelect v-model="draft.sandbox.mode" label="Sandbox mode" :options="sandboxModeOptions" />
+          <p v-if="draft.sandbox.mode === 'off'" class="settings-warning">Turning Sandbox off makes Exec run directly on the host for new Root Turns and their Child Turns. Those commands use normal account access without Sandbox network or path restrictions. Path and network values are saved but inactive.</p>
+          <p v-else-if="draft.sandbox.mode === 'strict'" class="settings-help">Strict grants only configured paths, explicit dependency reads, eligible host PATH reads, Session files and the shared Exec temp directory. It adds no implicit filesystem baseline or hard protections.</p>
+          <p v-else class="settings-help">Permissive adds broad local reads from fixed Windows drives or Linux platform roots and your account home. Writes remain limited to configured paths, Session files and the shared Exec temp directory. System secrets, current-user ~/.ssh and Agent Home state remain hard denied, and an existing direct .git under a configured write root stays read-only.</p>
+          <SettingsSelect v-model="draft.sandbox.network" label="Network access" :options="sandboxNetworkOptions" :disabled="draft.sandbox.mode === 'off'" />
+          <p v-if="draft.sandbox.mode !== 'off' && draft.sandbox.network === 'outbound-and-loopback'" class="settings-warning" role="status">Host loopback lets commands and dependencies reach local services that may trust localhost. Access is bidirectional. Selecting and saving this mode explicitly authorizes it.</p>
+          <p v-if="draft.sandbox.mode !== 'off' && draft.section.sandbox.platform === 'linux' && draft.sandbox.network === 'outbound-and-loopback'" class="settings-warning" role="status">Linux MXC 1.1.0 does not support host-loopback access. Saving this enabled configuration will fail without changing the applied Sandbox settings.</p>
+          <p v-if="draft.sandbox.mode !== 'off' && !['win32', 'linux'].includes(draft.section.sandbox.platform)" class="settings-warning" role="status">Sandbox execution is not supported on this Host platform. Saving an enabled configuration will fail without changing the applied Sandbox settings.</p>
+          <p v-if="draft.sandbox.mode !== 'off' && draft.section.sandbox.platform === 'linux' && draft.sandbox.network !== 'none'" class="settings-help">Linux outbound requires operator-provisioned private-network helpers and can reach private-network destinations. The Agent does not install helpers automatically.</p>
           <p class="settings-help">Use absolute paths from the Host filesystem, one per line. No globs or UNC paths. The working directory is not granted automatically.</p>
           <p class="settings-help">Read: read-only. Write: read and write. Deny: denied content access under the native policy rules.</p>
           <label>Read paths<textarea v-model="draft.sandbox.read" rows="4" spellcheck="false"></textarea></label>
           <label>Write paths<textarea v-model="draft.sandbox.write" rows="4" spellcheck="false"></textarea></label>
           <label>Deny paths<textarea v-model="draft.sandbox.deny" rows="4" spellcheck="false"></textarea></label>
-          <p class="settings-description">Saving an enabled configuration checks Host capability before applying it. Successful changes apply to new Root Turns without a restart. Already admitted Root Turns and their Child Turns keep their current Sandbox settings.</p>
+          <p class="settings-description">Saving a non-off configuration checks Host capability before applying it. Successful changes apply to new Root Turns without a restart. Already admitted Root Turns and their Child Turns keep their current Sandbox settings.</p>
         </template>
         <template v-else-if="draft.section.execution">
           <label class="settings-checkbox">

@@ -55,7 +55,7 @@ describe('applyPatchTool', () => {
     try {
       await writeFile(join(agentHome, 'sample.txt'), 'alpha\n', 'utf8');
       const plan = createFilesystemPlan(resolveSandboxConfig({
-        enabled: true,
+        mode: 'strict',
         write: [agentHome, other],
       }))!;
       const policy = createFilesystemPolicy(plan)!;
@@ -75,7 +75,7 @@ describe('applyPatchTool', () => {
     try {
       await writeFile(join(outside, 'outside.txt'), 'outside\n', 'utf8');
       await link(join(outside, 'outside.txt'), join(agentHome, 'linked.txt'));
-      const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true, write: [agentHome] }))!;
+      const plan = createFilesystemPlan(resolveSandboxConfig({ mode: 'strict', write: [agentHome] }))!;
       const policy = createFilesystemPolicy(plan)!;
       const bridged = createApplyPatchTool(agentHome, policy, createSandboxFsBridge(plan, policy));
 

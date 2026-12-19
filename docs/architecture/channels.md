@@ -288,8 +288,8 @@ remain correlated until their own closure; closing one never answers or closes
 another request.
 
 `/permission manual`, `/permission smart` and `/permission allow_all` change
-the current Session mode. Smart and Allow All require the actually applied
-Sandbox to be enabled. Allow All requires confirmation after a warning about Shell,
+the current Session mode. Allow All requires the actually applied
+Sandbox mode to be enabled (`permissive` or `strict`; `off` is rejected). Allow All requires confirmation after a warning about Shell,
 external filesystem, integrity, and disconnect behavior.
 
 ## 7. WebSocket Channel
@@ -349,7 +349,7 @@ Before a Session ID exists, the Client uses
 `validate_session_permission_mode` with `requestId` and `mode`. It returns
 `session_permission_mode_validated` with the same `requestId` and `mode`
 without creating a Session or changing a permission grant. Neither request
-requires a Session subscription. Both reject `smart` or `allow_all` without
+requires a Session subscription. Both reject `allow_all` without
 the applied Sandbox with `channel_error` and `SANDBOX_REQUIRED`, leaving the
 current mode unchanged. The Client waits for a successful reply before
 showing the requested mode, and before sending the first message if draft

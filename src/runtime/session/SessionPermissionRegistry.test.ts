@@ -43,7 +43,7 @@ describe('SessionPermissionRegistry', () => {
     registry.setSandboxEnabled(true);
     const changes = vi.fn();
     registry.onChange(changes);
-    const declared = registry.initialize('session-1', true, 'smart', 'client-1');
+    const declared = registry.initialize('session-1', true, 'allow_all', 'client-1');
 
     registry.setSandboxEnabled(false);
 
@@ -52,11 +52,25 @@ describe('SessionPermissionRegistry', () => {
     expect(registry.get('session-1', false)).toBe(manual);
     expect(registry.get('session-1', true)).toBe(declared);
     expect(registry.peek('session-1')).toBe(declared);
-    expect(changes.mock.calls.map(([state]) => state.mode)).toEqual(['smart', 'manual']);
+    expect(changes.mock.calls.map(([state]) => state.mode)).toEqual(['allow_all', 'manual']);
 
     registry.setSandboxEnabled(true);
-    expect(changes.mock.calls.map(([state]) => state.mode)).toEqual(['smart', 'manual', 'smart']);
+    expect(changes.mock.calls.map(([state]) => state.mode)).toEqual(['allow_all', 'manual', 'allow_all']);
     expect(registry.get('session-1', true)).toBe(declared);
+  });
+
+  it('keeps Smart effective without Sandbox and emits no capability-driven change', () => {
+    const registry = new SessionPermissionRegistry({ now: () => 10 });
+    const changes = vi.fn();
+    registry.onChange(changes);
+    const declared = registry.initialize('session-1', false, 'smart', 'client-1');
+
+    expect(declared).toMatchObject({ sessionId: 'session-1', mode: 'smart', changedByClientId: 'client-1' });
+    expect(registry.get('session-1', false)).toBe(declared);
+    registry.setSandboxEnabled(true);
+    expect(registry.get('session-1', true)).toBe(declared);
+    expect(registry.set('session-2', 'smart', false)).toMatchObject({ mode: 'smart' });
+    expect(changes.mock.calls.map(([state]) => state.mode)).toEqual(['smart', 'smart']);
   });
 
   it('keeps an explicit Manual declaration after capability returns', () => {

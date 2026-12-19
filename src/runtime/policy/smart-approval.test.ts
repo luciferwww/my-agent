@@ -25,7 +25,10 @@ function execCall(input: Record<string, unknown> = {
   };
 }
 
-function fixture(chat = vi.fn<(request: ModelInvocationRequest) => Promise<ModelInvocationResponse>>(async () => response())) {
+function fixture(
+  chat = vi.fn<(request: ModelInvocationRequest) => Promise<ModelInvocationResponse>>(async () => response()),
+  sandboxEnabled = true,
+) {
   const user = createRootUserAuthorization('Fix the project issue');
   const history: MessageRecord[] = [];
   let mode: SessionPermissionState = { sessionId: 'root', mode: 'smart', changedAt: 0 };
@@ -37,7 +40,7 @@ function fixture(chat = vi.fn<(request: ModelInvocationRequest) => Promise<Model
     invocationPort: { chat, async *chatStream() {} },
   };
   const evaluator = createToolAuthorizationEvaluator({
-    model, agentHome: process.cwd(), sandboxEnabled: true, resourceConstraints: { network: 'none' },
+    model, agentHome: process.cwd(), sandboxEnabled, resourceConstraints: { network: 'none' },
     policy: createApplicationToolPolicy({ deny: [] }),
     currentTask: 'Run the focused tests', child: true,
     getMode: () => mode, getUserAuthorization: user.get,
@@ -219,5 +222,17 @@ describe('bound Smart Reviewer', () => {
     controller.abort();
     await expect(f.evaluator.evaluate(f.call, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
     expect(f.chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows Smart without applied Sandbox and still blocks Allow All', async () => {
+    const f = fixture(undefined, false);
+    expect(await f.evaluator.evaluate(f.call, new AbortController().signal))
+      .toMatchObject({ kind: 'allow', authorization: { source: 'smart_reviewer' } });
+    f.setMode('allow_all');
+    expect(await f.evaluator.evaluate(f.call, new AbortController().signal))
+      .toMatchObject({
+        kind: 'blocked', outcome: 'failed',
+        reason: 'Allow All requires the applied Sandbox.',
+      });
   });
 });

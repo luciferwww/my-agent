@@ -240,11 +240,11 @@ describe('SettingsManager', () => {
     const loaded = await f.load();
     const initial = revision(loaded, 'agents:sandbox');
     const saved = await f.update(initial, {
-      enabled: true, network: 'outbound-and-loopback', write: [agentHome],
+      mode: 'strict', network: 'outbound-and-loopback', write: [agentHome],
     }, 'agents:sandbox');
     expect(saved).toMatchObject({ ok: true, output: { section: {
-      settings: { enabled: true, network: 'outbound-and-loopback', write: [agentHome] },
-      appliedSettings: { enabled: true, network: 'outbound-and-loopback', write: [agentHome] },
+      settings: { mode: 'strict', network: 'outbound-and-loopback', write: [agentHome] },
+      appliedSettings: { mode: 'strict', network: 'outbound-and-loopback', write: [agentHome] },
       restartRequired: false, applicationStatus: 'current',
     }, applicationOutcome: 'applied' } });
     expect((await read()).agents.sandbox.network).toBe('outbound-and-loopback');
@@ -271,7 +271,7 @@ describe('SettingsManager', () => {
     });
     const f = fixture({ getAppliedSandboxConfig: () => appliedConfig, applySandboxConfiguration });
     const loaded = await f.load();
-    const savedConfig = resolveSandboxConfig({ enabled: true, network: 'outbound' });
+    const savedConfig = resolveSandboxConfig({ mode: 'strict', network: 'outbound' });
     const saved = await f.update(revision(loaded, 'agents:sandbox'), savedConfig, 'agents:sandbox');
     expect(section(saved, 'agents:sandbox')).toMatchObject({
       appliedSettings: savedConfig, restartRequired: false,
@@ -288,10 +288,10 @@ describe('SettingsManager', () => {
   });
 
   it('retains Sandbox state and revision after credentials, invalid configuration or persistence failure', async () => {
-    const f = fixture({ startupSandboxConfig: resolveSandboxConfig({ enabled: true, network: 'outbound' }) });
+    const f = fixture({ startupSandboxConfig: resolveSandboxConfig({ mode: 'strict', network: 'outbound' }) });
     const loaded = await f.load();
     expect(section(loaded, 'agents:sandbox')).toMatchObject({
-      appliedSettings: { enabled: true, network: 'outbound' },
+      appliedSettings: { mode: 'strict', network: 'outbound' },
       restartRequired: false, applicationStatus: 'not_applied',
     });
     const initial = revision(loaded, 'agents:sandbox');
@@ -312,7 +312,7 @@ describe('SettingsManager', () => {
   it('applies enable and disable changes, then recognizes an already-applied config', async () => {
     const f = fixture();
     const loaded = await f.load();
-    const enabledConfig = resolveSandboxConfig({ enabled: true, network: 'outbound' });
+    const enabledConfig = resolveSandboxConfig({ mode: 'strict', network: 'outbound' });
     const enabled = await f.update(revision(loaded, 'agents:sandbox'), enabledConfig, 'agents:sandbox');
     expect(enabled).toMatchObject({
       ok: true, output: { applicationOutcome: 'applied', section: { restartRequired: false } },
@@ -335,7 +335,7 @@ describe('SettingsManager', () => {
     f.applySandbox.mockResolvedValueOnce({ outcome: 'failed', error: new Error('private-native-error') });
     const loaded = await f.load();
     const result = await f.update(revision(loaded, 'agents:sandbox'), {
-      enabled: true, network: 'outbound',
+      mode: 'strict', network: 'outbound',
     }, 'agents:sandbox');
     expect(result).toMatchObject({
       ok: false, error: { code: 'application_failed_rolled_back' },
@@ -355,7 +355,7 @@ describe('SettingsManager', () => {
     f.applySandbox.mockRejectedValueOnce(new Error('private-publication-error'));
     const loaded = await f.load();
     const result = await f.update(revision(loaded, 'agents:sandbox'), {
-      enabled: true, network: 'outbound',
+      mode: 'strict', network: 'outbound',
     }, 'agents:sandbox');
     expect(result).toMatchObject({
       ok: false, error: { code: 'application_state_unknown' },
@@ -365,7 +365,7 @@ describe('SettingsManager', () => {
       },
     });
     expect(f.restore).not.toHaveBeenCalled();
-    expect((await read()).agents.sandbox).toMatchObject({ enabled: true, network: 'outbound' });
+    expect((await read()).agents.sandbox).toMatchObject({ mode: 'strict', network: 'outbound' });
     expect(JSON.stringify(result)).not.toContain('private-publication-error');
     const shutdown = await f.manager.shutdown(
       new RuntimeDeadlineBudget(createSystemRuntimeDeadlineDriver(), DEFAULT_RUNTIME_DEADLINE_POLICY),
@@ -386,7 +386,7 @@ describe('SettingsManager', () => {
     const f = fixture({ applySandboxConfiguration });
     const loaded = await f.load();
     const initial = revision(loaded, 'agents:sandbox');
-    const first = f.update(initial, { enabled: true, network: 'outbound' }, 'agents:sandbox');
+    const first = f.update(initial, { mode: 'strict', network: 'outbound' }, 'agents:sandbox');
     await entered.promise;
     const queued = f.update(initial, resolveSandboxConfig(), 'agents:sandbox');
     release.resolve();
@@ -394,7 +394,7 @@ describe('SettingsManager', () => {
     expect(applied).toMatchObject({ ok: true, output: { applicationOutcome: 'applied' } });
     expect(await queued).toMatchObject({ ok: false, error: { code: 'revision_conflict' } });
     expect(applySandboxConfiguration).toHaveBeenCalledOnce();
-    expect((await read()).agents.sandbox).toMatchObject({ enabled: true, network: 'outbound' });
+    expect((await read()).agents.sandbox).toMatchObject({ mode: 'strict', network: 'outbound' });
   });
 
   it('saves Memory independently, keeps runtime policies unchanged, and reverses the restart marker', async () => {

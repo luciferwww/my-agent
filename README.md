@@ -266,16 +266,20 @@ Allow All.
 `tools.allow` has been removed. Legacy configuration fails explicitly and must
 be edited manually; Tool availability is not operation authorization.
 
-Smart and Allow All require the **actually applied Sandbox** to be enabled;
-saving an enabled setting without restarting is insufficient. Modes are
-process-local, survive disconnect, and reset on restart/resume/fork/unarchive.
-They are not persisted configuration or blanket permission to bypass Tool deny.
+Allow All requires the **actually applied Sandbox** to be enabled (`permissive`
+or `strict`); saving an enabled setting without restarting is insufficient.
+Modes are process-local, survive disconnect, and reset on
+restart/resume/fork/unarchive. They are not persisted configuration or blanket
+permission to bypass Tool deny.
 
-**Agent Home is a path context, not a sandbox.** Sandbox is disabled by default.
-When enabled on supported Windows/Linux hosts, it constrains Exec/descendants
-and adds software checks to built-in file/search Tools. It does not isolate
-arbitrary Extensions or host web tools, provide rollback, or make writable data
-safe from deletion. Configure absolute resource paths and restart; see
+**Agent Home is a path context, not a sandbox.** Sandbox mode defaults to `off`.
+`strict` uses only explicit path grants; opt-in `permissive` adds the platform
+read baseline with protected hard denies while keeping configured writes narrow.
+On supported Windows/Linux hosts, enabled modes constrain Exec/descendants and
+add software checks to built-in file/search Tools. They do not isolate arbitrary
+Extensions or host web tools, provide rollback, or make writable data safe from
+deletion. Configure absolute resource paths; changes apply to later Root Turns
+without a Host restart. See
 [Sandbox Execution](docs/specifications/sandbox-execution.md).
 
 See [Approval Lifecycle](docs/specifications/approval-lifecycle.md) and

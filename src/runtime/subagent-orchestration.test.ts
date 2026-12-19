@@ -10,7 +10,7 @@ import type { SubagentProfile } from '../core/subagent/types.js';
 import type { SubagentExecutionRequest } from '../core/subagent/SubagentExecutor.js';
 import type { ToolAuthorizationPort } from '../core/tools/authorization.js';
 import { resolveSandboxConfig } from '../builtins/tools/environment/process/sandbox/config.js';
-import type { SandboxRuntime } from './types.js';
+import type { SandboxTurnFilesystemAccess, SandboxTurnRuntime } from './types.js';
 import {
   createSubagentDelegationPort,
   resolveActiveExchangeDirectory,
@@ -52,6 +52,15 @@ function provider(id: string): ProviderProjectionEntry {
   };
 }
 
+const NO_SANDBOX_WRITES: SandboxTurnFilesystemAccess = Object.freeze({
+  execTempDirectory: undefined,
+  resolveBasePlan: () => undefined,
+  resolveEffectivePlan: async () => undefined,
+  canGrantSessionFiles: async () => false,
+  withSessionFilesDirectory: () => NO_SANDBOX_WRITES,
+  canWritePath: async () => false,
+});
+
 function profile(model: SubagentProfile['model'] = 'inherit'): SubagentProfile {
   return {
     id: 'reviewer',
@@ -72,7 +81,7 @@ function setup(options: {
   endPresentationError?: Error;
   terminalDelivery?: Promise<void>;
   abortDuringPrepare?: boolean;
-  sandboxRuntime?: SandboxRuntime;
+  sandboxRuntime?: SandboxTurnRuntime;
   createToolAuthorization?: CreateSubagentDelegationPortParams['createToolAuthorization'];
 } = {}) {
   const controller = new AbortController();
@@ -90,9 +99,10 @@ function setup(options: {
   const releaseChild = vi.fn();
   const registerChild = vi.fn(() => releaseChild);
   const approvalCapability = { request: vi.fn(), complete: vi.fn() };
-  const sandboxRuntime = options.sandboxRuntime ?? Object.freeze({
+  const sandboxRuntime: SandboxTurnRuntime = options.sandboxRuntime ?? Object.freeze({
     generation: 0,
     config: resolveSandboxConfig(),
+    access: NO_SANDBOX_WRITES,
   });
   const parent: ActiveParentTurn = {
     requestId: 'request-parent',
@@ -308,9 +318,10 @@ describe('Runtime Subagent delegation', () => {
   });
 
   it('registers a resolved Child as a recursive Parent with inherited root supervision', async () => {
-    const sandboxRuntime: SandboxRuntime = Object.freeze({
+    const sandboxRuntime: SandboxTurnRuntime = Object.freeze({
       generation: 7,
-      config: resolveSandboxConfig({ enabled: true, write: [process.cwd()] }),
+      config: resolveSandboxConfig({ mode: 'strict', write: [process.cwd()] }),
+      access: NO_SANDBOX_WRITES,
     });
     const authorizationParents: ActiveParentTurn[] = [];
     const subject = setup({

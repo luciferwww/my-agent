@@ -2,7 +2,7 @@
 
 > Status: Current Authority
 > Authority: Current implemented configuration behavior
-> Verified: 2026-12-15
+> Verified: 2026-12-19
 > Ownership: Agent configuration shape, defaults, precedence, immutable projections, and environment overrides
 > Ownership key: application-configuration
 
@@ -69,7 +69,7 @@ Stages 3–5 apply only to Agent-scoped configuration. Global Agent execution po
 | `agents.steeringEnabled` | Global boolean; defaults to `true`; explicit `false` disables steering |
 | `agents.maxLlmCallsPerTurn` | Global optional positive integer applied independently to each Root or Child Turn; omitted means no Model-call count limit |
 | `agents.memory` | Global; enabled; local `Xenova/all-MiniLM-L6-v2`; chunk `1600/320`; search `6`, `0.25`, weights `0.7/0.3` |
-| `agents.sandbox` | Global hot-applied opt-in; disabled; explicit paths and `network: none/outbound/outbound-and-loopback` (default `none`); Windows BaseContainer/Linux bubblewrap enforcement belongs to Builtins Environment |
+| `agents.sandbox` | Global hot-applied; `mode: off | permissive | strict` (default `off`), explicit paths and `network: none/outbound/outbound-and-loopback` (default `none`); Windows BaseContainer/Linux bubblewrap enforcement belongs to Builtins Environment |
 | `tools` | `deny=[]`; retired `allow` is explicitly rejected |
 | `skills` | `[]`; default names under `agents.defaults.skills`; optional `agents.list[].skills` completely replaces defaults, including explicit `[]` |
 | `context` | Agent Context budgets: `maxFileChars=20000`; `maxTotalChars=150000` |
@@ -81,18 +81,24 @@ Stages 3–5 apply only to Agent-scoped configuration. Global Agent execution po
 ### Global Sandbox and Memory
 
 Sandbox configuration is separately resolved by the Builtins-owned leaf validator.
-It is not an Agent capability; per-Agent placement is rejected. Runtime's
-`agents:sandbox` Settings section edits the enabled flag, network mode and three
-path lists using the existing section editor. An enabled save prepares and
-validates a candidate native runner before Runtime publishes it; a preparation
-failure restores the previous saved section. Disabling publishes the host-direct
-state. The view reports saved and applied values with `current`, `not_applied`,
-or `unknown` status and does not require a restart. No agent command is executed
+It is not an Agent capability; per-Agent placement is rejected. `mode` selects
+`off`, opt-in `permissive`, or explicit-only `strict`; legacy boolean `enabled`
+maps to the equivalent off/strict mode and is not emitted in new saves. Runtime's
+`agents:sandbox` Settings section edits the mode, network mode and three path
+lists using the existing section editor. An enabled save prepares and validates
+a candidate native runner before Runtime publishes it; a preparation failure
+restores the previous saved section. Disabling publishes the host-direct state.
+The view reports saved and applied values with `current`, `not_applied`, or
+`unknown` status and does not require a restart. No agent command is executed
 by a Sandbox save. Other section saves preserve the leaf.
 Builtin assembly selects explicit dependency reads once and shares them between
-native Exec and software host file/search checks. User path lists are unchanged;
-backend/OS access and the private Exec root are not inferred for host tools, while
-the shared Exec temporary directory is one explicit `exec-temp` grant.
+native Exec and software host file/search checks. `strict` retains those explicit
+grants; `permissive` adds the per-Turn effective baseline reads with protected
+carve-outs, while configured writes stay narrow and direct `.git` write-blocking
+applies under a configured write root. Windows volume-root grants are frozen by
+expanding current immediate entries at Root-Turn capture rather than retained as
+cascading grants. The shared Exec temporary directory and owning Session files
+directory remain explicit additive write grants.
 [Sandbox Execution](../specifications/sandbox-execution.md) owns
 the enforcement and lifecycle contract.
 

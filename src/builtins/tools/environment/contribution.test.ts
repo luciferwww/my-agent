@@ -5,7 +5,8 @@ import {
   stageRegistryUnit,
 } from '../../../runtime/composition/registry-builder.js';
 import { createEnvironmentContribution } from './contribution.js';
-import { createFilesystemPlan, withSessionFilesGrant } from './common/filesystem-plan.js';
+import { createFilesystemPlan } from './common/filesystem-plan.js';
+import { withSessionFilesGrant } from './common/session-files-grant.js';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,7 +38,7 @@ describe('Environment Runtime Contribution', () => {
       const tools = toolProjection({
         agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
         dependencyReads: reads,
-        sandbox: resolveSandboxConfig({ enabled: true, write: [work, allowed], deny: [denied] }),
+        sandbox: resolveSandboxConfig({ mode: 'strict', write: [work, allowed], deny: [denied] }),
       });
       const execute = (name: string, input: Record<string, unknown>) => {
         const tool = tools.resolve(name);
@@ -94,7 +95,7 @@ describe('Environment Runtime Contribution', () => {
       await symlink(outside, alias, process.platform === 'win32' ? 'junction' : 'dir');
       const tools = toolProjection({
         agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
-        sandbox: resolveSandboxConfig({ enabled: true, write: [work], deny: [outside] }),
+        sandbox: resolveSandboxConfig({ mode: 'strict', write: [work], deny: [outside] }),
       });
       const read = tools.resolve('read_file')!;
       expect((await read.execute({ path: join(alias, 'secret.txt') }, TEST_TOOL_CONTEXT)).outcome).toBe('failed');
@@ -129,7 +130,7 @@ describe('Environment Runtime Contribution', () => {
       await mkdir(restricted, { recursive: true });
       await writeFile(output, 'before');
       for (const read of [[], [join(files, '..')]]) {
-        const sandbox = resolveSandboxConfig({ enabled: true, read, deny: [restricted] });
+        const sandbox = resolveSandboxConfig({ mode: 'strict', read, deny: [restricted] });
         const filesystemPlan = createFilesystemPlan(sandbox)!;
         const tools = toolProjection({
           agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
@@ -152,7 +153,7 @@ describe('Environment Runtime Contribution', () => {
       const path = join(root, 'file.txt');
       const tools = toolProjection({
         agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
-        dependencyReads: [root], sandbox: resolveSandboxConfig({ enabled: false, deny: [root] }),
+        dependencyReads: [root], sandbox: resolveSandboxConfig({ mode: 'off', deny: [root] }),
       });
       expect((await tools.resolve('write_file')!.execute({ path, content: 'HOST' }, TEST_TOOL_CONTEXT)).outcome).toBe('success');
       expect((await tools.resolve('read_file')!.execute({ path }, TEST_TOOL_CONTEXT)).content).toContain('HOST');
@@ -168,11 +169,11 @@ describe('Environment Runtime Contribution', () => {
       await mkdir(sandboxRoot);
       await writeFile(sandboxFile, 'SANDBOX');
       await writeFile(hostFile, 'HOST');
-      const enabled = resolveSandboxConfig({ enabled: true, read: [sandboxRoot] });
+      const enabled = resolveSandboxConfig({ mode: 'strict', read: [sandboxRoot] });
       let currentPlan: ReturnType<typeof createFilesystemPlan> | null = null;
       const tools = toolProjection({
         agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
-        sandbox: resolveSandboxConfig({ enabled: false }),
+        sandbox: resolveSandboxConfig({ mode: 'off' }),
         resolveFilesystemPlan: async () => currentPlan,
       });
       const read = tools.resolve('read_file')!;
@@ -194,7 +195,7 @@ describe('Environment Runtime Contribution', () => {
     try {
       await mkdir(sandboxRoot);
       await writeFile(hostFile, 'HOST');
-      const sandbox = resolveSandboxConfig({ enabled: true, read: [sandboxRoot] });
+      const sandbox = resolveSandboxConfig({ mode: 'strict', read: [sandboxRoot] });
       const initialPlan = createFilesystemPlan(sandbox);
       if (!initialPlan) throw new Error('Enabled Sandbox requires a filesystem plan.');
       let currentPlan: ReturnType<typeof createFilesystemPlan> | null = initialPlan;

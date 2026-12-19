@@ -5,10 +5,26 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContainerRequest, PlatformSupport } from '@microsoft/mxc-sdk/v1';
 import { createFilesystemPlan } from '../../common/filesystem-plan.js';
+import { bindCommandFilesystemPlan } from '../../common/command-plan.js';
 import { resolveExecTempDirectory } from '../../common/exec-temp.js';
 import { createMxcCommandRunner } from './mxc-runner.js';
-import { resolveSandboxConfig } from './config.js';
+import type { CommandRunner } from '../exec-types.js';
+import { resolveSandboxConfig, type SandboxConfig } from './config.js';
 import { getSandboxDependencyReads } from './dependencies.js';
+
+type SandboxSdk = Parameters<typeof createMxcCommandRunner>[2] extends (() => Promise<infer T>) | undefined ? T : never;
+
+async function runnerFor(
+  config: SandboxConfig,
+  home: string,
+  loadSdk: () => Promise<SandboxSdk>,
+  dependencyReads?: readonly string[],
+): Promise<CommandRunner> {
+  const reads = [...dependencyReads ?? await getSandboxDependencyReads()];
+  const plan = createFilesystemPlan(config, reads, [], await resolveExecTempDirectory())!;
+  const runner = await createMxcCommandRunner(config, home, loadSdk, dependencyReads);
+  return bindCommandFilesystemPlan(runner, plan);
+}
 
 function fixture() {
   let resolveWait!: (result: { exitCode: number; timedOut: boolean }) => void;
@@ -63,7 +79,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     await symlink('/tmp', alias, 'dir');
     try {
       const test = fixture();
-      await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true, read: [alias] }),
+      await expect(runnerFor(resolveSandboxConfig({ mode: 'strict', read: [alias] }),
         process.cwd(), async () => test.sdk)).rejects.toThrow('conflicts with private /tmp');
       expect(test.sdk.spawn).not.toHaveBeenCalled();
     } finally {
@@ -78,14 +94,14 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
       isSupported: true, availableMethods: ['lxc'],
       bubblewrapNetwork: { proxyEnforcement: 'supported', warnings: [] },
     });
-    await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk))
+    await expect(runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk))
       .rejects.toThrow('Linux bubblewrap is unavailable');
     expect(test.sdk.spawn).not.toHaveBeenCalled();
   });
 
   it.skipIf(process.platform !== 'linux')('inherits the host PATH after the Node directory', async () => {
     const test = fixture();
-    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+    const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk);
     const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
     await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
     expect(test.request()?.environment?.PATH).toBe(`${dirname(process.execPath)}:${process.env.PATH}`);
@@ -100,7 +116,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     delete process.env.PATH;
     try {
       const test = fixture();
-      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+      const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk);
       const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
       await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
       expect(test.request()?.environment?.PATH).toBe(`${dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`);
@@ -117,14 +133,14 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
   it.each(['none', 'outbound', 'outbound-and-loopback'] as const)(
     'maps %s to native policy and trusted npm behavior without expanding file grants', async network => {
       const test = fixture();
-      const config = resolveSandboxConfig({ enabled: true, network, read: [process.cwd()] });
+      const config = resolveSandboxConfig({ mode: 'strict', network, read: [process.cwd()] });
       if (process.platform === 'linux' && network === 'outbound-and-loopback') {
-        await expect(createMxcCommandRunner(config, process.cwd(), async () => test.sdk))
+        await expect(runnerFor(config, process.cwd(), async () => test.sdk))
           .rejects.toThrow('does not support agents.sandbox.network');
         expect(test.sdk.spawn).not.toHaveBeenCalled();
         return;
       }
-      const runner = await createMxcCommandRunner(config, process.cwd(), async () => test.sdk);
+      const runner = await runnerFor(config, process.cwd(), async () => test.sdk);
       const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
       await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
       expect(test.request()?.network).toEqual({
@@ -145,12 +161,12 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     const test = fixture();
     const denied = join(process.cwd(), 'denied');
     const config = resolveSandboxConfig({
-      enabled: true,
+      mode: 'strict',
       read: [process.cwd()],
       write: [process.cwd()],
       deny: [denied],
     });
-    const runner = await createMxcCommandRunner(config, process.cwd(), async () => test.sdk);
+    const runner = await runnerFor(config, process.cwd(), async () => test.sdk);
     const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
     await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
     expect(test.request()?.filesystem?.readonlyPaths).toContain(process.cwd());
@@ -178,7 +194,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
         probes: { baseContainerSupportsDenyPaths: true, baseContainerSupportsEnumeratePaths: true },
       });
     }
-    await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true, network: 'outbound' }),
+    await expect(runnerFor(resolveSandboxConfig({ mode: 'strict', network: 'outbound' }),
       process.cwd(), async () => test.sdk)).rejects.toThrow('unavailable');
     expect(test.sdk.spawn).not.toHaveBeenCalled();
   });
@@ -186,7 +202,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
   it.skipIf(process.platform !== 'linux')('rejects a namespace startup frame without a meaningful host ID', async () => {
     const test = fixture();
     test.native.id = 0;
-    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+    const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk);
     const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
     await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
     test.native.standardOutput.write('{"type":"started","pid":123}\n');
@@ -197,7 +213,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
 
   it.each(['start', 'terminal'])('settles a $0 callback failure without stranding its owner', async stage => {
     const test = fixture();
-    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+    const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk);
     const fail = () => { throw new Error('observer failed'); };
     const running = runner({
       command: 'x', cwd: process.cwd(), env: {},
@@ -216,7 +232,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
 
   it('delivers the shared temporary directory through the trusted bootstrap', async () => {
     const test = fixture();
-    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+    const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk);
     const shared = await resolveExecTempDirectory();
     const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
     await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
@@ -233,18 +249,31 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
 
   it('fails before launch when policy denies or does not authorize the shared temporary directory', async () => {
     const shared = await resolveExecTempDirectory();
+    const deniedConfig = resolveSandboxConfig({ mode: 'strict', deny: [shared] });
     const denied = fixture();
-    await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true, deny: [shared] }),
-      process.cwd(), async () => denied.sdk)).rejects.toThrow('denied');
+    const deniedRunner = await createMxcCommandRunner(deniedConfig, process.cwd(), async () => denied.sdk);
+    const deniedRunning = bindCommandFilesystemPlan(
+      deniedRunner, createFilesystemPlan(deniedConfig, [], [], shared)!,
+    )({ command: 'x', cwd: process.cwd(), env: {} });
+    await expect(deniedRunning.started).rejects.toThrow('denied');
     expect(denied.sdk.spawn).not.toHaveBeenCalled();
+
+    const unauthorizedConfig = resolveSandboxConfig({ mode: 'strict' });
     const unauthorized = fixture();
-    const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true }))!;
-    await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true }),
-      process.cwd(), async () => unauthorized.sdk, [], plan)).rejects.toThrow('not authorized');
+    const unauthorizedRunner = await createMxcCommandRunner(unauthorizedConfig, process.cwd(), async () => unauthorized.sdk);
+    const unauthorizedRunning = bindCommandFilesystemPlan(
+      unauthorizedRunner, createFilesystemPlan(unauthorizedConfig)!,
+    )({ command: 'x', cwd: process.cwd(), env: {} });
+    await expect(unauthorizedRunning.started).rejects.toThrow('not authorized');
     expect(unauthorized.sdk.spawn).not.toHaveBeenCalled();
+
+    const readOnlyConfig = resolveSandboxConfig({ mode: 'strict', read: [shared] });
     const readOnly = fixture();
-    await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true, read: [shared] }),
-      process.cwd(), async () => readOnly.sdk)).rejects.toThrow('read-only grant');
+    const readOnlyRunner = await createMxcCommandRunner(readOnlyConfig, process.cwd(), async () => readOnly.sdk);
+    const readOnlyRunning = bindCommandFilesystemPlan(
+      readOnlyRunner, createFilesystemPlan(readOnlyConfig, [], [], shared)!,
+    )({ command: 'x', cwd: process.cwd(), env: {} });
+    await expect(readOnlyRunning.started).rejects.toThrow('read-only grant');
     expect(readOnly.sdk.spawn).not.toHaveBeenCalled();
   });
 
@@ -252,8 +281,8 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     const directory = await mkdtemp(join(tmpdir(), 'mxc-tmp-sub-'));
     try {
       const test = fixture();
-      const runner = await createMxcCommandRunner(
-        resolveSandboxConfig({ enabled: true, read: [directory] }), process.cwd(), async () => test.sdk);
+      const runner = await runnerFor(
+        resolveSandboxConfig({ mode: 'strict', read: [directory] }), process.cwd(), async () => test.sdk);
       const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
       await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
       expect(test.request()?.filesystem?.readonlyPaths).toContain(directory);
@@ -269,7 +298,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
   it('keeps caller hooks out of bootstrap env and consumes only the first frame', async () => {
     const test = fixture();
     const reads = await getSandboxDependencyReads();
-    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk, reads);
+    const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk, reads);
     const running = runner({ command: 'node test.cjs', cwd: process.cwd(), env: { NODE_OPTIONS: '--require ./hook.cjs' } });
     await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
     expect(test.request()?.environment?.NODE_OPTIONS).toBeUndefined();
@@ -299,7 +328,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     let resolveSpawn!: (native: typeof test.native) => void;
     test.sdk.spawn.mockImplementation(() => new Promise(resolve => { resolveSpawn = resolve; }));
     const controller = new AbortController();
-    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+    const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk);
     const running = runner({ command: 'user-code', cwd: process.cwd(), env: {}, signal: controller.signal });
     await vi.waitFor(() => expect(test.sdk.spawn).toHaveBeenCalled());
     controller.abort();
@@ -313,7 +342,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
 
   it('retains TEMP and the control after native cleanup cannot be confirmed', async () => {
     const test = fixture();
-    const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), process.cwd(), async () => test.sdk);
+    const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk);
     const running = runner({ command: 'x', cwd: process.cwd(), env: {} });
     await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
     const parsed: unknown = JSON.parse(test.envelope());
@@ -343,7 +372,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     let temp: string | undefined;
     try {
       await mkdir(files, { recursive: true });
-      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), home, async () => test.sdk);
+      const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), home, async () => test.sdk);
       const running = runner({ command: 'x', cwd: home, env: {}, sessionFilesSessionId: 'session' });
       await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
       const writes = test.request()?.filesystem?.readwritePaths;
@@ -368,8 +397,8 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
       await mkdir(join(home, 'work', 'session', 'files'), { recursive: true });
       const test = fixture();
       const withheld = vi.fn();
-      const runner = await createMxcCommandRunner(
-        resolveSandboxConfig({ enabled: true, read: [home] }), home, async () => test.sdk,
+      const runner = await runnerFor(
+        resolveSandboxConfig({ mode: 'strict', read: [home] }), home, async () => test.sdk,
       );
       const running = runner({
         command: 'x', cwd: home, env: {}, sessionFilesSessionId: 'session', onSessionFilesWithheld: withheld,
@@ -395,7 +424,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
       await symlink(away, join(home, 'work', 'session'), process.platform === 'win32' ? 'junction' : 'dir');
       const test = fixture();
       const withheld = vi.fn();
-      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), home, async () => test.sdk);
+      const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), home, async () => test.sdk);
       const running = runner({
         command: 'x', cwd: home, env: {}, sessionFilesSessionId: 'session', onSessionFilesWithheld: withheld,
       });
@@ -417,7 +446,7 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     try {
       const test = fixture();
       const withheld = vi.fn();
-      const runner = await createMxcCommandRunner(resolveSandboxConfig({ enabled: true }), home, async () => test.sdk);
+      const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), home, async () => test.sdk);
       const running = runner({
         command: 'x', cwd: home, env: {}, sessionFilesSessionId: 'session', onSessionFilesWithheld: withheld,
       });

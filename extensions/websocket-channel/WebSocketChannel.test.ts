@@ -1375,7 +1375,7 @@ describe('WebSocketChannel', () => {
         client.send(JSON.stringify({
           type: 'create_session',
           requestId: 'create-permission',
-          permissionMode: 'allow_all',
+          permissionMode: 'smart',
         }));
         await expectMessage(client, {
           type: 'session_created',
@@ -1383,13 +1383,13 @@ describe('WebSocketChannel', () => {
           sessionId,
           permission: {
             sessionId,
-            mode: 'allow_all',
+            mode: 'smart',
             changedAt: 1,
             changedByClientId: 'permission-client',
           },
         });
         expect(createSession).toHaveBeenCalledWith({
-          permissionMode: 'allow_all',
+          permissionMode: 'smart',
           originClientId: 'permission-client',
         });
 
@@ -1400,24 +1400,24 @@ describe('WebSocketChannel', () => {
         await expectMessage(client, {
           type: 'session_permission_mode_changed',
           sessionId,
-          mode: 'allow_all',
+          mode: 'smart',
           changedAt: 1,
         });
 
         client.send(JSON.stringify({
           type: 'set_session_permission_mode',
           sessionId,
-          mode: 'smart',
+          mode: 'allow_all',
         }));
         await expectMessage(client, {
           type: 'session_permission_mode_changed',
           sessionId,
-          mode: 'smart',
+          mode: 'allow_all',
           changedAt: 2,
         });
         expect(setPermissionMode).toHaveBeenCalledWith({
           sessionId,
-          mode: 'smart',
+          mode: 'allow_all',
           originClientId: 'permission-client',
         });
         expect(sessionAudience(channel, sessionId)).toEqual(['permission-client']);
@@ -1440,7 +1440,7 @@ describe('WebSocketChannel', () => {
         permissions.setSandboxEnabled(true);
         await vi.waitFor(() => expect(updates).toEqual([
           { type: 'session_permission_mode_changed', sessionId, mode: 'manual', changedAt: 2 },
-          { type: 'session_permission_mode_changed', sessionId, mode: 'smart', changedAt: 2 },
+          { type: 'session_permission_mode_changed', sessionId, mode: 'allow_all', changedAt: 2 },
         ]));
 
         await channel.stop();
@@ -1621,7 +1621,7 @@ describe('WebSocketChannel', () => {
         await jiti.import<typeof import('./WebSocketChannel.js')>('./WebSocketChannel.ts');
       const sessionId = '123e4567-e89b-42d3-a456-426614174000';
       const validatePermissionMode = vi.fn((mode: string) => {
-        if (mode !== 'manual') {
+        if (mode === 'allow_all') {
           throw new ChannelOperationError('SANDBOX_REQUIRED', 'Sandbox is required.');
         }
       });
@@ -1642,7 +1642,7 @@ describe('WebSocketChannel', () => {
       clients.push(client);
       client.send(JSON.stringify({ type: 'hello', clientId: 'sandbox-requirement-client' }));
       await expectMessage(client, { type: 'hello_ack', clientId: 'sandbox-requirement-client' });
-      client.send(JSON.stringify({ type: 'validate_session_permission_mode', requestId: 'draft', mode: 'smart' }));
+      client.send(JSON.stringify({ type: 'validate_session_permission_mode', requestId: 'draft', mode: 'allow_all' }));
       await expectMessage(client, {
         type: 'channel_error',
         requestId: 'draft',
@@ -1654,6 +1654,12 @@ describe('WebSocketChannel', () => {
         type: 'session_permission_mode_validated',
         requestId: 'manual',
         mode: 'manual',
+      });
+      client.send(JSON.stringify({ type: 'validate_session_permission_mode', requestId: 'smart', mode: 'smart' }));
+      await expectMessage(client, {
+        type: 'session_permission_mode_validated',
+        requestId: 'smart',
+        mode: 'smart',
       });
       expect(createSession).not.toHaveBeenCalled();
       expect(setPermissionMode).not.toHaveBeenCalled();

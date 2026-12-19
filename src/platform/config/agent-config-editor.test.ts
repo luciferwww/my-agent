@@ -69,7 +69,7 @@ describe('Agent Home section editing', () => {
 
   it('preserves startup-only Sandbox settings across unrelated section saves and restores', async () => {
     const sandbox: NonNullable<AgentConfigDocument['agents']>['sandbox'] = {
-      enabled: true, network: 'outbound', write: [agentHome],
+      mode: 'strict', network: 'outbound', write: [agentHome],
     };
     await write({ agents: { sandbox }, llm: {} });
     const saved = await saveAgentConfigSection(agentHome, { kind: 'memory', settings: { enabled: false } });
@@ -79,17 +79,17 @@ describe('Agent Home section editing', () => {
   });
 
   it('saves and restores only Sandbox while retaining unrelated latest-file changes', async () => {
-    const previousSandbox = { enabled: true, read: [agentHome] };
+    const previousSandbox = { mode: 'strict' as const, read: [agentHome] };
     const original: AgentConfigDocument = {
       llm: {}, agents: { sandbox: previousSandbox, memory: { enabled: false } },
       extensions: { entries: { relay: { enabled: false, config: { label: 'unchanged' } } } },
     };
     await write(original);
     const saved = await saveAgentConfigSection(agentHome, {
-      kind: 'sandbox', settings: { enabled: false, network: 'outbound', write: [agentHome] },
+      kind: 'sandbox', settings: { mode: 'off', network: 'outbound', write: [agentHome] },
     });
     expect((await read()).agents?.sandbox).toEqual({
-      enabled: false, network: 'outbound', read: [], write: [agentHome], deny: [],
+      mode: 'off', network: 'outbound', read: [], write: [agentHome], deny: [],
     });
     expect((await read()).extensions).toEqual(original.extensions);
     await write({ ...(await read()), agents: { ...(await read()).agents, maxLlmCallsPerTurn: 8 } });

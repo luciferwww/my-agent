@@ -11,26 +11,38 @@
 > Host `PATH` amendment: Approved by the owner on 2026-12-13 per [ADR-035](../decisions/adr-035-host-path-parity.md) and implemented the same day; recorded validation covers the Linux derivation, the Linux child value and a real `bubblewrap` name resolution, with the Windows derivation unchanged and its existing assertions retained.
 > Session-files amendment: Approved by the owner on 2026-12-13 per [ADR-036](../decisions/adr-036-exec-session-files-write.md); Sandboxed `exec` receives the owning Session's `work/<sessionId>/files` as one additive per-run write root, validated at grant time and withheld when validation fails. Implementation and its live Turns remain with the Change that introduced it.
 > Applied-runtime amendment: Approved by the owner on 2026-12-14 per [ADR-037](../decisions/adr-037-sandbox-runtime-hot-reconfiguration.md); `agents.sandbox` becomes an applied setting published by one reference switch, with the filesystem plan captured per Root Turn. Network modes, path lists and native enforcement are unchanged.
+> Mode-baseline amendment: Approved by the owner on 2026-12-20 per
+> [ADR-039](../decisions/adr-039-sandbox-modes-and-permissive-filesystem-baseline.md);
+> binary `agents.sandbox.enabled` is replaced by `mode: off | permissive | strict`
+> (default `off`). `strict` retains explicit-authorization semantics; opt-in
+> `permissive` adds the broad-read/narrow-write baseline, hard protections and
+> per-Root-Turn Windows volume-root snapshot. Validation: automated unit checks,
+> build/lint, and recorded Windows native MXC integration checks; Linux native
+> permissive checks remain a recorded platform limitation.
 
 ## Scope and configuration
 
 `agents.sandbox` is global, file-backed and applied. Builtins Environment owns
 the leaf validator/defaults; Platform composes it; Runtime publishes one
-`SandboxRuntime` value: the normalized configuration, the filesystem plan, the
-native command runner, the dependency reads and the shared Exec temporary
-directory. Bootstrap publishes generation 0 from the startup configuration, and
-a Settings save publishes a later generation without a Host restart.
+`SandboxRuntime` value: the normalized configuration, the native command
+runner, the dependency reads and the shared Exec temporary directory. Bootstrap
+publishes generation 0 from the startup configuration, and a Settings save
+publishes a later generation without a Host restart.
 
-Publication is one reference switch with capture, like Agent policy. A Root Turn
-captures the generation at admission; its Child Turns inherit that capture; an
-issued Smart evaluation and a delivered approval keep it. The filesystem plan
+Publication is one reference switch with capture, like Agent policy. A Root
+Turn captures the generation at admission; its Child Turns inherit that
+capture; an issued Smart evaluation and a delivered approval keep it. The
+captured generation owns static mode inputs; Runtime derives the immutable
+effective `FilesystemPlan` at Root Turn admission. The effective plan
 therefore changes at a Root Turn boundary and never inside an admitted Turn,
 because the system prompt already reported the host temporary directory and the
 shared Exec temporary grant computed from that plan.
 
 ```typescript
+type SandboxMode = 'off' | 'permissive' | 'strict';
+
 interface SandboxConfig {
-  readonly enabled: boolean;
+  readonly mode: SandboxMode;
   readonly network: 'none' | 'outbound' | 'outbound-and-loopback';
   readonly read: readonly string[];
   readonly write: readonly string[];
@@ -38,63 +50,177 @@ interface SandboxConfig {
 }
 ```
 
-Omission resolves to disabled and empty configured lists. Concrete absolute local
-paths are supported, not globs, UNC/device policy roots or per-Agent overrides.
-Invalid recognized fields fail with configuration field paths.
+Omission of `mode` resolves to `off`; the three path lists default to empty
+and `network` defaults to `none`. Concrete absolute local paths are supported,
+not globs, UNC/device policy roots or per-Agent overrides. Invalid recognized
+fields or modes fail with configuration field paths.
+
+Canonical configuration stores `mode` only. On read, a legacy boolean
+`enabled` field maps `true` to `strict` and `false` to `off`; the next
+normalized publication exposes and, after a Settings save, writes `mode`.
+Supplying legacy `enabled` together with `mode` is rejected, and no legacy
+value resolves to `permissive`. No silent broadening of an existing
+configuration is allowed.
 
 Path access keys are `read` (read-only), `write` (read/write, not write-only),
 and `deny` (denied content access under native precedence). These are my-agent
 configuration and Settings names. The adapter maps them to MXC SDK
-`readonlyPaths`, `readwritePaths`, and `deniedPaths`, respectively.
-The old my-agent configuration keys are rejected, not aliases; existing Agent
-Home documents must rename them without changing their path values.
+`readonlyPaths`, `readwritePaths`, and `deniedPaths`, respectively. Other
+retired configuration keys remain rejected, not aliases; existing Agent Home
+documents must rename them without changing their path values.
 
-Runtime Settings exposes the independent `agents:sandbox` section with enabled,
-network and all three path lists. It reports the resolved saved values, the last
-applied generation's values, Host platform, revision and application status, and
-carries no restart marker of its own: a saved difference is either applied or
-explicitly failed. Its editor lives under Agents global settings, not per-Agent
-configuration. The save pipeline validates through the Builtins-owned leaf and
-changes only `agents.sandbox`, preserving unrelated current file data; credentials
-are not accepted.
+Runtime Settings exposes the independent `agents:sandbox` section with mode,
+network and all three path lists. It reports the resolved `mode`, network and
+path values plus the last applied generation, host platform, revision and
+application status, and carries no restart marker of its own: a saved difference
+is either applied or explicitly failed. Its editor lives under Agents global
+settings, not per-Agent configuration. The save pipeline validates through the
+Builtins-owned leaf and changes only `agents.sandbox`, preserving unrelated
+current file data; credentials are not accepted.
 
-A save then prepares a candidate generation off the current publication:
-dependency reads, eligible host `PATH` reads recomputed for the candidate
-configuration, the shared Exec temporary directory, the filesystem plan, and the
-native runner with its Host capability probe. Publication happens only when every
-preparation step succeeds, and the result reports realized warnings, including the
-host-loopback risk. A known failure before publication restores the previous saved
-value and reports the file state and rollback outcome, exactly as the LLM section
-does; an uncertain thrown publication error reports unknown state and does not
-attempt rollback. Neither case degrades to host-direct execution, and neither
-publishes a weaker network mode. Saving values equal to the applied generation
-clears any pending difference without another publication. Native capability is
-checked during preparation and revalidated by the backend at launch.
+For `mode: off`, a save publishes a disabled generation without constructing a
+filesystem plan, native runner or capability probe. For `strict` or
+`permissive`, a save then prepares a candidate generation off the current
+publication: dependency reads, eligible host `PATH` reads recomputed for the
+candidate configuration, the shared Exec temporary directory, the static mode
+inputs and hard denies, and the native runner with its existing Host capability
+probe. Publication happens only when every preparation step succeeds, and the
+result reports realized warnings, including the host-loopback risk. A known
+failure before publication restores the previous saved value and reports the
+file state and rollback outcome, exactly as the LLM section does; an uncertain
+thrown publication error reports unknown state and does not attempt rollback.
+Neither case degrades to host-direct execution, and neither publishes a weaker
+network mode. Saving values equal to the applied generation clears any pending
+difference without another publication. Existing preparation checks cover the
+supported platform, Node/SDK version, network and static config/deny support;
+they do not prove every derived per-Turn plan shape. Native request/launch
+validation remains the backend boundary, and no probe of each per-Turn
+effective plan is added.
 
-Enabled means Windows MXC BaseContainer, initially public Node SDK 1.1.0 on Node
-24.21+ within Node 24 LTS. Off means unchanged host-direct execution without SDK
-load/probe. Unavailable or unmet enabled policies fail; no backend, permission or
-host-direct fallback. The accepted Linux extension selects bubblewrap through the
-same SDK and requires operator-provisioned tools; macOS remains unsupported.
-Linux paths and environment keys are case-sensitive. Reject configured mounts,
-including resolved aliases, that replace/expose the host `/tmp` or its parent,
-and denies that block required temp access. A configured path strictly below host
-`/tmp` is permitted: it is bound into the namespace-private `/tmp` view.
+`strict` and `permissive` are the enabled modes: both use Windows MXC
+BaseContainer, initially public Node SDK 1.1.0 on Node 24.21+ within Node 24 LTS.
+`off` means unchanged host-direct execution without SDK load, probe, plan,
+runner or volume-root scan. Unavailable or unmet enabled policies fail; no
+backend, permission or host-direct fallback occurs. The accepted Linux extension
+selects bubblewrap through the same SDK and requires operator-provisioned tools;
+macOS remains unsupported. Linux paths and environment keys are case-sensitive.
+Reject configured mounts, including resolved aliases, that replace/expose the
+host `/tmp` or its parent, and denies that block required temp access. A
+configured path strictly below host `/tmp` is permitted: it is bound into the
+namespace-private `/tmp` view.
 
-The execution directory is the ordinary resolved `cwd`, not a grant. Explicit
-read/write/denied paths, necessary runtime/OS reads, owned private temporary data
-and execution-volume metadata form the effective request. Host tools never
-receive that native baseline. The Exec projection emits plan read grants as
-read-only, plan write grants as read-write except where the same canonical root
-is also read-only, and the deny overlay unchanged; the private Exec root is
-always read-write. The shared temporary directory below is required in addition
-to the private Exec root: a deny rule or a read-only grant covering it fails the
-command before launch instead of falling back to a private directory. Follow
-native path/alias precedence; report baseline OS access rather than claiming
-configured lists are the entire filesystem. Do not implicitly write-enable Agent
-Home/cwd.
+### Mode filesystem derivation
 
-`network` defaults to `none`. With Sandbox enabled:
+`off` derives no plan. `strict` preserves explicit-authorization semantics:
+configured `read`, `write` and `deny`, dependency reads, eligible host `PATH`
+reads, the shared `exec-temp` grant, and Runtime-authored Session files are the
+only sources. It adds no implicit broad local read roots, built-in hard denies
+or protected metadata write-block, and retains existing conflict rules. An
+explicitly configured Windows volume-root `read` or `write` rule expands as
+described below so it is effective under MXC.
+
+`permissive` uses an opt-in broad-read/narrow-write baseline added to the same
+explicit configuration:
+
+- Windows grants read-only access to accessible local `DRIVE_FIXED` volumes
+  and their resolved system locations. Removable, optical and mapped-network
+  volumes and UNC roots are not implicit grants.
+- Linux grants read-only access to `/bin`, `/sbin`, `/usr`, `/usr/local`,
+  `/etc`, `/lib`, `/lib64`, `/opt`, `/snap`, `/nix/store`,
+  `/run/current-system/sw`, and the current user's home resolved from the OS
+  account database. `/proc`, `/sys`, `/dev`, `/run` other than
+  `/run/current-system/sw`, `/var`, `/root`, other users' homes and external
+  mounts are not implicit grants.
+- Built-in hard denies cannot be reopened by configured `read` or `write`
+  rules or any other grant source in `permissive`: the platform sensitive-path
+  set, the named Agent Home state paths, and the current user's `~/.ssh`
+  directory for both read and write. Linux sensitive paths inside granted
+  roots are `/etc/shadow`, `/etc/gshadow`, `/etc/sudoers`, `/etc/sudoers.d`,
+  `/etc/ssh` as a directory, and `/etc/ssl/private`; no wildcard/pattern rule
+  is introduced. Windows denies include `pagefile.sys`, `swapfile.sys`,
+  `hiberfil.sys`, `%SystemRoot%\MEMORY.DMP`, `System Volume Information` and
+  `$Recycle.Bin`. `~/.ssh` is the only built-in home credential-directory
+  deny; other home dot-directories remain readable unless configured `deny`.
+- Agent Home hard-denies only these named paths: `config.json`, `sessions/`,
+  `logs/`, `work/`, `memory.sqlite`, `memory.sqlite-wal`, `memory.sqlite-shm`,
+  `memory.sqlite-journal`, `memory-recalls/`, and `.my-agent.pid`. Unlisted
+  Agent Home content (including Agent Context Markdown, `agents/` contexts,
+  skills, and configuration publication temporary or backup name patterns) is
+  not pattern-protected and is not hard-denied by this list.
+- A direct `.git` entry whose parent is an explicitly configured `write` root
+  and that exists at Root Turn snapshot time is readable but hard write-blocked.
+  Absent `.git`, entries created after that snapshot until a later Root Turn,
+  nested repositories, expanded volume-root child grants, Session files and
+  `exec-temp` receive no carve-out. Configured `write` rules cannot target a
+  protected `.git` or its descendants; other metadata names are not implicit
+  protections.
+
+Missing platform/baseline read roots are skipped and never created; fixed
+hard-deny names stay listed even when absent, without creating or scanning
+them. A hard-denied Windows system file that rejects `realpath`/`lstat` (such
+as a locked `pagefile.sys`) is skipped while resolving other access, and a
+target that cannot be inspected is denied fail-closed; neither may make
+unrelated policy checks fail. Windows system locations
+are resolved through OS APIs and Linux user home through OS account data rather
+than an ambient home-path variable; one user-home resolution feeds baseline,
+`~/.ssh` and host `PATH` exclusions. Existing `deny > read > write` precedence
+for equal canonical paths and ordinary most-specific child rules remain; hard
+protections cannot be reopened by configured rules, host `PATH` candidates or
+required dependency grants. The only global escape is `mode: off`.
+
+Runtime-authored Session files and shared `exec-temp` write grants remain valid
+permissive exceptions only in their exact paths: `exec-temp` beneath an
+implicit baseline read ancestor, and `work/<sessionId>/files` beneath implicit
+baseline or Agent Home hard-deny ancestors. Configured read/deny ancestors,
+equal-path conflicts and other deny conflicts remain rejected. No other Agent
+Home rule reopens a protected path.
+
+### Windows volume-root expansion and snapshot
+
+MXC BaseContainer does not cascade a volume-root grant. When a Root Turn
+captures its effective plan, each Windows volume-root input is once expanded
+into its current immediate entries (files and directories) as ordinary grants
+with the same access. This covers default fixed-drive roots in `permissive` and
+explicitly configured volume-root `read`/`write` rules in either enabled mode.
+The volume root itself is not retained as a grant; Exec's existing
+`enumeratePaths` derivation gets the drive root from the expanded child grants.
+Unavailable or inaccessible volumes are skipped. In `permissive`, existing
+`.git` children of explicitly configured write roots are sampled in the same
+snapshot as described above. The resulting immutable effective plan is
+shared by host file tools, authorization, the file bridge, Exec launches and
+Child Turns in that Turn tree; the Exec runner receives that plan with each
+invocation and must not rescan roots per tool call or launch. A new root-level
+entry becomes visible to the next Root Turn without a Host restart. All
+expanded grants remain subject to the same mode, hard-protection and precedence
+rules. The selected platform's accepted hard-deny entries and the resolved
+current-user `~/.ssh`/exact Agent Home names are included in the effective plan
+even while absent; deriving them neither scans for nor creates those paths.
+Baseline and platform read roots still skip missing or inaccessible roots.
+
+The captured `SandboxRuntime` generation owns static mode inputs and the
+selected platform's fixed hard-deny list; volume-root child expansion and
+existing `.git` presence sampling are applied when each Root Turn captures its
+effective plan. `off` performs no scan.
+
+The execution directory is the ordinary resolved `cwd`, not a grant. In
+`strict`, explicit read/write/denied paths, necessary runtime/OS reads, owned
+private temporary data and execution-volume metadata form the effective
+request. In `permissive`, the effective `<FilesystemPlan>` additionally
+contains the mode baseline, hard denies, per-turn volume-root child grants and
+existing direct `.git` carve-outs; host file tools consume that same plan.
+Host tools never receive the native OS baseline. Exec projects the effective
+plan's read grants as read-only, write grants as read-write except where the
+same canonical root is also read-only, and its deny overlay including hard
+denies; the private Exec root is always read-write. The volume root itself is
+not a plan grant. The shared temporary directory below is required in addition
+to the private Exec root: a deny rule or a non-baseline read-only grant covering
+it fails the command before launch instead of falling back to a private
+directory. A `permissive` implicit baseline read ancestor is allowed only with
+the exact Runtime-authored `exec-temp` write grant. Follow native path/alias
+precedence; report baseline OS access rather than claiming configured lists are
+the entire filesystem. Do not implicitly write-enable Agent Home/cwd.
+
+`network` defaults to `none`. In an enabled mode (`strict` or `permissive`):
 
 | Mode | External egress | Host loopback |
 | --- | --- | --- |
@@ -124,37 +250,46 @@ Edits apply to later Root Turns without a Host restart. An admitted Turn, its
 Child Turns, an issued Smart evaluation and a delivered approval keep the
 generation they captured, so a running command never loses containment and no
 command is aborted to publish. A new Turn uses the published generation.
-Sandbox-off still means host-direct execution, regardless of the saved network
+`mode: off` still means host-direct execution, regardless of the saved network
 mode.
 Approval remains separate: `manual` still requires Exec approval, `allow_all`
-does not remove confinement, and Tool-name deny stays final.
+does not remove confinement, requires an applied non-`off` Sandbox, and
+Tool-name deny stays final.
 
 ## Ownership and publication
 
 ### Host file-tool policy
 
-With Sandbox enabled, Runtime publishes one immutable `FilesystemPlan` per
-generation from
-dependency reads plus configured read/write/deny, eligible host `PATH`
-directories, and one `exec-temp` write grant for the shared Exec
-temporary directory on Windows and Linux. The host file-tool
-`FilesystemPolicy` and `SandboxFsBridge` are derived from that plan, and the
-Exec adapter projects its MXC filesystem request from the same plan, plus at
-most one per-run Session files root that is checked against the plan before it
-is projected. Host tools perform admitted reads and writes through the bridge; an
-authored grant is not re-interpreted by a second allowlist. Explicit System32, Node,
-Bootstrap/manifest and selected Linux npm
-reads are dependency grants, not persisted user path lists. Native OS access
-and the per-Exec private root remain backend runtime facts and are never added
-to the host-tool plan; the shared temporary directory is the single native
-exception, authored in the plan so host tools and Exec consume one grant, and the
-per-run Session files root is the single per-run exception, projected for that
-launch only.
-Uncovered paths are denied. With Sandbox disabled, these tools
-and Exec use host permissions without a plan, policy, or bridge.
+In `strict` and `permissive`, the captured `SandboxRuntime` generation owns
+static mode inputs; at Root Turn admission Runtime derives one immutable
+effective `FilesystemPlan` for that Turn tree. `strict` uses configured
+read/write/deny, dependency reads, eligible host `PATH` directories and the
+shared Exec temporary directory, plus explicit configured volume-root
+expansion as described above. `permissive` adds the mode baseline and hard
+denies and applies volume-root expansion and existing direct `.git` sampling
+described above. The
+host file-tool `FilesystemPolicy` and `SandboxFsBridge`, tool authorization and
+the Exec adapter consume that same effective plan; at most one per-run Session
+files root is checked against the plan before projection. The Exec runner
+receives the captured plan with each invocation and does not close over a
+publication-time plan. Host tools perform admitted reads and writes through the
+bridge; an authored grant is not re-interpreted by a second allowlist.
+Explicit System32, Node, Bootstrap/manifest and selected Linux npm reads are
+dependency grants, not persisted user path lists. Native OS access and the
+per-Exec private root remain backend runtime facts and are never added to the
+host-tool plan; the shared temporary directory is the single native exception,
+authored in the plan so host tools and Exec consume one grant, and the per-run
+Session files root is the single per-run exception, projected for that launch
+only.
 
-On both Hosts, Runtime reads the host `PATH` when composing the Sandbox policy,
-and existing resolved directories in it are candidates for read-only access.
+Paths outside grants in an enabled mode are denied. In `permissive`, the
+accepted baseline and hard protections are part of this effective plan, not
+only MXC-native facts. With `mode: off`, these tools and Exec use host
+permissions without a plan, policy, bridge, runner or scan.
+
+In enabled modes on both Hosts, Runtime reads the host `PATH` when composing
+the Sandbox policy, and existing resolved directories in it are candidates for
+read-only access.
 A Windows candidate must be on a fixed local drive and not a drive root; a
 Linux candidate must not be host `/tmp`, which is the only term the Linux
 predicate adds beyond the shared exclusions below. On both Hosts the user home
@@ -168,10 +303,24 @@ skipped, an unreadable one is skipped with one warning line for that entry, and
 any other error fails publication, whether at bootstrap or during an apply.
 A command's own `env.PATH` cannot create filesystem grants. Configure any
 additional runtime dependencies under Sandbox Read and output destinations
-under Sandbox Write.
+under Sandbox Write. In `permissive`, every candidate grant origin—including
+eligible host `PATH` and required dependencies—is checked against hard denies
+and protected metadata; optional candidates that conflict are skipped, required
+dependency conflicts fail preparation, and configured attempts fail
+validation. Configured or expanded rules do not make excluded candidates
+eligible.
 
 Directory rules cover descendants and new files; same canonical path uses
 deny > read > write, with most-specific child rules taking precedence.
+In `permissive`, a built-in hard deny or existing direct `.git` write-block
+cannot be reopened by configured `read`/`write`, host `PATH` candidates,
+required dependencies or expanded child grants. Configured rules may still add
+more-specific ordinary child grants outside hard protections. The only
+Runtime-authored exceptions are the exact Session files and shared `exec-temp`
+write grants: the former beneath implicit baseline or Agent Home hard-deny
+ancestors and the latter beneath an implicit baseline read ancestor. Equal-path
+and other deny conflicts, including configured read/deny ancestors, remain
+rejected.
 No new trusted-resource write-conflict refusal is introduced. Existing Exec
 required-deny checks and private-root ownership are unchanged.
 Denied traversal subtrees are skipped; allowed children remain directly
@@ -184,15 +333,16 @@ mutations but are not a transaction or rollback. Realpath checks do not eliminat
 races or provide OS-level containment.
 
 On Windows and Linux, root Chat Turns use `work/<sessionId>/files` as the default
-destination for deliverables and files that need to be kept in both Sandbox modes.
+destination for deliverables and files that need to be kept in either enabled
+mode (`strict` or `permissive`).
 Scratch files belong in the command's temporary directory, not in Session files.
-With Sandbox enabled that directory is the shared `exec-temp` grant, not a
+In `strict` or `permissive`, that directory is the shared `exec-temp` grant, not a
 directory inside the private root: it survives the command and host file tools
 can read what a command wrote there, so a generated file can be handed over in a
 later call. The prompt reports its absolute path and keeps Session files as the
 deliverable destination. The framework does not clean it up and the prompt asks
 the model to remove what it created. When tools are visible, the prompt also
-reports the host system temp path if Sandbox is disabled or the existing
+reports the host system temp path if `mode` is `off` or the existing
 filesystem policy allows writing there. It is the default for temporary files
 that do not need to be kept, even across multiple tool calls, but only for
 tools that can write to the same host filesystem. Remote or separately
@@ -201,14 +351,19 @@ up its own temporary files. This adds neither a sandbox grant nor automatic clea
 Session files. Runtime prepares the
 Session directory before building
 the system prompt. The prompt recommends an absolute path inside that directory
-only when preparation succeeds and a built-in writer is visible. With Sandbox
-enabled, the file policy must also allow the Session grant. For each file-tool
+only when preparation succeeds and a built-in writer is visible. In `strict` or
+`permissive`, the file policy must also allow the Session grant. For each
+file-tool
 call, Runtime resolves the effective plan from the trusted Turn; the file-tool
 contribution and bridge consume that plan. Dynamic Approval checks declared read
 and write operations against the same effective policy regardless of tool origin,
 before asking for consent. Approval does not replace enforcement by the I/O
-backend. The grant does not override configured read-only or denied paths and
-does not apply to delegated Turns. When Sandbox is enabled, `exec` for a
+backend. The grant does not override configured read-only or denied paths, while
+the exact `work/<sessionId>/files` write grant is allowed beneath implicit
+baseline read or Agent Home hard-deny ancestors in `permissive`; equal-path or
+other deny conflicts remain rejected. Host-policy checks and MXC projection must
+accept or reject the same shapes; `strict` retains existing guards. The grant
+does not apply to delegated Turns. In `strict` or `permissive`, `exec` for a
 root Chat Turn also receives that Session's `work/<sessionId>/files` as one
 additive write root for that run. Runtime resolves the root from Agent Home,
 requires that exact shape, and rejects a link, junction or other reparse point at
@@ -219,9 +374,9 @@ reports that Session files were unavailable.
 The default `exec` working directory and existing permissions are unchanged.
 
 Tool approval no longer treats Home-external paths specially, including when
-Sandbox is off. Normal allow/deny, mandatory manual Exec approval and absence
+`mode` is `off`. Normal allow/deny, mandatory manual Exec approval and absence
 of bypass remain. This intentionally widens off-mode allowed host file access;
-it is not an implicit resource grant while Sandbox is enabled.
+it is not an implicit resource grant while an enabled mode applies.
 Recorded Windows and Linux-software checks passed; the owner confirmed Windows
 manual verification on 2026-11-25. This is not Linux manual verification and
 does not claim native Linux MXC revalidation.
@@ -365,6 +520,23 @@ the host value with the fixed list as the absent-`PATH` fallback, and that host
 `/tmp`, the host temporary directory and every shared exclusion stay ungranted;
 the Host-neutral derivation retains the existing Windows fixed-drive and
 exclusion assertions.
+
+Mode amendments require focused checks for mode validation and legacy boolean
+migration, Settings round-trip and preservation, hot-apply capture (running
+Root/Child Turns retain a generation; later Root Turns observe the new one),
+and the absence of a plan/runner/scan in `off`. Policy checks cover the Windows
+fixed-drive and Linux platform/home matrices, excluded pseudo-filesystems and
+mounts, `/etc/ssh` directory denial with no glob, the exact named Agent Home
+state list and `~/.ssh`, existing-only direct `.git` read/write behavior,
+configured/`PATH`/dependency reopen rejection, and both Runtime-authored write
+exceptions. Native checks cover `permissive` fixed-drive reads, writable child
+overrides, deny carve-outs and existing direct `.git` protection, plus expanded
+explicit volume-root rules in both enabled modes. Derived-plan checks cover
+immediate-child snapshots, skipped/unavailable volumes, mid-Turn root-level
+additions appearing in the next Root Turn only, absent/later-created `.git`
+behavior, Exec receiving the captured per-Turn plan, and Child Turns sharing
+the parent snapshot. Native rejection or snapshot derivation errors fail
+closed without fallback.
 
 Network-mode checks cover native policy mapping, reserved npm environment
 variants, configuration projection/preservation and unavailable capabilities.

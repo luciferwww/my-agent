@@ -127,8 +127,10 @@ export interface SettingsSection {
   };
 }
 
+export type SandboxMode = 'off' | 'permissive' | 'strict';
+
 export interface SandboxSettings {
-  enabled: boolean;
+  mode: SandboxMode;
   network: 'none' | 'outbound' | 'outbound-and-loopback';
   read: string[];
   write: string[];
@@ -137,11 +139,11 @@ export interface SandboxSettings {
 
 export function parseSandboxSettings(value: unknown): SandboxSettings {
   const settings = object(value);
-  const enabled = settings['enabled'];
+  const mode = settings['mode'];
   const network = settings['network'];
-  if (typeof enabled !== 'boolean'
+  if ((mode !== 'off' && mode !== 'permissive' && mode !== 'strict')
     || (network !== 'none' && network !== 'outbound' && network !== 'outbound-and-loopback')
-    || Object.keys(settings).some(key => !['enabled', 'network', 'read', 'write', 'deny'].includes(key))) {
+    || Object.keys(settings).some(key => !['mode', 'network', 'read', 'write', 'deny'].includes(key))) {
     throw new Error('Malformed Sandbox Settings.');
   }
   const paths = (name: string): string[] => {
@@ -152,11 +154,11 @@ export function parseSandboxSettings(value: unknown): SandboxSettings {
       return value;
     });
   };
-  return { enabled, network, read: paths('read'), write: paths('write'), deny: paths('deny') };
+  return { mode, network, read: paths('read'), write: paths('write'), deny: paths('deny') };
 }
 
 export function sandboxPolicySettings(draft: {
-  enabled: boolean;
+  mode: SandboxMode;
   network: SandboxSettings['network'];
   read: string;
   write: string;
@@ -171,7 +173,7 @@ export function sandboxPolicySettings(draft: {
     return draft[name].split(/\r?\n/u).filter(Boolean);
   };
   return parseSandboxSettings({
-    enabled: draft.enabled, network: draft.network,
+    mode: draft.mode, network: draft.network,
     read: paths('read'), write: paths('write'), deny: paths('deny'),
   });
 }

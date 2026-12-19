@@ -4,13 +4,30 @@ import { resolveSandboxConfig } from './config.js';
 describe('sandbox configuration', () => {
   it('normalizes independent content grants without promoting cwd or a read-only conflict', () => {
     const root = process.cwd();
-    const config = resolveSandboxConfig({ enabled: true, read: [root], write: [root] });
+    const config = resolveSandboxConfig({ mode: 'strict', read: [root], write: [root] });
     expect(config.read).toEqual([root]);
     expect(config.write).toEqual([root]);
     expect(config.deny).toEqual([]);
     expect(config.network).toBe('none');
     expect(resolveSandboxConfig().network).toBe('none');
     expect(Object.isFrozen(config.read)).toBe(true);
+  });
+
+  it('defaults omitted and off identically and maps only the legacy boolean', () => {
+    expect(resolveSandboxConfig({ mode: 'off' })).toEqual(resolveSandboxConfig());
+    expect(resolveSandboxConfig({ enabled: true })).toMatchObject({ mode: 'strict' });
+    expect(resolveSandboxConfig({ enabled: false })).toEqual(resolveSandboxConfig());
+    expect(resolveSandboxConfig({ mode: 'permissive' })).toMatchObject({ mode: 'permissive' });
+    expect(resolveSandboxConfig()).not.toHaveProperty('enabled');
+  });
+
+  it.each([
+    { value: { mode: 'enabled' }, field: 'mode' },
+    { value: { mode: null }, field: 'mode' },
+    { value: { mode: 'strict', enabled: true }, field: 'enabled' },
+    { value: { mode: 'off', enabled: false }, field: 'enabled' },
+  ])('rejects contradictory or invalid mode input at $field', ({ value, field }) => {
+    expect(() => resolveSandboxConfig(value)).toThrow(`Invalid sandbox configuration: ${field}`);
   });
 
   it.each([

@@ -47,7 +47,7 @@ that does not require a fixed extra invocation-level confirmation.
    shared Reviewer for unresolved requests. In Smart, tool_call and mixed
    requests containing it go to human decision. Retain ADR-029's actual Model
    binding, Root authority, separate Child context, bounded own history,
-   strict response, accepted risk and actual-Sandbox prerequisite.
+   strict response, accepted risk and Allow All actual-Sandbox prerequisite.
    Tree-sitter is an Exec syntax aid, not a parser for already structured
    file/URL facts or proof of safety.
 5. Requests have independent Runtime IDs, native Promise<void> and shared native

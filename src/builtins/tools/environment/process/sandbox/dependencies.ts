@@ -1,10 +1,12 @@
 import { realpath, stat } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Logger } from '../../../../../platform/logger/index.js';
 import { canonicalPath, containsPath, pathIdentity } from '../../common/filesystem-policy.js';
 import type { SandboxConfig } from './config.js';
+import { isSandboxModeEnabled } from './config.js';
+import { resolveCurrentUserHome } from './platform-policy.js';
 
 const log = Logger.get('SandboxDependencies');
 
@@ -24,15 +26,16 @@ export async function getHostPathReads(
   hostPath: string | undefined, agentHome: string, config: SandboxConfig,
 ): Promise<readonly string[]> {
   const platform = process.platform;
-  if ((platform !== 'win32' && platform !== 'linux') || !config.enabled || !hostPath) return [];
+  if ((platform !== 'win32' && platform !== 'linux') || !isSandboxModeEnabled(config.mode) || !hostPath) return [];
   const windows = platform === 'win32';
   const fixedDirectoryPath = windows ? await windowsFixedDirectoryPath() : () => true;
   // Host /tmp is the only Linux-specific exclusion. The shared host temp target already covers the
   // temporary directory and every ancestor of it, but tmpdir() follows TMPDIR and then leaves /tmp
   // outside that target.
   const hostTempRoot = windows ? undefined : pathIdentity(await canonicalPath('/tmp'));
+  const currentUserHome = await resolveCurrentUserHome();
   const [userHome, ...excluded] = await Promise.all(
-    [homedir(), agentHome, tmpdir(), ...config.write, ...config.deny].map(path => canonicalPath(path)),
+    [currentUserHome, agentHome, tmpdir(), ...config.write, ...config.deny].map(path => canonicalPath(path)),
   );
   const reserved = excluded.map(pathIdentity);
   const reads = new Map<string, string>();

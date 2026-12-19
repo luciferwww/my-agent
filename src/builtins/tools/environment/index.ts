@@ -22,18 +22,29 @@ export type {
   SandboxFsBridge,
   SandboxFsStat,
 } from './common/sandbox-fs-bridge.js';
-export { canGrantSessionFiles, createFilesystemPlan, execTempGrantRoot, withSessionFilesGrant } from './common/filesystem-plan.js';
+export {
+  assertPlanExecTemp, assertPlanPaths, createFilesystemPlan,
+  deriveEffectiveFilesystemPlan, execTempGrantRoot,
+} from './common/filesystem-plan.js';
+export { canGrantSessionFiles, withSessionFilesGrant } from './common/session-files-grant.js';
+export { bindCommandFilesystemPlan } from './common/command-plan.js';
 export type {
   FilesystemGrant,
   FilesystemGrantSource,
   FilesystemPlan,
+  FilesystemPlatform,
   ResolveFilesystemPlan,
+  SandboxModePolicy,
 } from './common/filesystem-plan.js';
 export { EXEC_TEMP_DIRECTORY_NAME, ensureExecTempDirectory, resolveExecTempDirectory } from './common/exec-temp.js';
 export { createEnvironmentContribution } from './contribution.js';
 export type { EnvironmentContributionOptions } from './contribution.js';
 export { createMxcCommandRunner } from './process/sandbox/mxc-runner.js';
 export { getHostPathReads, getSandboxDependencyReads } from './process/sandbox/dependencies.js';
-export { resolveSandboxConfig } from './process/sandbox/config.js';
+export { isSandboxModeEnabled, resolveSandboxConfig } from './process/sandbox/config.js';
 export { SandboxConfigValidationError } from './process/sandbox/config.js';
-export type { SandboxConfig } from './process/sandbox/config.js';
+export type { SandboxConfig, SandboxMode } from './process/sandbox/config.js';
+export {
+  buildPermissivePlatformPolicy, resolvePermissivePlatformPolicy,
+} from './process/sandbox/platform-policy.js';
+export type { SandboxPlatformPolicy } from './process/sandbox/platform-policy.js';

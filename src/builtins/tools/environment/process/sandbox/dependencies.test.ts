@@ -19,7 +19,7 @@ it.skipIf(process.platform !== 'win32')('discovers fixed absolute PATH directori
     await Promise.all([tools, home, writable, denied].map(path => mkdir(path)));
     await symlink(denied, alias, 'junction');
     await writeFile(file, '');
-    const config = resolveSandboxConfig({ enabled: true, write: [writable], deny: [denied] });
+    const config = resolveSandboxConfig({ mode: 'strict', write: [writable], deny: [denied] });
     const hostPath = [
       `"${tools}"`, tools, alias, home, writable, file, join(root, 'missing'),
       homedir(), tmpdir(), parse(root).root, 'relative', '',
@@ -46,7 +46,7 @@ it.skipIf(process.platform !== 'linux')('excludes host /tmp even when TMPDIR rel
     const temp = join(root, 'relocated-temp');
     await Promise.all([tools, temp].map(path => mkdir(path)));
     process.env.TMPDIR = temp;
-    const config = resolveSandboxConfig({ enabled: true });
+    const config = resolveSandboxConfig({ mode: 'strict' });
     const reads = await getHostPathReads([tools, '/tmp'].join(':'), join(root, 'agent'), config);
     expect(reads).toEqual([await realpath(tools)]);
   } finally {
@@ -71,7 +71,7 @@ it.skipIf(process.platform !== 'linux')('discovers eligible Linux PATH directori
     await Promise.all([tools, home, writable, denied].map(path => mkdir(path)));
     await symlink(denied, alias);
     await writeFile(file, '');
-    const config = resolveSandboxConfig({ enabled: true, write: [writable], deny: [denied] });
+    const config = resolveSandboxConfig({ mode: 'strict', write: [writable], deny: [denied] });
     // `root` contains Agent Home, `alias` resolves into a denied target, and `temp` sits under host /tmp.
     const hostPath = [
       tools, home, writable, denied, alias, file, join(root, 'missing'), root,

@@ -13,7 +13,7 @@ import { resolveSandboxConfig } from '../../builtins/tools/environment/index.js'
 
 describe('sandbox section projection', () => {
   it('shows saved owner defaults and the applied policy without implying a restart is required', () => {
-    const appliedConfig = resolveSandboxConfig({ enabled: true, network: 'outbound', write: [process.cwd()] });
+    const appliedConfig = resolveSandboxConfig({ mode: 'strict', network: 'outbound', write: [process.cwd()] });
     const view = buildSandboxSectionView({
       revision: 'sandbox-revision', appliedConfig,
       document: { llm: { builtin: { sources: [{
@@ -48,7 +48,7 @@ describe('sandbox section projection', () => {
     const appliedConfig = resolveSandboxConfig();
     expect(buildSandboxSectionView({
       revision: 'unknown', appliedConfig, applicationState: 'unknown',
-      document: { agents: { sandbox: { enabled: true, network: 'outbound' } } },
+      document: { agents: { sandbox: { mode: 'strict', network: 'outbound' } } },
     })).toMatchObject({ restartRequired: false, applicationStatus: 'unknown' });
   });
 });

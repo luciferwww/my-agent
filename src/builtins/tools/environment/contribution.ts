@@ -31,10 +31,11 @@ export interface EnvironmentContributionOptions {
 export function createEnvironmentContribution(
   options: EnvironmentContributionOptions,
 ): RuntimeContributionUnit {
-  const plan = options.filesystemPlan ?? createFilesystemPlan(options.sandbox, options.dependencyReads);
+  const resolveFilesystemPlan = options.resolveFilesystemPlan;
+  const plan = options.filesystemPlan
+    ?? (resolveFilesystemPlan ? undefined : createFilesystemPlan(options.sandbox, options.dependencyReads));
   const policy = createFilesystemPolicy(plan);
   const bridge = plan && policy ? createSandboxFsBridge(plan, policy) : undefined;
-  const resolveFilesystemPlan = options.resolveFilesystemPlan;
   const resolveAccess: ResolveFileAccess | undefined = resolveFilesystemPlan
     ? async context => {
       const effective = await resolveFilesystemPlan(context);

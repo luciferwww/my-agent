@@ -9,10 +9,12 @@ import { createExecTool } from '../exec-tool.js';
 import type { CommandRunner } from '../exec-types.js';
 import { processTool } from '../process-tool.js';
 import { processRegistry } from '../process-registry.js';
-import { resolveSandboxConfig } from './config.js';
+import { resolveSandboxConfig, type SandboxConfig } from './config.js';
 import { createMxcCommandRunner } from './mxc-runner.js';
 import { resolveExecTempDirectory } from '../../common/exec-temp.js';
-import { createFilesystemPlan } from '../../common/filesystem-plan.js';
+import { bindCommandFilesystemPlan } from '../../common/command-plan.js';
+import { createFilesystemPlan, deriveEffectiveFilesystemPlan } from '../../common/filesystem-plan.js';
+import type { SandboxModePolicy } from '../../common/filesystem-plan.js';
 import { createFilesystemPolicy } from '../../common/filesystem-policy.js';
 import { getHostPathReads, getSandboxDependencyReads } from './dependencies.js';
 
@@ -26,6 +28,21 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
   let runner: CommandRunner;
   let calls = 0;
   const sessionId = `mxc-integration-${process.pid}`;
+  async function runnerFor(
+    config: SandboxConfig, agentHome: string, platformPolicy?: SandboxModePolicy,
+  ): Promise<CommandRunner> {
+    const dependencyReads = await getSandboxDependencyReads();
+    const plan = await deriveEffectiveFilesystemPlan({
+      config,
+      dependencyReads,
+      hostPathReads: [],
+      execTempDirectory: await resolveExecTempDirectory(),
+      platformPolicy,
+    });
+    if (!plan) throw new Error('Expected an effective Sandbox filesystem plan.');
+    const raw = await createMxcCommandRunner(config, agentHome, undefined, dependencyReads);
+    return bindCommandFilesystemPlan(raw, plan);
+  }
   function context(signal = new AbortController().signal) {
     return { ...TEST_TOOL_CONTEXT, sessionId, executionId: `${sessionId}-${++calls}`, signal };
   }
@@ -43,8 +60,8 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     await writeFile(join(work, 'wait.cjs'), 'console.log("READY");setInterval(()=>{},1000);');
     await writeFile(join(work, 'private', 'secret.txt'), 'SYNTHETIC_DENIED');
     await symlink(join(work, 'private'), join(work, 'private-alias'), process.platform === 'win32' ? 'junction' : 'dir');
-    runner = await createMxcCommandRunner(resolveSandboxConfig({
-      enabled: true, write: [work], deny: [join(work, 'private')],
+    runner = await runnerFor(resolveSandboxConfig({
+      mode: 'strict', write: [work], deny: [join(work, 'private')],
     }), home);
   });
 
@@ -75,7 +92,7 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     expect(await readFile(join(output.temporary, 'shared.txt'), 'utf8')).toBe('SYNTHETIC_SHARED');
     // Host file tools consume the same plan, so the shared grant must authorize their access.
     const policy = createFilesystemPolicy(createFilesystemPlan(
-      resolveSandboxConfig({ enabled: true }), [], [], await resolveExecTempDirectory(),
+      resolveSandboxConfig({ mode: 'strict' }), [], [], await resolveExecTempDirectory(),
     ))!;
     await expect(policy.assert(join(output.temporary, 'shared.txt'), 'read')).resolves.toBeUndefined();
     await expect(policy.assertWrite(join(output.temporary, 'delivered.txt'))).resolves.toBeUndefined();
@@ -96,6 +113,43 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     expect(await readFile(join(files, 'delivered.txt'), 'utf8')).toBe('SYNTHETIC_SESSION');
   }, 10_000);
 
+  it('applies the permissive baseline, narrow write scope, hard deny and .git protection', async () => {
+    const permissiveRoot = join(root, 'permissive');
+    const permissiveWork = join(permissiveRoot, 'workspace');
+    const gitConfig = join(permissiveWork, '.git', 'config');
+    await Promise.all([
+      mkdir(join(permissiveRoot, 'secret'), { recursive: true }),
+      mkdir(join(permissiveWork, '.git'), { recursive: true }),
+    ]);
+    await writeFile(join(permissiveRoot, 'allowed.txt'), 'PERMISSIVE_ALLOWED');
+    await writeFile(join(permissiveRoot, 'secret', 'secret.txt'), 'PERMISSIVE_SECRET');
+    await writeFile(gitConfig, 'PERMISSIVE_GIT_CONFIG');
+    await writeFile(join(permissiveWork, 'check.cjs'), [
+      'const fs=require("node:fs"),assert=require("node:assert/strict");',
+      'assert.equal(fs.readFileSync("../allowed.txt","utf8"),"PERMISSIVE_ALLOWED");',
+      `assert.throws(()=>fs.readFileSync("../secret/secret.txt"),{code:"${process.platform === 'win32' ? 'EPERM' : 'ENOENT'}"});`,
+      'assert.throws(()=>fs.writeFileSync("../outside.txt","DENIED"));',
+      'fs.writeFileSync("generated.txt","PERMISSIVE_WRITE");',
+      'assert.equal(fs.readFileSync(".git/config","utf8"),"PERMISSIVE_GIT_CONFIG");',
+      'assert.throws(()=>fs.writeFileSync(".git/config","MODIFIED"));',
+    ].join('\n'));
+    const policy: SandboxModePolicy = {
+      platform: process.platform === 'win32' ? 'win32' : 'linux',
+      baselineReads: [permissiveRoot],
+      hardDenied: [join(permissiveRoot, 'secret')],
+    };
+    const permissiveRunner = await runnerFor(resolveSandboxConfig({
+      mode: 'permissive', write: [permissiveWork],
+    }), home, policy);
+    const result = await createExecTool(home, permissiveRunner).execute({
+      command: 'node check.cjs', cwd: permissiveWork,
+    }, context());
+    expect(result.outcome).toBe('success');
+    expect(await readFile(join(permissiveWork, 'generated.txt'), 'utf8')).toBe('PERMISSIVE_WRITE');
+    expect(await readFile(gitConfig, 'utf8')).toBe('PERMISSIVE_GIT_CONFIG');
+    await expect(readFile(join(permissiveRoot, 'outside.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  }, 10_000);
+
   it.skipIf(process.platform !== 'linux')('resolves a command installed in an eligible host PATH directory', async () => {
     // Fixtures must stay outside the host temporary directory, which the derivation excludes.
     const bin = await mkdtemp(join(homedir(), 'mxc-path-bin-'));
@@ -103,15 +157,16 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     try {
       await writeFile(join(bin, 'probe-command'), '#!/bin/sh\necho SYNTHETIC_PATH_OK\n', { mode: 0o755 });
       process.env.PATH = `${bin}:${originalPath ?? ''}`;
-      const config = resolveSandboxConfig({ enabled: true, write: [work], deny: [join(work, 'private')] });
+      const config = resolveSandboxConfig({ mode: 'strict', write: [work], deny: [join(work, 'private')] });
       const reads = await getHostPathReads(process.env.PATH, home, config);
       expect(reads).toContain(await realpath(bin));
       const plan = createFilesystemPlan(
         config, await getSandboxDependencyReads(), reads, await resolveExecTempDirectory(),
       )!;
-      const pathRunner = await createMxcCommandRunner(
-        config, home, async () => import('@microsoft/mxc-sdk/v1'), [], plan,
+      const rawPathRunner = await createMxcCommandRunner(
+        config, home, async () => import('@microsoft/mxc-sdk/v1'), [],
       );
+      const pathRunner: CommandRunner = bindCommandFilesystemPlan(rawPathRunner, plan);
       const result = await createExecTool(home, pathRunner).execute({ command: 'probe-command', cwd: work }, context());
       expect(result.outcome).toBe('success');
       expect(result.content).toContain('SYNTHETIC_PATH_OK');
@@ -243,12 +298,12 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
   it.each(['none', 'outbound', 'outbound-and-loopback'] as const)('enforces %s host-loopback access with a reachable outside-sandbox control', async network => {
     if (process.platform === 'linux' && (network === 'outbound-and-loopback'
       || (network === 'outbound' && getPlatformSupport().bubblewrapNetwork?.proxyEnforcement !== 'supported'))) {
-      await expect(createMxcCommandRunner(resolveSandboxConfig({ enabled: true, network, write: [work] }), home))
+      await expect(createMxcCommandRunner(resolveSandboxConfig({ mode: 'strict', network, write: [work] }), home))
         .rejects.toThrow(network === 'outbound-and-loopback' ? 'does not support' : 'networking is unavailable');
       return;
     }
-    const networkRunner = await createMxcCommandRunner(resolveSandboxConfig({
-      enabled: true, network, write: [work],
+    const networkRunner = await runnerFor(resolveSandboxConfig({
+      mode: 'strict', network, write: [work],
     }), home);
     let received = '';
     const server = createServer(socket => socket.on('data', bytes => { received += bytes.toString(); }));
@@ -287,8 +342,8 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
 
   it.skipIf(process.env.MY_AGENT_TEST_MXC_NETWORK !== '1')(
     'allows public HTTPS and online npm without relaxing denied file access', async () => {
-      const networkRunner = await createMxcCommandRunner(resolveSandboxConfig({
-        enabled: true, network: 'outbound', write: [work], deny: [join(work, 'private')],
+      const networkRunner = await runnerFor(resolveSandboxConfig({
+        mode: 'strict', network: 'outbound', write: [work], deny: [join(work, 'private')],
       }), home);
       await writeFile(join(work, 'outbound.cjs'), [
         'const assert=require("node:assert/strict"),fs=require("node:fs");',

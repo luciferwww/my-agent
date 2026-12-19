@@ -141,7 +141,7 @@ function executionSection(settings: Record<string, unknown> = {}) {
 }
 
 function sandboxSection() {
-  const settings = { enabled: false, network: 'none', read: [], write: [], deny: [] };
+  const settings = { mode: 'off', network: 'none', read: [], write: [], deny: [] };
   return {
     id: 'agents:sandbox', kind: 'sandbox', name: 'Execution Sandbox', revision: 'sandbox-revision',
     settings, appliedSettings: settings, platform: 'linux', restartRequired: false,
@@ -302,10 +302,13 @@ describe('SettingsPanel', () => {
     expect(host.textContent).toContain('Changes apply to new Root Turns without a restart.');
     expect(host.textContent).not.toContain('require a service restart');
     await click('Configure Execution Sandbox');
-    expect(host.textContent).toContain('Sandbox disabled (host-direct Exec)');
+    expect(host.textContent).toContain('Sandbox off (host-direct Exec)');
     expect(host.textContent).toContain('Already admitted Root Turns and their Child Turns keep their current Sandbox settings.');
     expect(host.textContent).not.toContain('after restart');
-    await checkbox('Enable Sandbox');
+    expect(host.textContent).toContain('inactive while Sandbox is off');
+    await click('Sandbox mode');
+    await click('Strict — explicit paths only');
+    expect(host.textContent).toContain('Strict grants only configured paths');
     await click('Network access');
     await click('Outbound and host loopback');
     expect(host.textContent).toContain('may trust localhost');
@@ -322,21 +325,22 @@ describe('SettingsPanel', () => {
     expect(latestUpdate(f.execute)).toEqual({
       sectionId: 'agents:sandbox', expectedRevision: 'sandbox-revision',
       settings: {
-        enabled: true, network: 'outbound', read: ['/reference', '/other reference'],
+        mode: 'strict', network: 'outbound', read: ['/reference', '/other reference'],
         write: ['/work'], deny: ['/work/private'],
       },
     });
-    expect(host.textContent).toContain('Currently running: Sandbox enabled');
+    expect(host.textContent).toContain('Currently running: Sandbox strict');
     expect(host.textContent).not.toContain('Saved, not applied: restart required.');
     expect(host.textContent).not.toContain('Restart required');
-    await checkbox('Enable Sandbox');
-    await click('Network access');
-    await click('No external network');
+    await click('Sandbox mode');
+    await click('Off — host-direct Exec');
+    expect([...host.querySelectorAll('button')]
+      .find(button => button.getAttribute('aria-label') === 'Network access')?.disabled).toBe(true);
     await fill('Read paths', '');
     await fill('Write paths', '');
     await fill('Deny paths', '');
     await click('Save Execution Sandbox');
-    expect(host.textContent).toContain('Currently running: Sandbox disabled (host-direct Exec)');
+    expect(host.textContent).toContain('Currently running: Sandbox off (host-direct Exec)');
     expect(host.textContent).not.toContain('Restart required');
     expect(host.textContent).not.toContain('Unsaved');
   });

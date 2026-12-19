@@ -9,6 +9,7 @@
 > Related Specifications: [Approval Lifecycle](../specifications/approval-lifecycle.md#smart-exec-authorization), [Tools and Hooks](../specifications/tools-and-hooks.md#tool-authorization-evaluation), [Subagent](../specifications/subagent.md#smart-authorization-context)
 > Supersedes: None; mode/Sandbox amendments are defined by the current accepted Specifications
 > Partially superseded: [ADR-030](adr-030-tool-owned-authorization.md) replaces invocation entry, Exec-only scope, call-level noninteractive disposition and authorization metadata. Its amendment is accepted, not implemented; this ADR's delivery evidence remains historical.
+> Amendment: Smart does not require the applied Sandbox; Allow All retains that prerequisite (2026-12-19).
 
 ## Context
 
@@ -106,9 +107,9 @@ proof of a general safety probability.
    Add optional Host-owned authorization metadata to existing execution
    records/events/history, not a new approval event, pending registry or UI.
    Actual user approval is `user`, not a fake Smart or Allow All decision.
-10. **Actual Sandbox is a mode prerequisite.** Smart and Allow All require
-    the applied, enabled Sandbox; manual does not. Saved-but-unapplied
-    configuration is not sufficient. Reject an invalid selection without
+10. **Actual Sandbox is the Allow All prerequisite.** Allow All requires the
+    applied, enabled Sandbox; Manual and Smart do not. Saved-but-unapplied
+    configuration is not sufficient. Reject an invalid Allow All selection without
     changing mode, enabling Sandbox or falling back to Host-direct execution.
 
 Detailed behavior is owned by the three Specifications linked above; this

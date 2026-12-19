@@ -233,15 +233,17 @@ before file commit. Loads wait for in-flight updates instead of presenting a
 transient candidate as completed.
 
 The `agents:sandbox` section applies through a separate Runtime-owned
-`SandboxRuntime` reference, not a Registry Unit generation. An enabled update
-prepares its filesystem plan and native Exec runner before publication; a
-pre-publication failure restores the saved section and leaves the previous
-reference active. A disable publishes the host-direct state. An uncertain
-publication outcome is reported as `unknown` rather than assuming rollback.
-Each Root Turn captures the current Sandbox reference and its Child Turns inherit
-that capture; Environment file access and Exec resolve through the Turn identity.
-Existing Turns therefore keep their captured containment while later Turns use
-the newly published reference. Settings reports saved/applied values and
+`SandboxRuntime` reference, not a Registry Unit generation. An enabled mode
+prepares its effective filesystem plan and native Exec runner before
+publication; a pre-publication failure restores the saved section and leaves
+the previous reference active. `off` publishes the host-direct state. An
+uncertain publication outcome is reported as `unknown` rather than assuming
+rollback. Each Root Turn captures the current Sandbox reference and freezes its
+effective filesystem plan, including any Windows volume-root expansion; Child
+Turns inherit that capture. Environment file access and Exec resolve through
+the Turn identity rather than exposing or re-deriving the plan. Existing Turns
+therefore keep their captured containment while later Turns use the newly
+published reference. Settings reports saved/applied values and
 application status without a restart marker.
 
 Known pre-publication LLM failures restore the request's raw target preimage and
@@ -494,7 +496,7 @@ Detailed Child execution remains owned by [Runner](runner.md), while Runtime own
 
 The generation-bound `before_tool_call` Hook projection and the execution-bound operation authorization Port are separate inputs to Runner's Tool pipeline.
 
-After Tool-name deny admission, a Tool may submit complete operation groups through `context.authorize()`. Runtime validates and snapshots them, assigns independent request IDs and journals scope under accepted execution ownership. Manual requests human approval. Smart evaluates exec/read/write/webfetch together, using finite Exec rules only when they cover the whole request, otherwise one shared Reviewer invocation through that execution Turn's existing Model binding; opaque `tool_call` requests go directly to a human. Runtime supplies actual Root user/steering facts, separate Child current task and own-Session bounded history; no Root conversation history is inherited for review. Smart and Allow All selection require enabled applied Sandbox facts, not merely saved Settings. Runtime rechecks cancellation and live mode at final release, records the final result and completes any human request before resolving or rejecting the Tool's Promise. Reviewer negatives/failures fall back to a human when available. Request rejection does not itself determine the Tool terminal, and authorization waits do not pause execution deadlines.
+After Tool-name deny admission, a Tool may submit complete operation groups through `context.authorize()`. Runtime validates and snapshots them, assigns independent request IDs and journals scope under accepted execution ownership. Manual requests human approval. Smart evaluates exec/read/write/webfetch together, using finite Exec rules only when they cover the whole request, otherwise one shared Reviewer invocation through that execution Turn's existing Model binding; opaque `tool_call` requests go directly to a human. Runtime supplies actual Root user/steering facts, separate Child current task and own-Session bounded history; no Root conversation history is inherited for review. Allow All selection requires enabled applied Sandbox facts, not merely saved Settings. Runtime rechecks cancellation and live mode at final release, records the final result and completes any human request before resolving or rejecting the Tool's Promise. Reviewer negatives/failures fall back to a human when available. Request rejection does not itself determine the Tool terminal, and authorization waits do not pause execution deadlines.
 
 `SessionPermissionRegistry` is Runtime-owned process-local state keyed by root Session ID. The mode is read for every request and inherited by Child execution. It survives client disconnect and later Turns, but restart/resume, fork, and unarchive use `manual`; archive/delete clear it. `TurnInteractionManager` remains the sole pending registry. Human responses and Session elevation to `allow_all` propose candidates; Runtime owns final authorization settlement. Stale human approval can be re-presented under the same request ID. Channel capabilities filter pending requests by the bound Origin Channel before projecting detached public views; Origin fields remain Host-internal. Response callbacks retain source-binding validation. Client disconnection does not settle requests. Final closure uses only request ID and result, and is emitted only for requests actually delivered to a human Channel; Shutdown force-closes remaining delivered requests. There is no elapsed-time approval expiry in this layer. Client refresh cycles, caches, and Session indicators remain outside Runtime.
 

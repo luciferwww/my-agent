@@ -82,7 +82,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
     const { app, testChannel, agentEvents } = await buildApp(agentHome, {
       useRealRunner: true,
       sandboxFiles: {
-        config: { enabled: true, network: 'none', read: [], write: [], deny: [join(agentHome, 'work', 'restricted')] },
+        config: { mode: 'strict', network: 'none', read: [], write: [], deny: [join(agentHome, 'work', 'restricted')] },
         calls,
       },
       beforeModelRequest: async request => {
@@ -166,7 +166,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
     const { app, testChannel, agentEvents } = await buildApp(agentHome, {
       useRealRunner: true,
       sandboxFiles: {
-        config: { enabled: true, network: 'none', read: [], write: [temp], deny: [] },
+        config: { mode: 'strict', network: 'none', read: [], write: [temp], deny: [] },
         calls,
       },
       beforeModelRequest: async request => {
@@ -207,7 +207,7 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       useRealRunner: true,
       sandboxFiles: {
         config: {
-          enabled: true, network: 'none', read: [], write: [],
+          mode: 'strict', network: 'none', read: [], write: [],
           deny: scenario === 'denied work directory' ? [work] : [],
         },
         calls: [],
@@ -1275,9 +1275,9 @@ async function buildApp(
           createSandboxCommandRunner: async () => () => {
             throw new Error('Intake test fixture does not run sandboxed commands.');
           },
-          getBuiltinContributionUnits: ({ agentHome, sandbox, filesystemPlan, resolveFilesystemPlan }) => [
+          getBuiltinContributionUnits: ({ agentHome, sandbox, resolveFilesystemPlan }) => [
             createEnvironmentContribution({
-              agentHome, sandbox, filesystemPlan, resolveFilesystemPlan,
+              agentHome, sandbox, resolveFilesystemPlan,
               webFetchEnabled: false, processEnabled: false, execEnabled: false,
             }),
           ],

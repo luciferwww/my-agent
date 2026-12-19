@@ -2,7 +2,8 @@ import { join } from 'node:path';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
-import { createFilesystemPlan, withSessionFilesGrant } from '../../builtins/tools/environment/common/filesystem-plan.js';
+import { createFilesystemPlan } from '../../builtins/tools/environment/common/filesystem-plan.js';
+import { withSessionFilesGrant } from '../../builtins/tools/environment/common/session-files-grant.js';
 import { resolveSandboxConfig } from '../../builtins/tools/environment/process/sandbox/config.js';
 import type { SessionManager } from '../../core/session/SessionManager.js';
 import type { SessionPermissionState } from '../../core/approval/index.js';
@@ -56,7 +57,7 @@ describe('execution-bound tool authorization', () => {
       const sibling = join(root, 'sibling', 'files');
       const denied = join(owner, 'denied');
       await Promise.all([mkdir(denied, { recursive: true }), mkdir(sibling, { recursive: true })]);
-      const base = createFilesystemPlan(resolveSandboxConfig({ enabled: true, deny: [denied] }))!;
+      const base = createFilesystemPlan(resolveSandboxConfig({ mode: 'strict', deny: [denied] }))!;
       let activePlan = await withSessionFilesGrant(base, owner);
       const f = fixture(async () => activePlan);
       const extension = { ...f.call, toolName: 'extension_writer', unitId: 'external-extension' };

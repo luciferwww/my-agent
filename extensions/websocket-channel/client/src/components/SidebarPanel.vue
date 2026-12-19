@@ -445,7 +445,7 @@ export default {
             New Turns use Manual while Sandbox is off.
           </p>
           <p v-if="permissionMode === 'smart'" class="permission-warning">
-            Uses finite rules and your current Model for Exec review. Requires the applied Sandbox.
+            Uses finite rules and your current Model for Exec review.
             Uncertain or failed reviews still need your decision.
           </p>
         </section>

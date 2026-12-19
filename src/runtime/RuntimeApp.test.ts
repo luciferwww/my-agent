@@ -48,9 +48,9 @@ import * as smartApproval from './policy/smart-approval.js';
 import * as toolAuthorization from './policy/tool-authorization.js';
 import { createBuiltinLlmProviderUnit } from '../builtins/providers/builtin/index.js';
 import { createEnvironmentContribution } from '../builtins/tools/environment/contribution.js';
+import { createFilesystemPlan } from '../builtins/tools/environment/common/filesystem-plan.js';
 import { resolveSandboxConfig } from '../builtins/tools/environment/process/sandbox/config.js';
 import { createMxcCommandRunner } from '../builtins/tools/environment/process/sandbox/mxc-runner.js';
-import { createFilesystemPlan } from '../builtins/tools/environment/index.js';
 import * as environment from '../builtins/tools/environment/index.js';
 import { runCommand } from '../builtins/tools/environment/process/run-command.js';
 import type { RuntimeHandle } from './composition/runtime-composition.js';
@@ -309,7 +309,7 @@ describe('RuntimeApp', () => {
     'uses the Sandbox generation captured at Root Turn admission even if a replacement is published before prompt construction',
     async () => {
       const execTempDirectory = join(agentHome, 'replacement-exec-temp');
-      const config = resolveSandboxConfig({ enabled: true, write: [agentHome, tmpdir()] });
+      const config = resolveSandboxConfig({ mode: 'strict', write: [agentHome, tmpdir()] });
       let publishReplacement!: () => void;
       let publishedRuntime: ReturnType<SandboxRuntimeState['capture']> | undefined;
       const capturedRuntimes: ReturnType<SandboxRuntimeState['capture']>[] = [];
@@ -318,9 +318,8 @@ describe('RuntimeApp', () => {
         publishReplacement = () => {
           this.publish({
             config,
-            filesystemPlan: createFilesystemPlan(config, [], [], execTempDirectory),
             commandRunner: vi.fn(),
-            execTempDirectory,
+            createTurnFilesystemPlan: async () => createFilesystemPlan(config, [], [], execTempDirectory),
           });
           publishedRuntime = captureRuntime.call(this);
         };
@@ -361,11 +360,11 @@ describe('RuntimeApp', () => {
         const smartSession = await app.application.createSession({ permissionMode: 'smart' });
         expect(smartSession.permission.mode).toBe('smart');
         await runRootTurnForTest(app, params);
-        expect(initial).toMatchObject({ generation: 0, config: { enabled: false } });
+        expect(initial).toMatchObject({ generation: 0, config: { mode: 'off' } });
         expect(Object.isFrozen(initial)).toBe(true);
         expect(capturedRuntimes).toContain(initial);
         expect(capturedRuntimes).toContain(publishedRuntime);
-        expect(publishedRuntime).toMatchObject({ generation: 1, execTempDirectory });
+        expect(publishedRuntime).toMatchObject({ generation: 1 });
         expect(build.mock.calls.map(([prompt]) => ({
           sessionFilesDirectory: prompt.sessionFilesDirectory,
           hostTempDirectory: prompt.hostTempDirectory,
@@ -429,8 +428,6 @@ describe('RuntimeApp', () => {
           execEnabled: false,
           processEnabled: false,
           sandbox: options.sandbox,
-          filesystemPlan: options.filesystemPlan,
-          dependencyReads: options.dependencyReads,
           resolveFilesystemPlan: options.resolveFilesystemPlan,
         })],
       });
@@ -458,9 +455,7 @@ describe('RuntimeApp', () => {
   it.skipIf(process.platform !== 'win32' && process.platform !== 'linux')(
     'routes Exec by turnId and preserves the generation captured at Root Turn admission',
     async () => {
-      const config = resolveSandboxConfig({ enabled: true, write: [agentHome] });
-      const filesystemPlan = createFilesystemPlan(config);
-      if (!filesystemPlan) throw new Error('Enabled Sandbox requires a filesystem plan.');
+      const config = resolveSandboxConfig({ mode: 'strict', write: [agentHome] });
       const sandboxRunner = vi.fn(runCommand);
       let publishEnabled!: () => void;
       let publishDisabled!: () => void;
@@ -468,8 +463,12 @@ describe('RuntimeApp', () => {
       const capture = vi.spyOn(SandboxRuntimeState.prototype, 'capture').mockImplementation(function (
         this: SandboxRuntimeState,
       ) {
-        publishEnabled = () => this.publish({ config, filesystemPlan, commandRunner: sandboxRunner });
-        publishDisabled = () => this.publish({ config: resolveSandboxConfig({ enabled: false }) });
+        publishEnabled = () => this.publish({
+          config,
+          commandRunner: sandboxRunner,
+          createTurnFilesystemPlan: async () => createFilesystemPlan(config),
+        });
+        publishDisabled = () => this.publish({ config: resolveSandboxConfig({ mode: 'off' }) });
         return captureRuntime.call(this);
       });
       const outcomes: string[] = [];
@@ -511,8 +510,6 @@ describe('RuntimeApp', () => {
           processEnabled: false,
           commandRunner: options.commandRunner,
           sandbox: options.sandbox,
-          filesystemPlan: options.filesystemPlan,
-          dependencyReads: options.dependencyReads,
           resolveFilesystemPlan: options.resolveFilesystemPlan,
         })],
       });
@@ -546,8 +543,8 @@ describe('RuntimeApp', () => {
       const oldRoot = join(agentHome, 'old-sandbox-root');
       const newRoot = join(agentHome, 'new-sandbox-root');
       const execTempDirectory = join(agentHome, 'replacement-exec-temp');
-      const initialConfig = resolveSandboxConfig({ enabled: true, write: [oldRoot, tmpdir()] });
-      const replacementConfig = resolveSandboxConfig({ enabled: true, write: [newRoot, tmpdir()] });
+      const initialConfig = resolveSandboxConfig({ mode: 'strict', write: [oldRoot, tmpdir()] });
+      const replacementConfig = resolveSandboxConfig({ mode: 'strict', write: [newRoot, tmpdir()] });
       const capturedRuntimes: ReturnType<SandboxRuntimeState['capture']>[] = [];
       let publishedRuntime: ReturnType<SandboxRuntimeState['capture']> | undefined;
       let publishReplacement!: () => void;
@@ -556,9 +553,9 @@ describe('RuntimeApp', () => {
         publishReplacement = () => {
           this.publish({
             config: replacementConfig,
-            filesystemPlan: createFilesystemPlan(replacementConfig, [], [], execTempDirectory),
             commandRunner: vi.fn(),
-            execTempDirectory,
+            createTurnFilesystemPlan: async () =>
+              createFilesystemPlan(replacementConfig, [], [], execTempDirectory),
           });
           publishedRuntime = captureRuntime.call(this);
         };
@@ -582,9 +579,9 @@ describe('RuntimeApp', () => {
         });
       const dependencies = createTestDependencies({
         getBuiltinContributionUnits: ({
-          agentHome: home, sandbox, filesystemPlan, commandRunner, dependencyReads, resolveFilesystemPlan,
+          agentHome: home, sandbox, commandRunner, resolveFilesystemPlan,
         }) => [createEnvironmentContribution({
-          agentHome: home, sandbox, filesystemPlan, commandRunner, dependencyReads, resolveFilesystemPlan,
+          agentHome: home, sandbox, commandRunner, resolveFilesystemPlan,
           webFetchEnabled: false, processEnabled: false, execEnabled: true,
         })],
       });
@@ -1081,7 +1078,7 @@ describe('RuntimeApp', () => {
         requestId: 'sandbox-enable', action: 'update',
         input: {
           sectionId: 'agents:sandbox', expectedRevision: initial['revision'],
-          settings: { enabled: true, network: enabledNetwork },
+          settings: { mode: 'strict', network: enabledNetwork },
         },
       });
       expect(enabled).toMatchObject({
@@ -1112,7 +1109,7 @@ describe('RuntimeApp', () => {
         requestId: 'sandbox-failed-enable', action: 'update',
         input: {
           sectionId: 'agents:sandbox', expectedRevision: disabledSection['revision'],
-          settings: { enabled: true, network: 'outbound' },
+          settings: { mode: 'strict', network: 'outbound' },
         },
       });
       expect(failedEnable).toMatchObject({
@@ -1144,7 +1141,7 @@ describe('RuntimeApp', () => {
     }));
     const configuration = await loadAgentConfig({ agentHome, environment: {} });
     const sandboxConfig = resolveSandboxConfig({
-      enabled: true,
+      mode: 'strict',
       network: 'none',
       write: [workspace],
       deny: [privateDirectory],
@@ -1158,10 +1155,9 @@ describe('RuntimeApp', () => {
       config,
       home,
       dependencyReads,
-      filesystemPlan,
     ) => {
       if (failRunnerPreparation) throw new Error('injected-native-runner-preparation-failure');
-      const runner = await createMxcCommandRunner(config, home, undefined, dependencyReads, filesystemPlan);
+      const runner = await createMxcCommandRunner(config, home, undefined, dependencyReads);
       nativeBackends.add(process.platform === 'win32' ? 'Windows MXC BaseContainer' : 'Linux bubblewrap');
       return runner;
     };
@@ -1207,8 +1203,6 @@ describe('RuntimeApp', () => {
             processEnabled: false,
             commandRunner: options.commandRunner,
             sandbox: options.sandbox,
-            filesystemPlan: options.filesystemPlan,
-            dependencyReads: options.dependencyReads,
             resolveFilesystemPlan: options.resolveFilesystemPlan,
           })],
         }),
@@ -1316,7 +1310,7 @@ describe('RuntimeApp', () => {
   it.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('publishes Session modes without auto-approving Sandbox-off Root and Child writes', async () => {
     const workspace = join(agentHome, 'fixture-workspace');
     await mkdir(workspace);
-    const sandbox = { enabled: true, network: 'outbound', write: [workspace] };
+    const sandbox = { mode: 'strict', network: 'outbound', write: [workspace] };
     await writeFile(join(agentHome, 'config.json'), JSON.stringify({
       llm: testApplicationConfig().llm,
       agents: { sandbox, list: [{ id: 'reviewer', description: 'write fixture' }] },
@@ -1429,10 +1423,10 @@ describe('RuntimeApp', () => {
         },
       });
       expect(disabled).toMatchObject({ ok: true, output: { applicationOutcome: 'applied' } });
-      expect(app.application.getSessionPermissionMode(smart.sessionId).mode).toBe('manual');
+      expect(app.application.getSessionPermissionMode(smart.sessionId).mode).toBe('smart');
       expect(getCapturedMode?.()).toBe('smart');
       expect(changes.filter(change => change.sessionId === smart.sessionId).map(change => change.mode))
-        .toEqual(['manual']);
+        .toEqual([]);
 
       app.application.setSessionPermissionMode({
         sessionId: explicitlyManual.sessionId, mode: 'manual',
@@ -1464,9 +1458,9 @@ describe('RuntimeApp', () => {
       await expect(readFile(childPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
       expect(approvalClosures).toEqual([]);
       expect(changes.filter(change => change.sessionId === smart.sessionId).map(change => change.mode))
-        .toEqual(['manual', 'smart']);
+        .toEqual([]);
       expect(changes.filter(change => change.sessionId === explicitlyManual.sessionId).map(change => change.mode))
-        .toEqual(['manual', 'manual']);
+        .toEqual(['manual']);
       expect(changes.filter(change => change.sessionId === allowAll.sessionId).map(change => change.mode))
         .toEqual(['manual', 'allow_all']);
 
@@ -1827,9 +1821,8 @@ describe('RuntimeApp', () => {
     const identityPath = join(agentHome, 'agents', 'reviewer', 'IDENTITY.md');
     const oldRoot = join(agentHome, 'old-sandbox-root');
     const newRoot = join(agentHome, 'new-sandbox-root');
-    const initialConfig = resolveSandboxConfig({ enabled: true, write: [oldRoot, tmpdir()] });
+    const initialConfig = resolveSandboxConfig({ mode: 'strict', write: [oldRoot, tmpdir()] });
     const replacementConfig = resolveSandboxConfig();
-    const execTempDirectory = join(agentHome, 'sandbox-exec-temp');
     let publishReplacement!: () => void;
     let publishedRuntime: ReturnType<SandboxRuntimeState['capture']> | undefined;
     const captureRuntime = SandboxRuntimeState.prototype.capture;
@@ -1837,9 +1830,6 @@ describe('RuntimeApp', () => {
       publishReplacement = () => {
         this.publish({
           config: replacementConfig,
-          filesystemPlan: createFilesystemPlan(replacementConfig, [], [], execTempDirectory),
-          dependencyReads: undefined,
-          execTempDirectory: undefined,
         });
         publishedRuntime = captureRuntime.call(this);
       };
@@ -2095,7 +2085,7 @@ describe('RuntimeApp', () => {
       const app = await RuntimeApp.create({
         agentHome,
         applicationConfig: {
-          ...config, agents: { ...config.agents, sandbox: resolveSandboxConfig({ enabled: true, write: [workspace] }) },
+          ...config, agents: { ...config.agents, sandbox: resolveSandboxConfig({ mode: 'strict', write: [workspace] }) },
         },
         dependencies: createTestDependencies({
           createSessionManager: () => sessions,
@@ -2505,7 +2495,7 @@ describe('RuntimeApp', () => {
         'const path = "handoff.txt";',
         'fs.writeFileSync(path, fs.readFileSync(path, "utf8") + "-grandchild");',
       ].join('\n'));
-      const sandbox = resolveSandboxConfig({ enabled: true, write: [workspace] });
+      const sandbox = resolveSandboxConfig({ mode: 'strict', write: [workspace] });
       const runner = await createMxcCommandRunner(sandbox, agentHome);
       const sessions = new SessionManager(agentHome);
       const sessionId = randomUUID();
@@ -2561,9 +2551,12 @@ describe('RuntimeApp', () => {
         }),
         dependencies: createTestDependencies({
           createSessionManager: () => sessions,
+          createSandboxCommandRunner: async () => runner,
           createAgentRunner: () => ({ run }) as never,
-          getBuiltinContributionUnits: () => [createEnvironmentContribution({
-            agentHome, sandbox, commandRunner: runner,
+          getBuiltinContributionUnits: (options) => [createEnvironmentContribution({
+            agentHome: options.agentHome, sandbox: options.sandbox,
+            commandRunner: options.commandRunner,
+            resolveFilesystemPlan: options.resolveFilesystemPlan,
             webFetchEnabled: false, processEnabled: false, execEnabled: true,
           })],
         }),
@@ -2636,18 +2629,18 @@ describe('RuntimeApp', () => {
       });
       await entered.promise;
       await expect(manager.applyLlmConfiguration({
-        ...llm, defaultModel: { providerId: 'builtin', modelId: 'second' },
+        ...llm, defaultModel: { providerId: 'builtin', modelId: 'relay:second' },
       })).resolves.toMatchObject({ outcome: 'published', generation: 2 });
       expect((await app.application.getModelCatalog()).defaultSelection).toEqual({
-        state: 'available', reference: { providerId: 'builtin', modelId: 'second' },
+        state: 'available', reference: { providerId: 'builtin', modelId: 'relay:second' },
       });
       await runRootTurnForTest(app, {
         sessionId: 'new-root', message: 'new default', promptMode: 'full',
       });
       release.resolve();
       await old;
-      expect(observed.get('old-root')).toBe('first');
-      expect(observed.get('new-root')).toBe('second');
+      expect(observed.get('old-root')).toBe('relay:first');
+      expect(observed.get('new-root')).toBe('relay:second');
     } finally {
       release.resolve();
       await app?.close();
@@ -5017,7 +5010,7 @@ describe('RuntimeApp', () => {
       }
     });
 
-    it('rejects Smart and Allow All without applied Sandbox and preserves manual', async () => {
+    it('accepts Manual and Smart without applied Sandbox and rejects Allow All', async () => {
       const testChannel = createTestChannel('permission-validation-test');
       const bind = vi.fn<NonNullable<Channel['bindRuntimeCapabilities']>>();
       testChannel.channel.bindRuntimeCapabilities = bind;
@@ -5030,19 +5023,22 @@ describe('RuntimeApp', () => {
       try {
         const { validatePermissionMode } = bind.mock.calls[0]![0].chatSessions;
         validatePermissionMode('manual');
+        validatePermissionMode('smart');
         const { sessionId } = await app.application.createSession();
-        for (const mode of ['smart', 'allow_all'] as const) {
-          expect(() => validatePermissionMode(mode))
-            .toThrow(expect.objectContaining({ code: 'SANDBOX_REQUIRED' }));
-          expect(() => app.application.setSessionPermissionMode({ sessionId, mode }))
-            .toThrow(expect.objectContaining({
-              code: 'SANDBOX_REQUIRED',
-              message: 'Sandbox is required.',
-            }));
-          expect(app.application.getSessionPermissionMode(sessionId).mode).toBe('manual');
-          await expect(app.application.createSession({ permissionMode: mode }))
-            .rejects.toThrow('Sandbox is required.');
-        }
+        app.application.setSessionPermissionMode({ sessionId, mode: 'smart' });
+        expect(app.application.getSessionPermissionMode(sessionId).mode).toBe('smart');
+        expect(() => validatePermissionMode('allow_all'))
+          .toThrow(expect.objectContaining({ code: 'SANDBOX_REQUIRED' }));
+        expect(() => app.application.setSessionPermissionMode({ sessionId, mode: 'allow_all' }))
+          .toThrow(expect.objectContaining({
+            code: 'SANDBOX_REQUIRED',
+            message: 'Sandbox is required.',
+          }));
+        expect(app.application.getSessionPermissionMode(sessionId).mode).toBe('smart');
+        await expect(app.application.createSession({ permissionMode: 'allow_all' }))
+          .rejects.toThrow('Sandbox is required.');
+        const smartSession = await app.application.createSession({ permissionMode: 'smart' });
+        expect(app.application.getSessionPermissionMode(smartSession.sessionId).mode).toBe('smart');
       } finally {
         await app.close();
       }
@@ -5056,7 +5052,7 @@ describe('RuntimeApp', () => {
           ...configuration,
           agents: {
             ...configuration.agents,
-            sandbox: { enabled: true, network: 'none', read: [], write: [], deny: [] },
+            sandbox: { mode: 'strict', network: 'none', read: [], write: [], deny: [] },
           },
         },
         dependencies: createTestDependencies(),
@@ -5085,7 +5081,7 @@ describe('RuntimeApp', () => {
           ...testApplicationConfig(),
           agents: {
             ...testApplicationConfig().agents,
-            sandbox: { enabled: true, network: 'none', read: [], write: [], deny: [] },
+            sandbox: { mode: 'strict', network: 'none', read: [], write: [], deny: [] },
           },
         },
         dependencies: createTestDependencies({ createMemoryManager: async () => null }),

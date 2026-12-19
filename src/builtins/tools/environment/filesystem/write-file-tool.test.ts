@@ -36,7 +36,7 @@ describe('writeFileTool', () => {
   });
 
   it('creates and updates through the sandbox bridge within write grants', async () => {
-    const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true, write: [agentHome] }))!;
+    const plan = createFilesystemPlan(resolveSandboxConfig({ mode: 'strict', write: [agentHome] }))!;
     const policy = createFilesystemPolicy(plan)!;
     const bridged = createWriteFileTool(agentHome, policy, createSandboxFsBridge(plan, policy));
 
@@ -54,7 +54,7 @@ describe('writeFileTool', () => {
   it('overwrites a granted file when its existing parent is outside the write grant', async () => {
     const target = join(agentHome, 'notes.txt');
     await writeFileTool.execute({ path: 'notes.txt', content: 'old\n' }, TEST_TOOL_CONTEXT);
-    const plan = createFilesystemPlan(resolveSandboxConfig({ enabled: true, write: [target] }))!;
+    const plan = createFilesystemPlan(resolveSandboxConfig({ mode: 'strict', write: [target] }))!;
     const policy = createFilesystemPolicy(plan)!;
     const bridged = createWriteFileTool(agentHome, policy, createSandboxFsBridge(plan, policy));
 

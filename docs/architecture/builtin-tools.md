@@ -38,7 +38,7 @@ Filesystem and Search factories receive `agentHome`. Relative structured paths r
 
 After Hook transformation and schema validation, Tool Policy applies final Tool-name deny. Tools then request concrete operations through their execution context; there is no automatic call-entry Approval or `tools.allow` bypass. Manual mode sends each request to a human; Smart evaluates complete exec/read/write/webfetch groups, while opaque `tool_call` requests go to a human. In `allow_all`, requests are automatically approved; resource checks still run at execution.
 
-Approval is request-scoped and origin-bound; one Tool execution may submit multiple independent requests. `allow_all` is broader but remains process-local to the live root Session. Neither creates a persistent resource grant. Agent Home remains a path anchor, not a permission tier. With Sandbox disabled, approved file operations use host permissions even outside Home.
+Approval is request-scoped and origin-bound; one Tool execution may submit multiple independent requests. `allow_all` is broader but remains process-local to the live root Session. Neither creates a persistent resource grant. Agent Home remains a path anchor, not a permission tier. With Sandbox mode `off`, approved file operations use host permissions even outside Home.
 
 Read/search requests use file or directory scopes; a file remains the minimum
 unit regardless of returned line ranges. Write/edit submit whole-file changes.
@@ -48,13 +48,15 @@ each new GET URL before access, including redirect targets; authorization waits
 do not consume its network budget. No formal request is added merely to wrap
 `skill`, `task`, Memory or Process.
 
-With Sandbox enabled, seven file/search tools use one Runtime-owned
-`FilesystemPlan`: explicit System32/Node/Bootstrap/manifest/Linux npm reads plus
-user read/write/deny. A `FilesystemPolicy` and `SandboxFsBridge` derive from the
-plan, and the Exec adapter projects its MXC request from the same plan rather
-than reading `SandboxConfig` path lists again. No copied OS access or implicit
-Home/cwd grant; the only native temporary path in the plan is one `exec-temp`
-write grant for the shared Exec temporary directory.
+With Sandbox mode `permissive` or `strict`, seven file/search tools use one
+Runtime-owned `FilesystemPlan`: explicit System32/Node/Bootstrap/manifest/Linux
+npm reads plus user read/write/deny. `strict` adds only these configured rules;
+`permissive` adds platform baseline reads with protected hard denies while
+configured writes remain narrow. A `FilesystemPolicy` and `SandboxFsBridge`
+derive from the plan, and the Exec adapter projects its MXC request from the same
+plan rather than reading `SandboxConfig` path lists again. No copied OS access or
+implicit Home/cwd grant; the only native temporary path in the plan is one
+`exec-temp` write grant for the shared Exec temporary directory.
 Rules are canonicalized
 per operation; equal paths use deny > read > write and deeper rules override parents.
 Directories cover descendants, including new files. Checks and admitted I/O go
@@ -79,7 +81,7 @@ Input/path/policy/I/O failures report `outcome: 'failed'`.
 
 `read_file` normalizes CRLF for line selection, rejects non-positive/non-integral ranges and `startLine > endLine`, and fails when the start exceeds file length. Empty files have an explicit successful result.
 
-`apply_patch` supports add, delete, update, and move-to hunks. Update matching proceeds in order, supports optional change-context and end-of-file markers, and tries exact, trailing-whitespace-normalized, then trimmed line matching. Updated files and non-empty added files end with a newline. With Sandbox enabled, every hunk's resource operations are preflighted before mutation; actual operations recheck paths. Moves copy content then remove the source, not pure rename. Hunks are still processed sequentially; later I/O/content failures can leave partial changes, without cross-file transaction or rollback.
+`apply_patch` supports add, delete, update, and move-to hunks. Update matching proceeds in order, supports optional change-context and end-of-file markers, and tries exact, trailing-whitespace-normalized, then trimmed line matching. Updated files and non-empty added files end with a newline. With Sandbox mode `permissive` or `strict`, every hunk's resource operations are preflighted before mutation; actual operations recheck paths. Moves copy content then remove the source, not pure rename. Hunks are still processed sequentially; later I/O/content failures can leave partial changes, without cross-file transaction or rollback.
 
 ## 4. Search Tools
 
@@ -126,11 +128,13 @@ An explicit timeout applies to every mode. Background and yield modes have no im
 
 ### Opt-in native sandbox
 
-Global `agents.sandbox` selects public MXC SDK 1.1.0 on supported Windows
-BaseContainer or Linux bubblewrap with Node 24.21+ in the Node 24 line. Off
-leaves host-direct execution unchanged. Startup and each enabled Settings
-update prepare and validate the native runner before publication; unsupported
-enabled hosts/requests fail without falling back to host-direct execution.
+Global `agents.sandbox.mode` selects public MXC SDK 1.1.0 on supported Windows
+BaseContainer or Linux bubblewrap with Node 24.21+ in the Node 24 line. `off`
+leaves host-direct execution unchanged; `strict` preserves explicit-only
+behavior and `permissive` adds the broad-read/narrow-write baseline with
+non-overridable hard denies. Startup and each enabled Settings update prepare
+and validate the native runner before publication; unsupported enabled
+hosts/requests fail without falling back to host-direct execution.
 
 A fixed Node entry inside the boundary prepares private HOME/appdata and
 private npm data before unchanged cmd execution, and points the command's
@@ -155,7 +159,7 @@ runtime/npm-library reads cover necessary installed tool paths without exposing
 all user data. Windows Shell PID presentation and bootstrap behavior are unchanged.
 
 Content access follows the configured/native effective policy; cwd is not a
-grant. With Sandbox enabled, `exec` for a root Chat Turn also receives the owning
+grant. With Sandbox mode `permissive` or `strict`, `exec` for a root Chat Turn also receives the owning
 Session's `work/<sessionId>/files` as one additive write root for that launch:
 Runtime resolves it from Agent Home, rejects a link or reparse point on any
 component, and withholds it when it is absent or restricted, leaving the command

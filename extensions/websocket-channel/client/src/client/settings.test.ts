@@ -12,29 +12,30 @@ describe('Settings client', () => {
   };
 
   it('parses separate saved and applied Sandbox settings and serializes path lists without changing path spellings', () => {
-    const settings = { enabled: false, network: 'none', read: [], write: [], deny: [] };
+    const settings = { mode: 'off' as const, network: 'none' as const, read: [], write: [], deny: [] };
     const sandbox = {
       id: 'agents:sandbox', kind: 'sandbox', revision: 'sandbox-revision',
       restartRequired: false, applicationStatus: 'not_applied',
-      settings, appliedSettings: { ...settings, enabled: true, network: 'outbound' },
+      settings, appliedSettings: { ...settings, mode: 'strict', network: 'outbound' },
       platform: 'linux', form: { credentials: {} },
     };
     expect(parseSection(sandbox)).toMatchObject({
       settings, applicationStatus: 'not_applied', sandbox: { applied: sandbox.appliedSettings, platform: 'linux' },
     });
     expect(sandboxPolicySettings({
-      enabled: true, network: 'outbound', read: 'C:\\read only\r\n\n/data',
+      mode: 'permissive', network: 'outbound', read: 'C:\\read only\r\n\n/data',
       write: '/work', deny: '',
     })).toEqual({
-      enabled: true, network: 'outbound', read: ['C:\\read only', '/data'],
+      mode: 'permissive', network: 'outbound', read: ['C:\\read only', '/data'],
       write: ['/work'], deny: [],
     });
-    const saved = { enabled: false, network: 'none' as const, read: ['/reference\n/part'], write: [], deny: [] };
-    const draft = { enabled: true, network: 'outbound' as const, read: saved.read.join('\n'), write: '', deny: '' };
+    const saved = { mode: 'off' as const, network: 'none' as const, read: ['/reference\n/part'], write: [], deny: [] };
+    const draft = { mode: 'strict' as const, network: 'outbound' as const, read: saved.read.join('\n'), write: '', deny: '' };
     expect(sandboxPolicySettings(draft, saved).read).toEqual(saved.read);
     expect(() => sandboxPolicySettings({ ...draft, read: '/changed' }, saved)).toThrow('line breaks');
     for (const patch of [
       { kind: 'extension' }, { appliedSettings: undefined }, { platform: false },
+      { settings: { ...settings, mode: 'enabled' } },
       { settings: { ...settings, network: 'all' } }, { settings: { ...settings, deny: 'not-a-list' } },
     ]) expect(() => parseSection({ ...sandbox, ...patch })).toThrow();
   });

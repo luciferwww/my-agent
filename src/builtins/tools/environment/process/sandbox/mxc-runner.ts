@@ -8,9 +8,13 @@ import { Logger } from '../../../../../platform/logger/index.js';
 import type { CommandRunner, OutputChunk, RunCommandOptions } from '../exec-types.js';
 import { BOOTSTRAP_FRAME_BYTES, BOOTSTRAP_REQUEST_BYTES, ROOT_VARIABLE, validateCommandEnvironment } from './bootstrap.js';
 import type { SandboxConfig } from './config.js';
-import { canGrantSessionFiles, createFilesystemPlan, filesystemPathKey, type FilesystemPlan } from '../../common/filesystem-plan.js';
-import { EXEC_TEMP_DIRECTORY_NAME, ensureExecTempDirectory } from '../../common/exec-temp.js';
-import { canonicalPath } from '../../common/filesystem-policy.js';
+import {
+  assertPlanExecTemp, assertPlanPaths, execTempGrantRoot,
+  filesystemPathKey, type FilesystemPlan,
+} from '../../common/filesystem-plan.js';
+import { canGrantSessionFiles } from '../../common/session-files-grant.js';
+import { filesystemPlanForCommand } from '../../common/command-plan.js';
+import { canonicalPath, containsPath } from '../../common/filesystem-policy.js';
 import { bootstrapPath, getSandboxDependencyReads } from './dependencies.js';
 
 interface SandboxProcess {
@@ -70,26 +74,39 @@ async function resolveSessionFilesRoot(
   return { root };
 }
 
-function requirePaths(plan: FilesystemPlan, paths: readonly string[]): void {
-  for (const path of paths) {
-    if (plan.denied.some(denied => contains(denied, path))) {
-      throw new Error(`Required sandbox path is denied: ${path}`);
-    }
-  }
+function isHardProtected(root: string, plan: FilesystemPlan): boolean {
+  const key = filesystemPathKey(root, plan.platform);
+  return plan.hardDenied.some(denied =>
+    containsPath(filesystemPathKey(denied, plan.platform), key));
 }
 
-/** The shared temporary directory needs an authored write grant and no restricting read grant. */
-function requireExecTemp(plan: FilesystemPlan, execTemp: string): void {
-  requirePaths(plan, [execTemp]);
-  const key = filesystemPathKey(execTemp, plan.platform);
-  const granted = plan.grants.some(grant => grant.access === 'write'
-    && filesystemPathKey(grant.root, plan.platform) === key);
-  if (!granted) throw new Error(`Shared exec temporary directory is not authorized: ${execTemp}`);
+async function projectFilesystem(plan: FilesystemPlan): Promise<{
+  readonly readonlyRoots: string[];
+  readonly readwriteRoots: string[];
+  readonly readwriteKeys: Set<string>;
+}> {
+  const readonlyKeys = new Set<string>();
+  const readonlyRoots: string[] = [];
   for (const grant of plan.grants) {
-    if (grant.access === 'read' && contains(grant.root, execTemp)) {
-      throw new Error(`Shared exec temporary directory is restricted by a read-only grant: ${grant.root}`);
-    }
+    if (grant.access !== 'read' || isHardProtected(grant.root, plan)) continue;
+    const canonical = await canonicalPath(grant.root);
+    const key = filesystemPathKey(canonical, plan.platform);
+    if (readonlyKeys.has(key)) continue;
+    readonlyKeys.add(key);
+    readonlyRoots.push(grant.root);
   }
+  const readwriteRoots: string[] = [];
+  const readwriteKeys = new Set<string>();
+  for (const grant of plan.grants) {
+    if (grant.access !== 'write' || isHardProtected(grant.root, plan)) continue;
+    const canonical = await canonicalPath(grant.root);
+    const key = filesystemPathKey(canonical, plan.platform);
+    // MXC rejects a root that is both read-only and read-write; the plan is read-only there.
+    if (readonlyKeys.has(key) || readwriteKeys.has(key)) continue;
+    readwriteKeys.add(key);
+    readwriteRoots.push(grant.root);
+  }
+  return { readonlyRoots, readwriteRoots, readwriteKeys };
 }
 
 function networkPolicy(mode: SandboxConfig['network']): NonNullable<ContainerRequest['network']> {
@@ -135,7 +152,6 @@ export async function createMxcCommandRunner(
   agentHome: string,
   loadSdk: () => Promise<SandboxSdk> = async () => import('@microsoft/mxc-sdk/v1'),
   dependencyReads?: readonly string[],
-  filesystemPlan?: FilesystemPlan,
 ): Promise<CommandRunner> {
   if (process.platform !== 'win32' && process.platform !== 'linux') {
     throw new Error('Exec sandbox requires supported Windows BaseContainer or Linux bubblewrap');
@@ -154,7 +170,8 @@ export async function createMxcCommandRunner(
       containment: { type: 'processcontainer' },
     });
     if (support.tier !== 'base-container' || !support.probes.baseContainerSupportsEnumeratePaths
-      || (config.deny.length > 0 && !support.probes.baseContainerSupportsDenyPaths)) {
+      || ((config.deny.length > 0 || config.mode === 'permissive')
+        && !support.probes.baseContainerSupportsDenyPaths)) {
       throw new Error(`Exec sandbox is unavailable: ${support.error ?? 'required native capabilities are missing'}`);
     }
   } else {
@@ -187,52 +204,21 @@ export async function createMxcCommandRunner(
   }
   const reads = [...dependencyReads ?? await getSandboxDependencyReads()];
   const temporaryBase = await realpath(tmpdir());
-  const execTemp = await ensureExecTempDirectory(join(temporaryBase, EXEC_TEMP_DIRECTORY_NAME));
-  const plan = filesystemPlan ?? createFilesystemPlan(config, reads, [], execTemp)!;
-  requirePaths(plan, reads);
-  requireExecTemp(plan, execTemp);
-
-  const readonlyKeys = new Set<string>();
-  const readonlyRoots: string[] = [];
-  for (const grant of plan.grants) {
-    if (grant.access !== 'read') continue;
-    const canonical = await canonicalPath(grant.root);
-    const key = filesystemPathKey(canonical, plan.platform);
-    if (readonlyKeys.has(key)) continue;
-    readonlyKeys.add(key);
-    readonlyRoots.push(grant.root);
-  }
-  const readwriteRoots: string[] = [];
-  const readwriteKeys = new Set<string>();
-  for (const grant of plan.grants) {
-    if (grant.access !== 'write') continue;
-    const canonical = await canonicalPath(grant.root);
-    const key = filesystemPathKey(canonical, plan.platform);
-    // MXC rejects a root that is both read-only and read-write; the plan is read-only there.
-    if (readonlyKeys.has(key) || readwriteKeys.has(key)) continue;
-    readwriteKeys.add(key);
-    readwriteRoots.push(grant.root);
-  }
-
   const canonicalHome = await realpath(agentHome);
   if (contains(canonicalHome, temporaryBase)) throw new Error('Sandbox temporary base must be outside Agent Home');
   if (config.network === 'outbound-and-loopback') {
     log.warn('Sandbox host loopback access is enabled; commands and dependencies can reach local services that may trust localhost. Host-loopback access is bidirectional.');
   }
   return options => runSandboxCommand(
-    sdk, config, plan, readonlyRoots, readwriteRoots, readwriteKeys, temporaryBase, execTemp, canonicalHome, options,
+    sdk, config, reads, temporaryBase, canonicalHome, options,
   );
 }
 
 function runSandboxCommand(
   sdk: SandboxSdk,
   config: SandboxConfig,
-  plan: FilesystemPlan,
-  readonlyRoots: readonly string[],
-  readwriteRoots: readonly string[],
-  readwriteKeys: ReadonlySet<string>,
+  reads: readonly string[],
   temporaryBase: string,
-  execTemp: string,
   canonicalHome: string,
   options: RunCommandOptions,
 ) {
@@ -402,6 +388,13 @@ function runSandboxCommand(
           || (process.platform === 'win32' && !/^[a-z]:\\/iu.test(options.cwd))) {
           throw new Error('Sandbox cwd must be an absolute path in the execution OS');
         }
+        const plan = filesystemPlanForCommand(options);
+        if (!plan) throw new Error('Sandbox command requires an effective filesystem plan');
+        assertPlanPaths(plan, reads);
+        const execTemp = execTempGrantRoot(plan);
+        if (!execTemp) throw new Error('Shared exec temporary directory is not authorized');
+        assertPlanExecTemp(plan, execTemp);
+        const { readonlyRoots, readwriteRoots, readwriteKeys } = await projectFilesystem(plan);
         const userEnvironment = validateCommandEnvironment(options.env);
         let sessionFilesRoot: string | undefined;
         if (options.sessionFilesSessionId) {
@@ -409,17 +402,18 @@ function runSandboxCommand(
           if (stopReason) throw canceled;
           if ('reason' in grant) {
             options.onSessionFilesWithheld?.(grant.reason);
-          } else if (!await canGrantSessionFiles(plan, grant.root)) {
+          } else if (!await canGrantSessionFiles(plan, grant.root, canonicalHome)) {
             options.onSessionFilesWithheld?.('Sandbox policy restricts the Session files path');
           } else if (!readwriteKeys.has(filesystemPathKey(grant.root, plan.platform))) {
             sessionFilesRoot = grant.root;
           }
         }
         root = await mkdtemp(join(temporaryBase, 'my-agent-exec-'));
-        requirePaths(plan, [root]);
+        assertPlanPaths(plan, [root]);
         if (process.platform === 'linux') {
           await Promise.all([mkdir(join(root, 'home')), mkdir(join(root, 'npm-cache'))]);
         }
+        const deniedPaths = [...new Set([...plan.denied, ...plan.hardDenied])];
         const envelope = JSON.stringify({ command: options.command, root, temp: execTemp, environment: userEnvironment });
         if (Buffer.byteLength(envelope) > BOOTSTRAP_REQUEST_BYTES) throw new Error('Sandbox request exceeds 64 KiB');
         const linuxQuote = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
@@ -433,7 +427,7 @@ function runSandboxCommand(
           filesystem: {
             readonlyPaths: [...readonlyRoots],
             readwritePaths: [root, ...readwriteRoots, ...(sessionFilesRoot ? [sessionFilesRoot] : [])],
-            deniedPaths: [...plan.denied],
+            deniedPaths,
           },
           network: networkPolicy(config.network),
           ...(process.platform === 'win32' ? {

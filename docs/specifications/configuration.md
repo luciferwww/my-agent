@@ -1,8 +1,8 @@
 # Configuration Specification
 
 > Status: Stable Authority
-> Contract status: Existing contracts implemented; Built-in multi-source contract accepted, implementation pending
-> Verified: 2026-11-11
+> Contract status: Existing contracts implemented; Built-in multi-source contract implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20
+> Verified: 2026-12-19
 > Authority: Stable Agent configuration contract
 
 ## Scope
@@ -59,9 +59,12 @@ Global Agent execution policy precedence is `module default -> agents top-level 
 - Tool policy contains only optional `deny: string[]`; there is no allow field
   or `tools.fs` subtree. Matching deny hides/disables Tools, not resources.
 - Builtins Environment owns the separate global applied `agents.sandbox` leaf.
-  Omission is disabled; `read`/`write`/`deny` absolute local path lists and
-  enabled state and the `none`/`outbound`/`outbound-and-loopback` network mode
-  (default `none`) are validated with exact composed field paths. Per-Agent placement
+  Omission is `mode: off`; `mode` (`off`/`permissive`/`strict`),
+  `read`/`write`/`deny` absolute local path lists and the
+  `none`/`outbound`/`outbound-and-loopback` network mode (default `none`) are
+  validated with exact composed field paths. Legacy boolean `enabled` on read
+  maps `true` to `strict` and `false` to `off`; canonical saves write `mode` only
+  and reject `enabled` alongside `mode`. Per-Agent placement
   is rejected. The independent `agents:sandbox` Settings section saves all five
   fields through the same owner validator, prepares and publishes a
   `SandboxRuntime` generation, and exposes the applied values, Host platform and

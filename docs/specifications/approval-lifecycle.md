@@ -108,29 +108,35 @@ type SessionPermissionMode = 'manual' | 'smart' | 'allow_all';
 Modes do not add an automatic invocation-level request. Rules must allow the
 whole request or review it once as a whole; do not execute a permitted subset.
 
-Smart and Allow All require containment to be published for the generation the
-reader is acting under. Manual does not. Use the published generation, not saved
-Settings, a startup snapshot or a UI checkbox. A declaration is refused while the
-prerequisite is unmet, so a declared mode is always one the user could select at
-the time.
+Allow All requires a published generation whose `agents.sandbox.mode` is
+`strict` or `permissive` for the generation the reader is acting under. Manual
+and Smart do not. Use the generation's captured mode, not saved Settings, a
+startup snapshot or a UI checkbox. An Allow All declaration is refused while
+the prerequisite is unmet, so a declared mode is always one the user could
+select at the time.
 
 A Session declares its mode and the effective mode is derived:
-effective = sandboxEnabled ? declared : manual. `sandboxEnabled` is the generation
-in effect for the reader: an admitted Turn and its Child Turns use the generation
-they captured at admission, while Session-level commands and emitted client state
-use the published generation. Withdrawing the capability therefore does not rewrite
-a declaration: new Turns and clients read and receive manual, an admitted Turn keeps
-authorizing against the mode and containment it captured, and a later enable makes
-the declared mode effective again for new Turns. The declaration is still read live
-per authorization within a Turn; only the capability it is folded with is fixed for
-that Turn.
+effective = declared === 'allow_all' && !sandboxEnabled ? manual : declared.
+`sandboxEnabled` means the captured or published generation's
+`agents.sandbox.mode !== 'off'`; a declared `allow_all` remains effective only
+when that prerequisite holds, and changing between `strict` and `permissive`
+does not change approval semantics. `sandboxEnabled` is the generation in
+effect for the reader: an admitted Turn and its Child Turns use the generation
+they captured at admission, while Session-level commands and emitted client
+state use the published generation. Withdrawing the
+capability therefore does not rewrite a declaration: new Turns and clients read and
+receive manual for an Allow All declaration, an admitted Turn keeps authorizing
+against the mode and containment it captured, and a later enable makes the declared
+mode effective again for new Turns. Manual and Smart declarations are unaffected by
+Sandbox state. The declaration is still read live per authorization within a Turn;
+only the capability it is folded with is fixed for that Turn.
 
 Every effective change visible to clients is emitted. A capability-driven
 change has no originating client and is delivered to every subscribed client,
 including the client that last selected the declared mode. A transition into
 allow_all supplies `session_allow_all` candidates only for that Session's pending
-requests whose active Root or Child Turn captured Sandbox enabled. Re-enabling
-Sandbox leaves requests from Sandbox-off Turns awaiting human approval. Each candidate still
+requests whose active Root or Child Turn captured mode strict or permissive. Changing from off to an enabled mode
+leaves requests from Turns captured under mode off awaiting human approval. Each candidate still
 finalizes after its required checks. Invalid/unknown mode fails explicitly and
 preserves the previous declaration. Do not enable Sandbox, modify configuration or use Host-direct
 execution as a fallback. Sandbox-on is not extension/MCP isolation.

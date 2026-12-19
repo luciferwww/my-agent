@@ -75,8 +75,8 @@ export function createToolAuthorizationEvaluator(options: {
       if (options.policy.isDenied(call.toolName)) {
         return { kind: 'blocked', outcome: 'denied', reason: 'Tool name is denied by Application policy.', isCurrent };
       }
-      if (mode.mode !== 'manual' && !options.sandboxEnabled) {
-        return { kind: 'blocked', outcome: 'failed', reason: 'Smart and Allow All require the applied Sandbox.', isCurrent };
+      if (mode.mode === 'allow_all' && !options.sandboxEnabled) {
+        return { kind: 'blocked', outcome: 'failed', reason: 'Allow All requires the applied Sandbox.', isCurrent };
       }
       if (mode.mode === 'allow_all') {
         return { kind: 'allow', authorization: { source: 'session_allow_all' }, isCurrent };

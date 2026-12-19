@@ -109,7 +109,7 @@ export class SessionPermissionRegistry {
     }
     const existing = cached.get(sandboxEnabled);
     if (existing) return existing;
-    const mode = sandboxEnabled ? declared.mode : 'manual';
+    const mode = declared.mode === 'allow_all' && !sandboxEnabled ? 'manual' : declared.mode;
     const state = mode === declared.mode ? declared : Object.freeze({ ...declared, mode });
     cached.set(sandboxEnabled, state);
     return state;

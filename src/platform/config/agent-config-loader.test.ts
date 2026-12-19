@@ -26,15 +26,15 @@ describe('loadAgentConfig', () => {
   it('projects startup-only sandbox policy globally without putting it in Agent defaults', async () => {
     await writeConfig({ agents: { sandbox: { enabled: true, network: 'outbound', write: [agentHome] } } });
     const snapshot = await loadAgentConfig({ agentHome });
-    expect(snapshot.application.agents.sandbox).toMatchObject({ enabled: true, network: 'outbound', write: [agentHome] });
+    expect(snapshot.application.agents.sandbox).toMatchObject({ mode: 'strict', network: 'outbound', write: [agentHome] });
     expect(snapshot.application.agents.defaults).not.toHaveProperty('sandbox');
   });
 
   it.each([
     { agents: { sandbox: { read: ['relative'] } }, fieldPath: 'agents.sandbox.read[0]' },
     { agents: { sandbox: { network: 'all' } }, fieldPath: 'agents.sandbox.network' },
-    { agents: { defaults: { sandbox: { enabled: true } } }, fieldPath: 'agents.defaults.sandbox' },
-    { agents: { list: [{ id: 'worker', sandbox: { enabled: true } }] }, fieldPath: 'agents.list[0].sandbox' },
+    { agents: { defaults: { sandbox: { mode: 'strict' } } }, fieldPath: 'agents.defaults.sandbox' },
+    { agents: { list: [{ id: 'worker', sandbox: { mode: 'strict' } }] }, fieldPath: 'agents.list[0].sandbox' },
   ])('rejects invalid or per-Agent sandbox at $fieldPath', async ({ agents, fieldPath }) => {
     await writeConfig({ agents });
     await expect(loadAgentConfig({ agentHome })).rejects.toMatchObject({ fieldPath });
