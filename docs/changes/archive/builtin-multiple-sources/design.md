@@ -1,9 +1,10 @@
 # Built-in Multiple Sources
 
-> Status: Delivery authorized; implementation in progress
+> Status: Completed; validated on 2026-12-19; owner-accepted and archived on 2026-12-20
 > Date: 2026-12-18
-> Classification: Proposed Architecture Slice
+> Classification: Architecture Slice
 > Supersedes: No authority document until accepted
+> Validation: [Validation Record](validation.md)
 
 ## 1. Problem and confirmed direction
 
@@ -31,8 +32,10 @@ that ID, Built-in passes the original `<upstreamModelId>` as the model selector
 to the source and protocol client; they do not parse or use the
 source-qualified ID for upstream routing.
 
-This draft records a design proposal only. It does not authorize implementation
-or silently amend the accepted ADR or stable Specifications.
+This Change records the owner-confirmed design and delivered implementation:
+Delivery was authorized on 2026-12-18, and implementation plus validation
+completed on 2026-12-19. It does not itself amend the accepted ADR or stable
+Specifications; those authority updates are tracked in §9.
 
 ## Owner-confirmed design constraints
 
@@ -315,16 +318,17 @@ Acceptance must demonstrate:
 
 ## 8. Open decisions blocking acceptance
 
-No remaining design choice has been identified for the currently proposed
-scope. The design is accepted; Delivery was authorized by the owner on
-2026-12-18 and implementation is in progress.
+No design choice remains open. The design was accepted and Delivery was
+authorized by the owner on 2026-12-18. Implementation and validation completed
+on 2026-12-19; the owner accepted the delivered result and archived this
+Change on 2026-12-20. See the [Validation Record](validation.md).
 
 ## 9. Authority transfer
 
-Transfer durable decisions to ADR-016 and the Built-in Configuration and
-Channel Specifications before Delivery. The generic Model Resolution contract
-does not change. Keep this Change as the delivery Plan and validation record.
-Update Current Architecture and user guidance only after behavior is
-implemented and verified.
+Authority transfer is complete: the durable source-scoped decisions are in
+ADR-016, the Configuration and Channel Specifications, and Current
+Architecture/user guidance reflect the implemented behavior. The generic Model
+Resolution contract did not change. This archived Change retains the delivery
+Plan and validation record.
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).

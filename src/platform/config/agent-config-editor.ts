@@ -10,7 +10,7 @@ import { replaceAgentConfigFile } from './file-publication.js';
 import { extensionSettingsFields, prepareExtensionConfig } from '../../extension/acquisition/configuration.js';
 import { validateSkillSelection, SkillSelectionValidationError } from '../../core/skills/index.js';
 import { resolveSandboxConfig, SandboxConfigValidationError, type SandboxConfig } from '../../builtins/tools/environment/index.js';
-import { builtinCredentialPath } from '../../builtins/providers/builtin/config.js';
+import { builtinCredentialPath } from '../../builtins/providers/builtin/index.js';
 
 export type CredentialChange =
   | { readonly operation: 'keep' }

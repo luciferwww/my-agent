@@ -8,6 +8,7 @@
 > Amendment: Model-Aware Output Control (2026-09-24) supersedes Decision 11 only for the new separate per-model invocation policy; the legacy global control remains removed.
 > Amendment: [ADR-027](adr-027-provider-owned-model-catalog.md) supersedes Decision 3 only for the Provider ABI with Provider-owned async catalog reads and model-bound invocation.
 > Amendment: [Multiple Built-in Sources](#amendment-multiple-built-in-sources-2026-12-18) (2026-12-18) replaces the single endpoint/credential boundary with source-scoped configuration; public Provider and Core contracts remain unchanged.
+> Amendment status: Multiple Built-in Sources implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20.
 
 ## Context
 

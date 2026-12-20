@@ -1,8 +1,8 @@
 # Channel Specification
 
 > Status: Stable Authority
-> Contract status: Existing contracts implemented; Built-in source editing accepted, implementation pending
-> Verified: 2026-11-18
+> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20
+> Verified: 2026-12-19
 > Authority: Stable Channel contract
 
 ## Scope

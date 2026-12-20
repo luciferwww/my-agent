@@ -8,8 +8,12 @@ import {
 } from '../../platform/config/index.js';
 import type { AgentConfigDocument } from '../../platform/config/types.js';
 import type { ExtensionAcquisitionResult, ExtensionDescriptorV1 } from '../../extension/acquisition/types.js';
-import { BUILTIN_PROVIDER_ID, createBuiltinLlmProviderUnit, type LLMConfig } from '../../builtins/providers/builtin/index.js';
-import { builtinCatalogModelId } from '../../builtins/providers/builtin/config.js';
+import {
+  BUILTIN_PROVIDER_ID,
+  builtinCatalogModelId,
+  createBuiltinLlmProviderUnit,
+  type LLMConfig,
+} from '../../builtins/providers/builtin/index.js';
 import { Logger } from '../../platform/logger/index.js';
 import { resolveSandboxConfig, type SandboxConfig } from '../../builtins/tools/environment/index.js';
 import type { RuntimeReloadResult } from '../composition/runtime-composition.js';

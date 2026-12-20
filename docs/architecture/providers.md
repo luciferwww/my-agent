@@ -2,7 +2,7 @@
 
 > Status: Current Authority
 > Authority: Current implemented Provider behavior
-> Verified: 2026-11-19
+> Verified: 2026-12-19
 > Ownership: Provider-neutral invocation, normalized invocation failures, and concrete Built-in and Copilot integrations
 > Ownership key: provider-protocol-and-builtin-adapter
 

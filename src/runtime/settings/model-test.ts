@@ -4,8 +4,11 @@ import type { ModelReference } from '../../core/model-resolution/index.js';
 import { toModelInvocationError } from '../../core/model-invocation/index.js';
 import { AgentConfigError, ConfigEditError, editAgentConfigSection, validateLlmConfiguration } from '../../platform/config/index.js';
 import type { AgentConfigDocument } from '../../platform/config/types.js';
-import { BUILTIN_PROVIDER_ID, createBuiltinLlmProviderUnit } from '../../builtins/providers/builtin/index.js';
-import { builtinCredentialPath } from '../../builtins/providers/builtin/config.js';
+import {
+  BUILTIN_PROVIDER_ID,
+  builtinCredentialPath,
+  createBuiltinLlmProviderUnit,
+} from '../../builtins/providers/builtin/index.js';
 import { Logger } from '../../platform/logger/index.js';
 import { createSystemRuntimeDeadlineDriver } from '../runtime-deadline.js';
 import type { RuntimeDeadlineBudget, RuntimeDeadlineDriver } from '../runtime-deadline.js';

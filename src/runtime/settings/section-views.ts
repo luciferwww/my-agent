@@ -8,7 +8,7 @@ import {
   CredentialMaterializationError,
   parseCredentialEnvironmentReference,
 } from '../../platform/config/credential-materialization.js';
-import { builtinCredentialPath } from '../../builtins/providers/builtin/config.js';
+import { builtinCredentialPath } from '../../builtins/providers/builtin/index.js';
 import {
   extensionSettingsFields,
   prepareExtensionConfig,
