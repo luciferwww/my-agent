@@ -259,7 +259,7 @@ Acceptance:
 
 ### SEP-5 — Focused and regression validation
 
-**Status:** Completed (native Linux permissive checks not run; scoped omission recorded)  
+**Status:** Completed (Windows and native Linux checks recorded)
 **Depends on:** SEP-1, SEP-2, SEP-3, SEP-4
 
 Add or update focused unit tests beside each owner and integration/native cases

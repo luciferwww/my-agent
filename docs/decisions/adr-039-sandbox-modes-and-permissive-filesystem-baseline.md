@@ -177,9 +177,10 @@ Implementation validation covers tri-state configuration/migration, Settings
 round-trip and hot apply, permissive platform policy and hard-deny tests,
 Windows volume-root expansion, `.git` protection, Session files exact-path
 checks, focused runtime tests, the full unit suite, build/lint, and recorded
-Windows native MXC integration checks including a permissive baseline case;
-Linux native permissive checks remain a recorded platform omission. Evidence
-supports feasibility, not a general escape-proof guarantee.
+Windows native MXC integration checks including a permissive baseline case,
+and native Linux bubblewrap integration checks in one WSL2 Ubuntu 24.04
+distribution including a permissive baseline case. Evidence supports
+feasibility, not a general escape-proof guarantee.
 
 ## Migration and rollback
 

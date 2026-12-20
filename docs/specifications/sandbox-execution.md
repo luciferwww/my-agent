@@ -17,8 +17,8 @@
 > (default `off`). `strict` retains explicit-authorization semantics; opt-in
 > `permissive` adds the broad-read/narrow-write baseline, hard protections and
 > per-Root-Turn Windows volume-root snapshot. Validation: automated unit checks,
-> build/lint, and recorded Windows native MXC integration checks; Linux native
-> permissive checks remain a recorded platform limitation.
+> build/lint, recorded Windows native MXC integration checks and recorded
+> native Linux bubblewrap integration checks (Ubuntu 24.04 WSL2).
 
 ## Scope and configuration
 
