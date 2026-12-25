@@ -13,6 +13,7 @@ retaining a Change record.
 
 ## Active
 
+- [Tool Yield and Cancellation](active/tool-yield-and-cancellation/design.md) — Draft for discussion: unified Tool waiting, targeted cancellation, background completion and bounded snapshots; not approved for implementation.
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Approved for Delivery: unified Light/Dark appearance with System / Light / Dark selection, retiring Classic/Botanical while retaining user-message bubbles; includes Chinese-friendly typography and a [static visual prototype](active/classic-theme-refresh/mockup.html). Implementation and validation are in progress.
 
 ## Archived
