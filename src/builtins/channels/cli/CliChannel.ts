@@ -463,6 +463,12 @@ export class CliChannel implements Channel {
         this.handleRunEnded(event.turnId);
         break;
 
+      case 'background_executions':
+        if (routing) break;
+        this.breakStream();
+        this.output.write(dim(`[at Turn end: ${event.count} background execution${event.count === 1 ? '' : 's'} still running]\n`));
+        break;
+
       case 'request_end':
         // CLI currently has no per-request queued presentation to clear.
         break;

@@ -2,37 +2,15 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CommandRunner } from './exec-types.js';
+import type { CommandRunOutcome, CommandRunner, RunCommandOptions } from './exec-types.js';
 
 import { createExecTool } from './exec-tool.js';
-import { processTool } from './process-tool.js';
-import { processRegistry } from './process-registry.js';
-import { runCommand } from './run-command.js';
+import { MAX_PROCESS_OUTPUT_BYTES, processRegistry } from './process-registry.js';
+import { compilePortableToolSchema } from '../../../../core/tools/portable-schema.js';
+import type { ToolSnapshotProvider } from '../../../../core/tools/types.js';
 import { TEST_TOOL_CONTEXT } from '../../../../core/tools/test-utils.js';
 
 const execTool = createExecTool(process.cwd());
-
-function extractRunId(content: string): string {
-  const match = content.match(/runId:\s*(\S+)/);
-  if (!match) {
-    throw new Error(`runId not found in content: ${content}`);
-  }
-
-  return match[1]!;
-}
-
-async function waitFor(predicate: () => Promise<boolean> | boolean, timeoutMs = 1000): Promise<void> {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < timeoutMs) {
-    if (await predicate()) {
-      return;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-
-  throw new Error('Timed out waiting for condition');
-}
 
 afterEach(async () => {
   await processRegistry.shutdown();
@@ -41,31 +19,20 @@ afterEach(async () => {
 
 describe('execTool', () => {
   it('releases managed admission when process construction fails synchronously', async () => {
-    await expect(execTool.execute({ command: 'invalid\0command', background: true }, TEST_TOOL_CONTEXT))
-      .rejects.toThrow();
+    await expect(execTool.execute({ command: 'invalid\0command' }, TEST_TOOL_CONTEXT))
+      .resolves.toMatchObject({ outcome: 'failed', content: expect.stringContaining('Error executing command:') });
     await expect(processRegistry.cleanupSession(TEST_TOOL_CONTEXT.sessionId)).resolves.toBeUndefined();
   });
 
-  it('cancels deferred sandbox startup if foreground ownership registration fails', async () => {
-    let canceled = false;
-    let started = false;
-    const terminate = vi.fn(async () => { canceled = true; });
-    const runner: CommandRunner = () => {
-      queueMicrotask(() => { if (!canceled) started = true; });
-      return {
-        started: new Promise<number>(() => {}),
-        completion: Promise.resolve({ mode: 'foreground', status: 'aborted', output: '' }),
-        control: { sandboxed: true, get released() { return canceled; }, terminate },
-      };
-    };
+  it('does not start the runner if managed ownership cannot be registered', async () => {
+    const runner = vi.fn<CommandRunner>();
     const registration = vi.spyOn(processRegistry, 'create').mockImplementation(() => {
       throw new Error('registration failed');
     });
     try {
       await expect(createExecTool(process.cwd(), runner).execute({ command: 'x' }, TEST_TOOL_CONTEXT))
         .rejects.toThrow('registration failed');
-      expect(terminate).toHaveBeenCalledWith('abort');
-      expect(started).toBe(false);
+      expect(runner).not.toHaveBeenCalled();
     } finally {
       registration.mockRestore();
     }
@@ -106,10 +73,11 @@ describe('execTool', () => {
     const runner: CommandRunner = (options) => {
       requested = options.sessionFilesSessionId;
       options.onSessionFilesWithheld?.('the Session files directory is absent');
+      options.onStdout?.({ stream: 'stdout', text: 'ok', timestamp: 1 });
       return {
         started: Promise.resolve(1),
-        completion: Promise.resolve({ mode: 'foreground', status: 'completed', output: 'ok', exitCode: 0 }),
-        control: { sandboxed: false, released: true, terminate: async () => {} },
+        completion: Promise.resolve({ status: 'completed', exitCode: 0 }),
+        control: { released: true, terminate: async () => {} },
       };
     };
 
@@ -125,8 +93,8 @@ describe('execTool', () => {
       requested = options.sessionFilesSessionId;
       return {
         started: Promise.resolve(1),
-        completion: Promise.resolve({ mode: 'foreground', status: 'completed', output: 'ok', exitCode: 0 }),
-        control: { sandboxed: false, released: true, terminate: async () => {} },
+        completion: Promise.resolve({ status: 'completed', exitCode: 0 }),
+        control: { released: true, terminate: async () => {} },
       };
     };
 
@@ -149,13 +117,22 @@ describe('execTool', () => {
     expect(result.content).toContain('Process exited with code 1');
   });
 
-  it('returns timeout errors', async () => {
-    const result = await execTool.execute({
-      command: 'node -e "setTimeout(() => console.log(\'late\'), 2000)"',
-      timeout: 1,
-    }, TEST_TOOL_CONTEXT);
-    expect(result.outcome).toBe('failed');
-    expect(result.content).toContain('Process timed out after 1 seconds');
+  it.each([
+    { command: ' ', cwd: '.' },
+    { command: 'test', timeout: 1 },
+    { command: 'test', yieldMs: 1 },
+    { command: 'test', background: true },
+    { command: 'test', env: { VALUE: 1 } },
+  ])('rejects invalid business input before authorization or spawn: %j', async input => {
+    const runner = vi.fn<CommandRunner>();
+    const authorize = vi.fn();
+    const tool = createExecTool(process.cwd(), runner);
+    expect(compilePortableToolSchema(tool.inputSchema).validate(input).valid).toBe(false);
+    await expect(tool.execute(input, { ...TEST_TOOL_CONTEXT, authorize })).resolves.toMatchObject({
+      outcome: 'failed', content: expect.stringContaining('Invalid input'),
+    });
+    expect(authorize).not.toHaveBeenCalled();
+    expect(runner).not.toHaveBeenCalled();
   });
 
   it('runs in a custom cwd', async () => {
@@ -185,44 +162,35 @@ describe('execTool', () => {
     expect(result.content).toContain('err');
   });
 
-  it('returns a runId when background=true', async () => {
-    const runner: CommandRunner = vi.fn(runCommand);
-    const result = await createExecTool(process.cwd(), runner).execute({
-      command: 'node -e "setTimeout(() => console.log(\'done\'), 150)"',
-      background: true,
-    }, TEST_TOOL_CONTEXT);
+  it('uses the same bounded combined output for live snapshots and final results', async () => {
+    let finish!: (result: CommandRunOutcome) => void;
+    let snapshot: ToolSnapshotProvider | undefined;
+    let command: RunCommandOptions | undefined;
+    const authorize = vi.fn();
+    const runner: CommandRunner = options => {
+      command = options;
+      return {
+        started: Promise.resolve(1),
+        completion: new Promise(resolve => { finish = resolve; }),
+        control: { released: true, terminate: async () => {} },
+      };
+    };
+    const running = createExecTool(process.cwd(), runner).execute({
+      command: '  test  ', cwd: '.', env: { VALUE: 'x' },
+    }, { ...TEST_TOOL_CONTEXT, authorize, registerSnapshot: provider => { snapshot = provider; } });
 
-    expect(result.outcome).toBe('success');
-    expect(runner).toHaveBeenCalledWith(expect.objectContaining({ turnId: TEST_TOOL_CONTEXT.turnId }));
-    const runId = extractRunId(result.content);
-    const status = await processTool.execute({ action: 'status', runId }, TEST_TOOL_CONTEXT);
-    expect(status.content).toContain(`runId: ${runId}`);
-  });
-
-  it('yields long-running commands into process management', async () => {
-    const result = await execTool.execute({
-      command: 'node -e "setTimeout(() => console.log(\'yielded\'), 150)"',
-      yieldMs: 25,
-    }, TEST_TOOL_CONTEXT);
-
-    const runId = extractRunId(result.content);
-    await waitFor(async () => {
-      const status = await processTool.execute({ action: 'status', runId }, TEST_TOOL_CONTEXT);
-      return status.content.includes(`runId: ${runId}`);
-    });
-  });
-
-  it('does not leak short yield commands into process.list', async () => {
-    const result = await execTool.execute({
-      command: 'node -e "console.log(\'fast\')"',
-      // 给 Node 冷启动留足窗口（Windows 上 node -e 启动常 >100ms），
-      // 否则进程会被错误判定为长运行并进入 process management，导致断言失败。
-      yieldMs: 5000,
-    }, TEST_TOOL_CONTEXT);
-
-    expect(result.content).toContain('fast');
-
-    const list = await processTool.execute({ action: 'list' }, TEST_TOOL_CONTEXT);
-    expect(list.content).toBe('No background processes.');
+    await Promise.resolve();
+    expect(command?.turnId).toBe(TEST_TOOL_CONTEXT.turnId);
+    expect(authorize).toHaveBeenCalledExactlyOnceWith({ operations: [
+      { action: 'exec', command: 'test', cwd: process.cwd(), env: { VALUE: 'x' } },
+    ] });
+    expect(snapshot?.()).toBeUndefined();
+    command?.onStdout?.({ stream: 'stdout', text: 'a'.repeat(MAX_PROCESS_OUTPUT_BYTES), timestamp: 2 });
+    command?.onStderr?.({ stream: 'stderr', text: 'last stderr', timestamp: 1 });
+    const captured = snapshot?.();
+    expect(captured).toMatch(/^\[Earlier process output truncated\][\s\S]*last stderr$/);
+    expect(Buffer.byteLength(captured ?? '', 'utf8')).toBe(MAX_PROCESS_OUTPUT_BYTES);
+    finish({ status: 'completed', exitCode: 0 });
+    await expect(running).resolves.toEqual({ outcome: 'success', content: captured });
   });
 });

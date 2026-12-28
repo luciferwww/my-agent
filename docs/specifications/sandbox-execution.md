@@ -388,11 +388,12 @@ publication. Tool registration stays synchronous.
 A private control exists before asynchronous native launch. SDK spawn establishes
 the sandbox root; the actual Shell-start confirmation establishes command
 readiness. A canceled pending spawn is retained until rejection or termination
-of its late returned handle. Do not publish a successful background ID after Abort.
+of its late returned handle. Do not report a canceled startup as a successful command.
 
-The existing ProcessRegistry owns managed controls and private foreground-sandbox
-controls. Foreground entries are invisible and do not count against managed
-capacity/history. Terminal status alone does not release control ownership.
+Both Sandbox and host-direct `exec` use managed records registered before
+startup. The ProcessRegistry owns controls and captured output independently
+of the Host's Tool execution records. Terminal status alone does not release
+control ownership.
 Pending managed cleanup keeps its resource reservation and cannot be evicted.
 Session and Host cleanup visit unreleased controls even after terminal settlement.
 Failure remains visible and prevents claiming cleanup/lock release succeeded.
@@ -402,11 +403,10 @@ initial Shell-start frame before command publication. The frame's PID is private
 namespace data; the managed host PID is the SDK's positive root ID. Termination
 uses the retained SDK handle and never signals a namespace PID on the host.
 
-Pure host-direct foreground behavior and normal Tool/Process presentation remain
-unchanged. Immediate-background startup now retains Parent Abort until handoff;
-yield retains it until promotion. Parent Abort cannot terminate a handed-off
-process. Root completion removes descendants; no detached descendant lifetime
-outside its managed root is promised.
+Yield releases only the initiating Turn's wait. It does not hand off the OS
+process or disconnect cancellation from the initiating active Turn. Sandbox
+root cleanup removes descendants; no detached descendant lifetime outside its
+managed root is promised.
 
 ## Trusted bootstrap and environment
 
@@ -479,12 +479,12 @@ diagnostic including original Shell code. The adapter returns existing failed
 outcome with available partial output, never success plus a warning. This differs
 from the existing managed-output history truncation marker.
 
-Use a single adapter command deadline with existing foreground default and
-explicit/no-timeout managed rules; do not let SDK and adapter independently
-settle results. Deadline/Abort/manual kill use the retained SDK control; native
-wait, stream closure and owned-root cleanup precede confirmed release. The
-shared temporary directory is not removed. The
-Framework keeps its existing outer deadlines and terminal precedence.
+The Framework owns the total execution deadline and cancellation grace. The
+adapter has no command-local deadline. Its cancellation uses the retained SDK
+control; native exit must be confirmed before reporting canceled completion.
+Native wait, stream closure and owned-root cleanup precede confirmed resource
+release. A Host `outcome_unknown` does not establish exit or release. The
+shared temporary directory is not removed.
 
 Cleanup failure retains its owner and diagnostic. Retry only supported control
 operations through existing bounded lifecycle hooks, not indefinite background
@@ -504,8 +504,8 @@ treated as policy-denied entries.
 
 Required focused checks cover configuration/preservation, SDK startup failure
 without publication, caller-hook separation, startup frames, precise drain
-threshold/failure, original output/cwd, pending-start Abort, handoff, terminal and
-foreground retained cleanup, Session/shutdown and installed bootstrap/native
+threshold/failure, original output/cwd, pending-start Abort, live snapshots,
+confirmed exit and retained cleanup, Session/shutdown and installed bootstrap/native
 assets. Real Windows tests verify allowed/denied content, metadata, aliases,
 network denial, the private root and its cleanup, the shared temporary directory
 surviving a command, being readable by a later host tool and being owner-only,

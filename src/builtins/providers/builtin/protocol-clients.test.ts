@@ -7,6 +7,7 @@ import {
   type ProviderReplayState,
   projectContentForPresentation,
 } from '../../../core/model-invocation/index.js';
+import { projectModelToolSchema } from '../../../core/tools/model-tool-input.js';
 import { AnthropicMessagesClient } from './AnthropicMessagesClient.js';
 import { OpenAIChatCompletionsClient } from './OpenAIChatCompletionsClient.js';
 import { OpenAIResponsesClient } from './OpenAIResponsesClient.js';
@@ -41,6 +42,26 @@ describe('Built-in Protocol Clients', () => {
     { Client: OpenAIResponsesClient, terminal: responsesTerminal, path: '/responses' },
     { Client: OpenAIChatCompletionsClient, terminal: chatTerminal, path: '/chat/completions' },
   ])('$path endpoint and session headers', ({ Client, terminal, path }) => {
+    it('sends the projected Tool envelope unchanged', async () => {
+      const schema = projectModelToolSchema({
+        type: 'object',
+        properties: { query: { type: 'string' } },
+        required: ['query'],
+        additionalProperties: false,
+      });
+      const fetchImpl = vi.fn<typeof fetch>(async () => terminal());
+      const client = new Client({ baseURL: 'https://example.test', fetch: fetchImpl });
+      await client.chat({ ...request, tools: [{ name: 'lookup', description: 'Lookup', inputSchema: schema }] });
+
+      const body = JSON.parse(String(fetchImpl.mock.calls[0]?.[1]?.body));
+      const wireSchema = path === '/messages'
+        ? body.tools[0].input_schema
+        : path === '/responses'
+          ? body.tools[0].parameters
+          : body.tools[0].function.parameters;
+      expect(wireSchema).toEqual(schema);
+    });
+
     it('preserves supplied session IDs across collected and streaming calls', async () => {
       const fetchImpl = vi.fn<typeof fetch>(async () => terminal());
       const client = new Client({

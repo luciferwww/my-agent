@@ -3,6 +3,7 @@ import type { ChannelContribution, ChannelProjection } from '../channel/index.js
 import type {
   ApplicationToolPolicy,
   Tool,
+  ToolCapabilities,
   ToolDefinition,
 } from '../tools/types.js';
 import type { CompiledToolInputValidator } from '../tools/portable-schema.js';
@@ -39,6 +40,7 @@ export interface ResolvedTool {
   readonly unitId: string;
   readonly definition: ToolDefinition;
   readonly validator: CompiledToolInputValidator;
+  readonly capabilities?: ToolCapabilities;
   readonly execute: Tool['execute'];
 }
 

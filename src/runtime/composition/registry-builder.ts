@@ -17,7 +17,9 @@ import type {
 } from '../../core/registry/index.js';
 import type { HookName } from '../../core/runner/hooks/types.js';
 import { compilePortableToolSchema } from '../../core/tools/portable-schema.js';
-import type { ApplicationToolPolicy, Tool, ToolDefinition } from '../../core/tools/types.js';
+import { projectModelToolSchema } from '../../core/tools/model-tool-input.js';
+import { TOOL_CTL_DESCRIPTION, TOOL_CTL_INPUT_SCHEMA, TOOL_CTL_NAME } from '../../core/tools/tool-control.js';
+import type { ApplicationToolPolicy, Tool, ToolCapabilities, ToolDefinition } from '../../core/tools/types.js';
 
 const CONTRIBUTION_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -100,6 +102,7 @@ export function resolveStagedRegistryCandidate(
 
 export function finalizeRegistrySnapshot(params: {
   readonly defaultModel?: ModelReference;
+  readonly toolControl?: Tool['execute'];
   readonly candidate: RegistryCandidate;
   readonly acceptedUnits: readonly StagedRegistryUnit[];
   readonly channelBindings: readonly ChannelRuntimeBinding[];
@@ -115,15 +118,25 @@ export function finalizeRegistrySnapshot(params: {
     providers.push(...staged.providers);
     for (const tool of staged.tools) {
       const validator = compilePortableToolSchema(tool.inputSchema);
+      const capabilities = freezeToolCapabilities(tool.capabilities);
+      const guidance = [
+        capabilities?.yield === true
+          ? 'An accepted call returns an executionId. In Root Turns, control.yieldAfterMs (0-3600000 ms, default 300000) sets the initial wait; execution may continue across Turns and produces one Host completion on termination. In a delegated Child Session, the call waits for completion.'
+          : undefined,
+        capabilities?.snapshot
+          ? `When available, tool_ctl snapshot can read: ${capabilities.snapshot.represents}`
+          : undefined,
+      ].filter((value): value is string => value !== undefined);
       const definition: ToolDefinition = Object.freeze({
         name: tool.name,
-        description: tool.description,
-        inputSchema: validator.schema,
+        description: [tool.description, ...guidance].join('\n'),
+        inputSchema: projectModelToolSchema(validator.schema, capabilities),
       });
       resolvedTools.push(Object.freeze({
         unitId: staged.unit.id,
         definition,
         validator,
+        ...(capabilities === undefined ? {} : { capabilities }),
         execute: tool.execute,
       }));
     }
@@ -136,6 +149,20 @@ export function finalizeRegistrySnapshot(params: {
         handler: contribution.handler,
       }) as HookBinding);
     }
+  }
+
+  if (params.toolControl) {
+    const validator = compilePortableToolSchema(TOOL_CTL_INPUT_SCHEMA);
+    resolvedTools.push(Object.freeze({
+      unitId: 'host:tool_ctl',
+      definition: Object.freeze({
+        name: TOOL_CTL_NAME,
+        description: TOOL_CTL_DESCRIPTION,
+        inputSchema: projectModelToolSchema(validator.schema),
+      }),
+      validator,
+      execute: params.toolControl,
+    }));
   }
 
   if (!Number.isSafeInteger(params.generation) || params.generation < 1) {
@@ -263,13 +290,38 @@ function normalizeProvider(provider: ProviderProjectionEntry): ProviderProjectio
 
 function assertTool(tool: Tool): void {
   assertIdentity(tool.name, 'Tool');
+  if (tool.name === TOOL_CTL_NAME) {
+    throw new RegistryBuildError(`Tool name "${TOOL_CTL_NAME}" is reserved for the Host.`);
+  }
   if (typeof tool.description !== 'string' || tool.description.trim() === '') {
     throw new RegistryBuildError(`Tool "${tool.name}" must have a non-empty description.`);
   }
   if (typeof tool.execute !== 'function') {
     throw new RegistryBuildError(`Tool "${tool.name}" must provide execute().`);
   }
+  freezeToolCapabilities(tool.capabilities);
   compilePortableToolSchema(tool.inputSchema);
+}
+
+function freezeToolCapabilities(capabilities: ToolCapabilities | undefined): ToolCapabilities | undefined {
+  if (capabilities === undefined) return undefined;
+  if (capabilities === null || typeof capabilities !== 'object' || Array.isArray(capabilities)
+    || Object.keys(capabilities).some((key) => key !== 'yield' && key !== 'snapshot')
+    || (capabilities.yield !== undefined && typeof capabilities.yield !== 'boolean')) {
+    throw new RegistryBuildError('Tool capabilities must contain only valid yield and snapshot declarations.');
+  }
+  const snapshot = capabilities.snapshot;
+  if (snapshot !== undefined && (
+    snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)
+    || Object.keys(snapshot).some((key) => key !== 'represents')
+    || typeof snapshot.represents !== 'string' || snapshot.represents.trim() === ''
+  )) {
+    throw new RegistryBuildError('Tool snapshot must declare a non-empty represents sentence.');
+  }
+  return Object.freeze({
+    ...(capabilities.yield === undefined ? {} : { yield: capabilities.yield }),
+    ...(snapshot === undefined ? {} : { snapshot: Object.freeze({ represents: snapshot.represents }) }),
+  });
 }
 
 function assertHook(contribution: HookContribution): void {

@@ -13,7 +13,7 @@ export const TEST_TOOL_CONTEXT: ToolExecutionContext = {
   turnId: 'test-turn',
   callId: 'test-tool-use',
   executionId: 'test-execution',
-  reportActivity: () => {},
+  registerSnapshot: () => {},
   signal: new AbortController().signal,
   authorize: async () => {},
 };

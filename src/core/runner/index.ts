@@ -19,6 +19,7 @@ export type {
   AgentEvent,
   AttachmentSummary,
   SteeringMessage,
+  SessionInput,
   SteeringMessageSource,
   ToolResult,
 } from './types.js';
@@ -44,6 +45,7 @@ export type {
 } from './async-tools/index.js';
 export {
   DefaultAsyncToolExecutionFramework,
+  SessionExecutions,
   ToolExecutionRuntimeState,
   ToolExecutionUnavailableError,
   processToolExecutionRuntimeState,

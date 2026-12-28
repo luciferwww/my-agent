@@ -14,6 +14,8 @@ import type { ApplicationToolPolicy, ToolResult } from '../tools/types.js';
 import type { ReviewerUsage, ToolAuthorizationPort } from '../tools/authorization.js';
 import type { CompactionConfig } from './compaction-config.js';
 import type { ContentBlock } from '../session/types.js';
+import type { ExecutionGenerationLease } from './async-tools/contracts.js';
+import type { HostTaskCompletion } from '../tools/execution.js';
 
 export type { ToolResult };
 
@@ -25,8 +27,14 @@ export interface SteeringMessage extends Omit<ChatMessage, 'content'> {
   readonly reasoning?: ReasoningPreference;
 }
 
+export type SessionInput = SteeringMessage | {
+  readonly kind: 'hostCompletion';
+  readonly completion: HostTaskCompletion;
+};
+
 export interface SteeringMessageSource {
-  claimReady(): SteeringMessage[];
+  readonly includesHostCompletions?: boolean;
+  claimReady(): SessionInput[];
   waitUntilPotentiallyReady(signal: AbortSignal): Promise<void>;
 }
 export type SteeringMessagePreparer = (
@@ -54,18 +62,18 @@ export interface AgentRunnerConfig {
   sessionManager: import('../session/SessionManager.js').SessionManager;
   /** Runtime-wide Tool execution slots and quarantine ownership. */
   toolExecutionRuntimeState?: import('./async-tools/index.js').ToolExecutionRuntimeState;
+  /** Shared Session-owned Tool execution records. */
+  sessionExecutions?: import('./async-tools/index.js').SessionExecutions;
   /** Runtime event callback. */
   onEvent?: (event: AgentEvent) => void;
 }
 
 /** Parameters for one run. */
-export interface RunParams {
+interface RunParamsBase {
   /** Session key */
   sessionId: string;
   /** Subagent nesting depth; root Turns default to zero. */
   subagentDepth?: number;
-  /** User text or multimodal content blocks. */
-  message: string | ContentBlock[];
   /** Model-only input built by the caller; defaults to message and is not persisted. */
   userPrompt?: string | ContentBlock[];
   /** Model, invocation port, facts, and limits fixed for this Turn. */
@@ -80,6 +88,8 @@ export interface RunParams {
   turnId: string;
   /** Root request identity shared by every node in the execution tree. */
   requestId?: string;
+  /** Retains the admitting Runtime generation for an execution. */
+  retainExecutionGeneration?: () => ExecutionGenerationLease;
   /** Tool and Hook projections plus Application policy fixed for this Turn. */
   toolProjection: ToolProjection;
   hookProjection: HookProjection;
@@ -113,6 +123,11 @@ export interface RunParams {
    */
   signal?: AbortSignal;
 }
+
+export type RunParams = RunParamsBase & (
+  | { message: string | ContentBlock[]; hostCompletion?: never }
+  | { message?: never; hostCompletion: HostTaskCompletion }
+);
 
 /** Result of one run. */
 export interface RunResult {
@@ -244,6 +259,14 @@ export type AgentEvent =
     }
   | { type: 'llm_call'; sessionId: string; turnId: string; messageId?: string; round: number }
     | { type: 'run_end'; sessionId: string; turnId: string; requestId: string; result: RunResult }
+  /** Live Root Turn-end observation, not a persisted completion or resume hint. */
+  | {
+      type: 'background_executions';
+      sessionId: string;
+      turnId: string;
+      requestId: string;
+      count: number;
+    }
   | {
       type: 'error';
       sessionId: string;

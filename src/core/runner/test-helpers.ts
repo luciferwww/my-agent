@@ -37,7 +37,9 @@ const denyAllTools: ApplicationToolPolicy = Object.freeze({
  * 提供合理的默认值，避免每个测试都要写 sessionId/model/systemPrompt/turnId 全套字段。
  * turnId 自动生成 UUID（每次调用唯一），需要稳定值时通过 overrides 覆盖。
  */
-export function makeRunParams(overrides: Partial<RunParams> = {}): RunParams {
+export function makeRunParams(
+  overrides: Partial<Extract<RunParams, { message: unknown }>> = {},
+): RunParams {
   return {
     sessionId: 'main',
     message: '',

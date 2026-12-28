@@ -54,6 +54,34 @@ function fixture(
 }
 
 describe('bound Smart Reviewer', () => {
+  it('starts without Host-origin user authority and adopts only actual user steering', async () => {
+    const f = fixture();
+    const user = createRootUserAuthorization();
+    const mode = { sessionId: 'root', mode: 'smart' as const, changedAt: 0 };
+    const evaluator = createToolAuthorizationEvaluator({
+      model: f.model, agentHome: process.cwd(), sandboxEnabled: true, resourceConstraints: {},
+      policy: createApplicationToolPolicy({ deny: [] }), currentTask: '', child: false,
+      getMode: () => mode, getUserAuthorization: user.get,
+      sessionManager: { getMessages: () => [], getAsyncToolRecords: () => [] },
+    });
+    const call = {
+      ...f.call,
+      operations: [{ action: 'webfetch' as const, url: 'https://example.test/data' }],
+    };
+    const before = await evaluator.evaluate(call, new AbortController().signal);
+    expect(before).toMatchObject({ kind: 'not_allowed' });
+    expect(f.chat).not.toHaveBeenCalled();
+    user.append('Check the result');
+    expect(before.isCurrent()).toBe(false);
+    const after = await evaluator.evaluate(call, new AbortController().signal);
+    expect(after).toMatchObject({ kind: 'allow', authorization: { source: 'smart_reviewer' } });
+    const context = JSON.parse(String(f.chat.mock.calls[0]![0].messages[0]!.content));
+    expect(context.userAuthorization).toEqual({ origin: 'user', request: 'Check the result', steering: [] });
+    user.append('Also check the logs');
+    expect(after.isCurrent()).toBe(false);
+    expect(user.get()).toEqual({ request: 'Check the result', steering: ['Also check the logs'] });
+  });
+
   it('reviews a mixed group once and never releases it using a matching Exec subset', async () => {
     const f = fixture();
     const call = execCall({

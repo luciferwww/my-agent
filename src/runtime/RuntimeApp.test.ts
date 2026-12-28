@@ -22,10 +22,12 @@ import type {
   AgentEvent,
   SteeringMessage,
 } from '../core/runner/index.js';
+import { AgentRunner, DefaultAsyncToolExecutionFramework, SessionExecutions } from '../core/runner/index.js';
 import type { RunParams, RunResult } from '../core/runner/types.js';
-import type { Tool } from '../core/tools/types.js';
+import type { Tool, ToolExecutionOutput } from '../core/tools/types.js';
 import type { RuntimeContributionUnit } from '../core/registry/index.js';
 import { createLoadedRuntimeUnit, type LoadedRuntimeUnit } from './composition/runtime-unit.js';
+import { ModelResolver } from '../core/model-resolution/index.js';
 import type {
   ModelReference,
   ProviderProjectionEntry,
@@ -330,7 +332,7 @@ describe('RuntimeApp', () => {
       const build = vi.fn((_params: SystemPromptBuildParams) => 'SYSTEM_PROMPT');
       const setup = createTestDependencies({
         getBuiltinContributionUnits: () => [createEnvironmentContribution({
-          agentHome, webFetchEnabled: false, processEnabled: false, execEnabled: true,
+          agentHome, webFetchEnabled: false, execEnabled: true,
         })],
         createSystemPromptBuilder: () => Object.assign(new SystemPromptBuilder(), { build }),
       });
@@ -408,7 +410,7 @@ describe('RuntimeApp', () => {
               callId: randomUUID(),
               executionId: randomUUID(),
               signal: params.signal,
-              reportActivity: () => {},
+              registerSnapshot: () => {},
               authorize: async () => {},
             });
             readOutcome = result.outcome;
@@ -426,7 +428,6 @@ describe('RuntimeApp', () => {
           agentHome: options.agentHome,
           webFetchEnabled: false,
           execEnabled: false,
-          processEnabled: false,
           sandbox: options.sandbox,
           resolveFilesystemPlan: options.resolveFilesystemPlan,
         })],
@@ -488,7 +489,7 @@ describe('RuntimeApp', () => {
               callId: randomUUID(),
               executionId: randomUUID(),
               signal: new AbortController().signal,
-              reportActivity: () => {},
+              registerSnapshot: () => {},
               authorize: async () => {},
             });
             if (result.outcome !== 'success') throw new Error(result.content);
@@ -507,7 +508,6 @@ describe('RuntimeApp', () => {
           agentHome: options.agentHome,
           webFetchEnabled: false,
           execEnabled: true,
-          processEnabled: false,
           commandRunner: options.commandRunner,
           sandbox: options.sandbox,
           resolveFilesystemPlan: options.resolveFilesystemPlan,
@@ -582,7 +582,7 @@ describe('RuntimeApp', () => {
           agentHome: home, sandbox, commandRunner, resolveFilesystemPlan,
         }) => [createEnvironmentContribution({
           agentHome: home, sandbox, commandRunner, resolveFilesystemPlan,
-          webFetchEnabled: false, processEnabled: false, execEnabled: true,
+          webFetchEnabled: false, execEnabled: true,
         })],
       });
       const createSessionManager = dependencies.createSessionManager!;
@@ -1175,14 +1175,14 @@ describe('RuntimeApp', () => {
               if (!next) throw new Error('No native Sandbox command was queued for this Turn.');
               const exec = params.toolProjection.resolve('exec');
               if (!exec) throw new Error('Exec Tool was not registered for this Turn.');
-              const result = await exec.execute({ command: next.command, cwd: workspace, timeout: 15 }, {
+              const result = await exec.execute({ command: next.command, cwd: workspace }, {
                 sessionId: params.sessionId,
                 subagentDepth: params.subagentDepth ?? 0,
                 turnId: params.turnId,
                 callId: randomUUID(),
                 executionId: randomUUID(),
                 signal: params.signal ?? new AbortController().signal,
-                reportActivity: () => {},
+                registerSnapshot: () => {},
                 authorize: async () => {},
               });
               sandboxResults.push({ label: next.label, outcome: result.outcome, content: result.content });
@@ -1200,7 +1200,6 @@ describe('RuntimeApp', () => {
             agentHome: options.agentHome,
             webFetchEnabled: false,
             execEnabled: true,
-            processEnabled: false,
             commandRunner: options.commandRunner,
             sandbox: options.sandbox,
             resolveFilesystemPlan: options.resolveFilesystemPlan,
@@ -1345,7 +1344,7 @@ describe('RuntimeApp', () => {
         const input = { path, content: 'fixture' };
         await sessions.appendToolExecutionAccepted(sessionId, call);
         const result = await tool.execute(input, {
-          ...call, sessionId, subagentDepth: depth, signal, reportActivity: () => {},
+          ...call, sessionId, subagentDepth: depth, signal, registerSnapshot: () => {},
           authorize: request => toolAuthorization.authorize({
             ...call, sessionId, unitId: 'builtin-environment', input,
           }, request, signal),
@@ -1372,7 +1371,7 @@ describe('RuntimeApp', () => {
           write(rootPath),
           task.execute(input, {
             sessionId, turnId, callId, executionId: randomUUID(), subagentDepth: depth,
-            signal, reportActivity: () => {}, authorize: async () => {},
+            signal, registerSnapshot: () => {}, authorize: async () => {},
           }),
         ]);
         expect(result.outcome, result.content).toBe('success');
@@ -1393,7 +1392,7 @@ describe('RuntimeApp', () => {
           createSessionManager: () => sessions,
           createAgentRunner: () => ({ run }) as never,
           getBuiltinContributionUnits: options => [createEnvironmentContribution({
-            ...options, webFetchEnabled: false, execEnabled: false, processEnabled: false,
+            ...options, webFetchEnabled: false, execEnabled: false,
           })],
           createSandboxCommandRunner: async () => () => {
             throw new Error('Sandbox command was not expected in this test.');
@@ -1872,7 +1871,7 @@ describe('RuntimeApp', () => {
           turnId: params.turnId,
           callId: 'task-use-1',
           executionId: 'task-execution-1',
-          reportActivity: () => {},
+          registerSnapshot: () => {},
           subagentDepth: 0,
           signal: params.signal,
           authorize: async () => {},
@@ -2069,7 +2068,7 @@ describe('RuntimeApp', () => {
           });
           const result = await task.execute(input, {
             sessionId, turnId, callId, executionId: randomUUID(), subagentDepth: 0,
-            signal, reportActivity: () => {}, authorize: async () => {},
+            signal, registerSnapshot: () => {}, authorize: async () => {},
           });
           expect(result.outcome, result.content).toBe('success');
           text = result.content;
@@ -2091,7 +2090,7 @@ describe('RuntimeApp', () => {
           createSessionManager: () => sessions,
           createAgentRunner: () => ({ run }) as never,
           getBuiltinContributionUnits: options => [createEnvironmentContribution({
-            ...options, webFetchEnabled: false, execEnabled: false, processEnabled: false,
+            ...options, webFetchEnabled: false, execEnabled: false,
           })],
         }),
       });
@@ -2126,7 +2125,7 @@ describe('RuntimeApp', () => {
       if (!loader || !params.signal) throw new Error('Missing Skill Tool wiring.');
       const context = {
         sessionId: params.sessionId, turnId: params.turnId, callId: 'load-skill',
-        executionId: 'execution', reportActivity: () => {},
+        executionId: 'execution', registerSnapshot: () => {},
         subagentDepth: params.subagentDepth ?? 0, signal: params.signal,
                                                   authorize: async () => {},
       };
@@ -2207,7 +2206,7 @@ describe('RuntimeApp', () => {
           subagent_type: 'reviewer', description: 'review', prompt: 'Review without Skills.',
         }, {
           sessionId: params.sessionId, turnId: params.turnId, callId: 'delegate',
-          executionId: 'execution', reportActivity: () => {},
+          executionId: 'execution', registerSnapshot: () => {},
           subagentDepth: 0, signal: params.signal,
                             authorize: async () => {},
         })).toMatchObject({ outcome: 'success' });
@@ -2266,7 +2265,7 @@ describe('RuntimeApp', () => {
       expect(params.toolPolicy.isDenied('task')).toBe(false);
       return task.execute({ subagent_type: id, description: prompt, prompt }, {
         sessionId: params.sessionId, turnId: params.turnId, callId: `task-${prompt}`,
-        executionId: `execution-${prompt}`, reportActivity: () => {},
+        executionId: `execution-${prompt}`, registerSnapshot: () => {},
         subagentDepth: params.subagentDepth ?? 0, signal: params.signal,
                                                   authorize: async () => {},
       });
@@ -2275,13 +2274,17 @@ describe('RuntimeApp', () => {
       const policy = params.toolPolicy;
       if ((params.subagentDepth ?? 0) === 0) {
         roots++;
+        const scheduler = queueMessagesForTest(app, params.sessionId, ['steering-probe']);
+        const claimed = params.steeringSource?.claimReady() ?? [];
+        expect(claimed).toHaveLength(roots === 2 ? 1 : 0);
+        scheduler.dropPending(params.sessionId);
         if (roots === 1) {
           expect(params.maxLlmCalls).toBe(7);
-          expect(params.steeringSource).toBeUndefined();
+          expect(params.steeringSource?.includesHostCompletions).toBe(true);
           entered.resolve();
           await proceed.promise;
           expect(params.maxLlmCalls).toBe(7);
-          expect(params.steeringSource).toBeUndefined();
+          expect(params.steeringSource?.includesHostCompletions).toBe(true);
           expect(policy.isDenied('write_file')).toBe(true);
           expect(policy.isDenied('edit_file')).toBe(false);
           expect(params.systemPrompt).toContain('- reviewer:');
@@ -2294,7 +2297,7 @@ describe('RuntimeApp', () => {
           });
         } else {
           expect(params.maxLlmCalls).toBe(roots === 2 ? 2 : 4);
-          expect(params.steeringSource !== undefined).toBe(roots === 2);
+          expect(params.steeringSource?.includesHostCompletions).toBe(true);
           expect(policy.isDenied('task')).toBe(roots === 3);
           expect(policy.isDenied('write_file')).toBe(false);
           expect(policy.isDenied('edit_file')).toBe(true);
@@ -2384,6 +2387,7 @@ describe('RuntimeApp', () => {
         rootEntered.resolve();
         await continueRoot.promise;
       }
+      if (params.message === undefined) throw new Error('Expected a user or Child task message.');
       await sessions.appendMessage(params.sessionId, {
         turnId: params.turnId, role: 'user', messageId: randomUUID(), content: params.message,
       });
@@ -2403,7 +2407,7 @@ describe('RuntimeApp', () => {
           subagent_type: 'reviewer', description: 'nested task', prompt: 'continue',
         }, {
           sessionId: params.sessionId, turnId: params.turnId, callId,
-          executionId: `execution-${depth}`, reportActivity: () => {},
+          executionId: `execution-${depth}`, registerSnapshot: () => {},
           subagentDepth: depth, signal: params.signal,
                                 authorize: async () => {},
         });
@@ -2518,7 +2522,7 @@ describe('RuntimeApp', () => {
           }
           const output = await tool.execute(input, {
             sessionId: params.sessionId, turnId, callId, executionId: randomUUID(),
-            subagentDepth: depth, signal, reportActivity: () => {}, authorize: async () => {},
+            subagentDepth: depth, signal, registerSnapshot: () => {}, authorize: async () => {},
           });
           expect(output.outcome, output.content).toBe('success');
           return output.content;
@@ -2557,7 +2561,7 @@ describe('RuntimeApp', () => {
             agentHome: options.agentHome, sandbox: options.sandbox,
             commandRunner: options.commandRunner,
             resolveFilesystemPlan: options.resolveFilesystemPlan,
-            webFetchEnabled: false, processEnabled: false, execEnabled: true,
+            webFetchEnabled: false, execEnabled: true,
           })],
         }),
       });
@@ -2648,6 +2652,955 @@ describe('RuntimeApp', () => {
     }
   });
 
+  it('publishes tool_ctl and distinguishes automatic evaluation from a delivered human approval', async () => {
+    const sessions = new SessionManager(agentHome);
+    const evaluating = createDeferred<void>();
+    const finishEvaluation = createDeferred<void>();
+    const admitSecondList = createDeferred<void>();
+    const approvalRequests: ApprovalRequest[] = [];
+    const channel = createApprovalTestChannel('tool-control-approval', { approvalRequests, autoDecision: null });
+    const createEvaluator = smartApproval.createToolAuthorizationEvaluator;
+    const evaluatorSpy = vi.spyOn(smartApproval, 'createToolAuthorizationEvaluator').mockImplementation(options => {
+      const evaluator = createEvaluator(options);
+      return {
+        ...evaluator,
+        async evaluate(...args) {
+          evaluating.resolve();
+          await finishEvaluation.promise;
+          return evaluator.evaluate(...args);
+        },
+      };
+    });
+    let lists = 0;
+    const workUnit: RuntimeContributionUnit = {
+      id: 'builtin-test-tool-control-observation',
+      source: 'builtin',
+      register(api) {
+        api.registerTool({
+          name: 'requires_approval',
+          description: 'Waits for a human decision',
+          inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+          async execute(input, ctx) {
+            await ctx.authorize({ operations: [{ action: 'tool_call', input }] });
+            return { outcome: 'success', content: 'approved work' };
+          },
+        });
+        api.registerHook({
+          id: 'observe-approval',
+          hookName: 'before_tool_call',
+          async handler({ toolName }) {
+            if (toolName === 'tool_ctl') {
+              await (++lists === 1 ? evaluating.promise : admitSecondList.promise);
+            }
+            return { action: 'allow' };
+          },
+        });
+      },
+    };
+    const app = await RuntimeApp.create({
+      agentHome,
+      loadedUnits: [channel.unit],
+      applicationConfig: testApplicationConfig(),
+      dependencies: createTestDependencies({
+        createSessionManager: () => sessions,
+        getBuiltinContributionUnits: () => [workUnit],
+        createAgentRunner: config => {
+          const runner = new AgentRunner(config);
+          return {
+            run(params: RunParams) {
+              let round = 0;
+              return runner.run({
+                ...params,
+                resolvedModel: {
+                  ...params.resolvedModel,
+                  invocationPort: {
+                    async *chatStream() {
+                      yield { type: 'message_start' };
+                      if (++round === 1) {
+                        for (const [callId, name, input] of [
+                          ['work', 'requires_approval', {}],
+                          ['automatic', 'tool_ctl', { op: 'list' }],
+                          ['human', 'tool_ctl', { op: 'list' }],
+                        ] as const) {
+                          yield { type: 'tool_call', call: { callId, name, input: {
+                            state: 'ready', value: { input },
+                          } } };
+                        }
+                        yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+                        return;
+                      }
+                      yield { type: 'text_delta', text: 'done' };
+                      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+                    },
+                    async chat() { throw new Error('not used'); },
+                  },
+                },
+              });
+            },
+          } as never;
+        },
+      }),
+    });
+    const { sessionId } = await app.application.createSession();
+    const running = channel.dispatch({ sessionId, message: 'start work', clientId: 'client-1' });
+    try {
+      expect(app.application.getToolNames()).toContain('tool_ctl');
+      const terminalContent = (callId: string) => {
+        const lifecycle = sessions.getAsyncToolRecords(sessionId);
+        const accepted = lifecycle.filter(entry => entry.type === 'tool_execution_accepted')
+          .find(entry => entry.callId === callId);
+        const terminal = lifecycle.filter(entry => entry.type === 'tool_execution_terminal')
+          .find(entry => entry.executionId === accepted?.executionId);
+        return terminal ? JSON.parse(terminal.content) as unknown : undefined;
+      };
+      await vi.waitFor(() => expect(terminalContent('automatic')).toEqual({
+        executions: [{ executionId: expect.any(String), toolName: 'requires_approval', status: 'active' }],
+      }));
+      expect(approvalRequests).toHaveLength(0);
+      finishEvaluation.resolve();
+      await vi.waitFor(() => expect(approvalRequests).toHaveLength(1));
+      admitSecondList.resolve();
+      const [approval] = approvalRequests;
+      await vi.waitFor(() => expect(terminalContent('human')).toEqual({
+        executions: [{ executionId: approval.executionId, toolName: 'requires_approval', status: 'waiting_approval' }],
+      }));
+      channel.respond({ id: approval.id, kind: 'approval', outcome: 'submitted', decision: 'allow' });
+      await running;
+      expect(sessions.getAsyncToolRecords(sessionId)).toContainEqual(expect.objectContaining({
+        type: 'tool_execution_terminal', executionId: approval.executionId, outcome: 'success',
+      }));
+    } finally {
+      evaluating.resolve();
+      finishEvaluation.resolve();
+      admitSecondList.resolve();
+      await app.close();
+      await running;
+      evaluatorSpy.mockRestore();
+    }
+  });
+
+  it('continues a chain of yielded Tools through idle Host Turns without user requests', async () => {
+    const firstWork = createDeferred<ToolExecutionOutput>();
+    const secondWork = createDeferred<ToolExecutionOutput>();
+    const finishFirstTerminalWrite = createDeferred<void>();
+    const firstContinuation = createDeferred<void>();
+    const secondContinuation = createDeferred<void>();
+    const requests: Parameters<ResolvedModel['invocationPort']['chatStream']>[0][] = [];
+    const events: RuntimeEvent[] = [];
+    const agentEvents: AgentEvent[] = [];
+    const sessions = new SessionManager(agentHome);
+    const evaluatorSpy = vi.spyOn(smartApproval, 'createToolAuthorizationEvaluator');
+    const hostTurns: Array<{ requestId: string | undefined; turnId: string }> = [];
+    const app = await RuntimeApp.create({
+      agentHome,
+      applicationConfig: testApplicationConfig(),
+      onEvent: event => events.push(event),
+      onAgentEvent: event => { agentEvents.push(event); },
+      dependencies: createTestDependencies({
+        createSessionManager: () => sessions,
+        getBuiltinContributionUnits: () => [builtinUnit({
+          name: 'demo', description: 'Yieldable demo',
+          inputSchema: { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] },
+          capabilities: { yield: true },
+          execute: input => {
+            if (input.count === 1) return firstWork.promise;
+            if (input.count === 2) return secondWork.promise;
+            throw new Error('Unexpected Tool input.');
+          },
+        })],
+        createAgentRunner: config => {
+          const realRunner = new AgentRunner(config);
+          return {
+            async run(params: RunParams): Promise<RunResult> {
+              if (params.hostCompletion) {
+                hostTurns.push({ requestId: params.requestId, turnId: params.turnId });
+                const hostEvaluator = evaluatorSpy.mock.calls.at(-1)?.[0];
+                expect(hostEvaluator?.getUserAuthorization()).toBeUndefined();
+              }
+              let calls = 0;
+              const result = await realRunner.run({
+                ...params,
+                resolvedModel: {
+                  ...params.resolvedModel,
+                  invocationPort: {
+                    async *chatStream(request) {
+                      calls++;
+                      if (params.hostCompletion) requests.push(request);
+                      yield { type: 'message_start' };
+                      if (calls === 1 && (!params.hostCompletion
+                        || params.hostCompletion.content === 'first result')) {
+                        const count = params.hostCompletion ? 2 : 1;
+                        yield {
+                          type: 'tool_call',
+                          call: {
+                            callId: `call-${count}`, name: 'demo',
+                            input: { state: 'ready', value: { input: { count }, control: { yieldAfterMs: 0 } } },
+                          },
+                        };
+                        yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+                        return;
+                      }
+                      yield { type: 'text_delta', text: 'continued' };
+                      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+                    },
+                    async chat() { throw new Error('not used'); },
+                  },
+                },
+              });
+              if (params.hostCompletion?.content === 'first result') firstContinuation.resolve();
+              if (params.hostCompletion?.content === 'second result') secondContinuation.resolve();
+              return result;
+            },
+          } as never;
+        },
+      }),
+    });
+    try {
+      const { sessionId } = await app.application.createSession();
+      await runRootTurnForTest(app, { sessionId, turnId: 'initial-turn', message: 'start', promptMode: 'full' });
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isRunning(sessionId)).toBe(false));
+      const firstParent = sessions.getMessages(sessionId).at(-1)?.id;
+      const appendTerminal = sessions.appendToolExecutionTerminal.bind(sessions);
+      const terminalWrite = vi.spyOn(sessions, 'appendToolExecutionTerminal').mockImplementationOnce(async (...args) => {
+        await finishFirstTerminalWrite.promise;
+        return appendTerminal(...args);
+      });
+      firstWork.resolve({ outcome: 'success', content: 'first result' });
+      await vi.waitFor(() => expect(terminalWrite).toHaveBeenCalledOnce());
+      expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false);
+      await expect(app.application.deleteSession(sessionId)).rejects.toMatchObject({ code: 'SESSION_BUSY' });
+      finishFirstTerminalWrite.resolve();
+      await firstContinuation.promise;
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false));
+      const secondParent = sessions.getMessages(sessionId).at(-1)?.id;
+      secondWork.resolve({ outcome: 'success', content: 'second result' });
+      await secondContinuation.promise;
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false));
+      expect(sessions.getMessages(sessionId).filter(record => record.message.role === 'user'))
+        .toHaveLength(1);
+      const lifecycle = sessions.getAsyncToolRecords(sessionId);
+      const accepted = lifecycle.filter(record => record.type === 'tool_execution_accepted');
+      const completions = lifecycle.filter(record => record.type === 'host_task_completion');
+      expect(accepted).toHaveLength(2);
+      expect(completions).toEqual([
+        expect.objectContaining({
+          turnId: 'initial-turn', parentId: firstParent,
+          completion: expect.objectContaining({ executionId: accepted[0]?.executionId, content: 'first result' }),
+        }),
+        expect.objectContaining({
+          turnId: hostTurns[0]?.turnId, parentId: secondParent,
+          completion: expect.objectContaining({ executionId: accepted[1]?.executionId, content: 'second result' }),
+        }),
+      ]);
+      expect(requests[0]?.messages).toContainEqual(expect.objectContaining({
+        origin: 'host', content: expect.stringContaining('first result'),
+      }));
+      expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
+        origin: 'host', content: expect.stringContaining('second result'),
+      }));
+      expect(hostTurns).toHaveLength(2);
+      expect(agentEvents.filter(event => event.type === 'background_executions')).toEqual([
+        expect.objectContaining({ sessionId, turnId: 'initial-turn', count: 1 }),
+        expect.objectContaining({ sessionId, turnId: hostTurns[0]?.turnId, count: 1 }),
+      ]);
+      expect(JSON.stringify({ messages: sessions.getMessages(sessionId), lifecycle, requests }))
+        .not.toContain('background_executions');
+      expect(events.filter(event => event.type === 'request_end'
+        && hostTurns.some(turn => turn.requestId === event.requestId))).toHaveLength(0);
+      await app.application.deleteSession(sessionId);
+      expect(sessions.getPersistedSession(sessionId)).toBeUndefined();
+    } finally {
+      finishFirstTerminalWrite.resolve();
+      firstWork.resolve({ outcome: 'success', content: 'cleanup' });
+      secondWork.resolve({ outcome: 'success', content: 'cleanup' });
+      await app.close();
+      evaluatorSpy.mockRestore();
+    }
+  });
+
+  it.each(['model', 'tool', 'blocked', 'call-limit'] as const)('delivers a completion at the %s boundary with steering disabled', async (boundary) => {
+    const work = createDeferred<ToolExecutionOutput>();
+    const blockingWork = createDeferred<ToolExecutionOutput>();
+    const activeStarted = createDeferred<void>();
+    const queuedFinished = createDeferred<void>();
+    const resumeModel = createDeferred<void>();
+    const sessions = new SessionManager(agentHome);
+    const evaluatorSpy = vi.spyOn(smartApproval, 'createToolAuthorizationEvaluator');
+    const requests: Parameters<ResolvedModel['invocationPort']['chatStream']>[0][] = [];
+    const queuedRequests: Parameters<ResolvedModel['invocationPort']['chatStream']>[0][] = [];
+    const hostRequests: Parameters<ResolvedModel['invocationPort']['chatStream']>[0][] = [];
+    const events: RuntimeEvent[] = [];
+    const channel = createTestChannel('host-fifo');
+    const app = await RuntimeApp.create({
+      agentHome,
+      loadedUnits: [channel.unit],
+      applicationConfig: testApplicationConfig(undefined, { steeringEnabled: false }),
+      onEvent: event => events.push(event),
+      dependencies: createTestDependencies({
+        createSessionManager: () => sessions,
+        getBuiltinContributionUnits: () => [
+          builtinUnit({
+            name: 'demo', description: 'Yieldable demo',
+            inputSchema: { type: 'object', properties: {} },
+            capabilities: { yield: true },
+            execute: () => work.promise,
+          }),
+          builtinUnit({
+            name: 'blocking', description: 'Ordinary Tool',
+            inputSchema: { type: 'object', properties: {} },
+            execute: () => { activeStarted.resolve(); return blockingWork.promise; },
+          }),
+        ],
+        createAgentRunner: config => {
+          const realRunner = new AgentRunner(config);
+          return {
+            async run(params: RunParams): Promise<RunResult> {
+              const evaluator = evaluatorSpy.mock.calls.at(-1)?.[0];
+              const authority = evaluator?.getUserAuthorization();
+              let calls = 0;
+              const result = await realRunner.run({
+                ...params,
+                resolvedModel: {
+                  ...params.resolvedModel,
+                  invocationPort: {
+                    async *chatStream(request) {
+                      calls++;
+                      yield { type: 'message_start' };
+                      if (params.message === 'start' && calls === 1) {
+                        yield {
+                          type: 'tool_call',
+                          call: {
+                            callId: 'old-call', name: 'demo',
+                            input: { state: 'ready', value: { input: {}, control: { yieldAfterMs: 0 } } },
+                          },
+                        };
+                        yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+                        return;
+                      }
+                      if (params.message === 'active') {
+                        requests.push(request);
+                        if (calls === 1) {
+                          if (boundary === 'tool') {
+                            yield {
+                              type: 'tool_call',
+                              call: { callId: 'blocking-call', name: 'blocking', input: { state: 'ready', value: { input: {} } } },
+                            };
+                            yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+                            return;
+                          }
+                          activeStarted.resolve();
+                          await resumeModel.promise;
+                        } else {
+                          expect(evaluator?.getUserAuthorization()).toBe(authority);
+                        }
+                      }
+                      if (params.message === 'queued user') queuedRequests.push(request);
+                      if (params.hostCompletion) hostRequests.push(request);
+                      yield { type: 'text_delta', text: 'done' };
+                      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+                    },
+                    async chat() { throw new Error('not used'); },
+                  },
+                },
+              });
+              if (params.message === 'queued user') queuedFinished.resolve();
+              return result;
+            },
+          } as never;
+        },
+      }),
+    });
+    let active: Promise<RunTurnResult> | undefined;
+    try {
+      const { sessionId } = await app.application.createSession();
+      await runRootTurnForTest(app, { sessionId, turnId: 'old-turn', message: 'start', promptMode: 'full' });
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isRunning(sessionId)).toBe(false));
+      active = runRootTurnForTest(app, {
+        sessionId, turnId: 'active-turn', message: 'active', promptMode: 'full',
+        ...(boundary === 'call-limit' ? { maxLlmCalls: 1 } : {}),
+      });
+      await activeStarted.promise;
+      if (boundary === 'blocked') {
+        await channel.dispatch({ sessionId, message: 'queued user', clientId: 'queued-client' });
+        expect(messageSchedulerForTest(app).pendingCount(sessionId)).toBe(1);
+      }
+      work.resolve({ outcome: 'success', content: 'finished during model' });
+      if (boundary !== 'tool') {
+        await vi.waitFor(() => expect(messageSchedulerForTest(app).pendingCount(sessionId))
+          .toBe(boundary === 'blocked' ? 2 : 1));
+        expect(requests).toHaveLength(1);
+        resumeModel.resolve();
+      } else {
+        await vi.waitFor(() => expect(requests).toHaveLength(2));
+        expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
+          origin: 'host', content: expect.stringContaining('finished during model'),
+        }));
+        blockingWork.resolve({ outcome: 'success', content: 'blocking complete' });
+      }
+      await active;
+      if (boundary === 'blocked') await queuedFinished.promise;
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false));
+      expect(requests).toHaveLength(boundary === 'model' ? 2 : boundary === 'tool' ? 3 : 1);
+      if (boundary === 'blocked') expect(queuedRequests).toHaveLength(2);
+      expect(hostRequests).toHaveLength(boundary === 'call-limit' ? 1 : 0);
+      const receivingRequest = boundary === 'blocked' ? queuedRequests[1]
+        : boundary === 'call-limit' ? hostRequests[0] : requests[1];
+      expect(receivingRequest?.messages).toContainEqual(expect.objectContaining({
+        origin: 'host', content: expect.stringContaining('finished during model'),
+      }));
+      expect(sessions.getAsyncToolRecords(sessionId).filter(record =>
+        record.type === 'host_task_completion' && record.completion.content === 'finished during model',
+      )).toEqual([expect.objectContaining({ turnId: 'old-turn' })]);
+      expect(events.filter(event => event.type === 'turn_start' && event.sessionId === sessionId))
+        .toHaveLength(boundary === 'blocked' || boundary === 'call-limit' ? 3 : 2);
+      expect(sessions.getMessages(sessionId).filter(record => record.message.role === 'user'))
+        .toHaveLength(boundary === 'blocked' ? 3 : 2);
+    } finally {
+      work.resolve({ outcome: 'success', content: 'cleanup' });
+      blockingWork.resolve({ outcome: 'success', content: 'cleanup' });
+      resumeModel.resolve();
+      if (active) await Promise.allSettled([active]);
+      await app.close();
+      evaluatorSpy.mockRestore();
+    }
+  });
+
+  it('uses actual steering as Host Turn authority without inheriting an approval route', async () => {
+    const work = createDeferred<ToolExecutionOutput>();
+    const hostStarted = createDeferred<void>();
+    const continued = createDeferred<void>();
+    const originRequests: ApprovalRequest[] = [];
+    const candidateRequests: ApprovalRequest[] = [];
+    const origin = createApprovalTestChannel('host-origin', { approvalRequests: originRequests, autoDecision: null });
+    const candidate = createApprovalTestChannel('host-candidate', { approvalRequests: candidateRequests, autoDecision: null });
+    const evaluatorSpy = vi.spyOn(smartApproval, 'createToolAuthorizationEvaluator');
+    let registry!: SessionExecutions;
+    const app = await RuntimeApp.create({
+      agentHome,
+      loadedUnits: [origin.unit, candidate.unit],
+      applicationConfig: testApplicationConfig(undefined, { steeringEnabled: true }),
+      dependencies: createTestDependencies({
+        createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
+          getSubagentPresentationRoute: vi.fn(),
+          initialize: vi.fn(async () => undefined),
+          close: vi.fn(async () => undefined),
+          getPersistedSession: vi.fn((id: string) => sessionEntry(id)),
+          prepareSessionWorkDirectory: vi.fn(async (id: string) => join(agentHome, 'work', id, 'files')),
+          appendToolExecutionAccepted: vi.fn(async () => {}),
+          appendToolExecutionTerminal: vi.fn(async () => {}),
+        }) as never,
+        createAgentRunner: config => {
+          if (!config.sessionExecutions) throw new Error('Missing execution registry.');
+          registry = config.sessionExecutions;
+          return {
+            async run(params: RunParams): Promise<RunResult> {
+              if (!params.signal || !params.retainExecutionGeneration) throw new Error('Missing Root context.');
+              if (params.hostCompletion) {
+                const evaluatorOptions = evaluatorSpy.mock.calls.at(-1)?.[0];
+                const evaluator = evaluatorSpy.mock.results.at(-1)?.value;
+                if (!evaluatorOptions || !evaluator || !params.steeringSource) {
+                  throw new Error('Missing Host authorization context.');
+                }
+                expect(evaluatorOptions.getUserAuthorization()).toBeUndefined();
+                const assessment = await evaluator.evaluate({
+                  sessionId: params.sessionId, turnId: params.turnId, callId: 'approval-call',
+                  executionId: 'approval-execution', toolName: 'demo_tool', unitId: 'demo',
+                  input: {}, operations: [{ action: 'tool_call', input: {} }],
+                }, params.signal);
+                expect(assessment.isCurrent()).toBe(true);
+                hostStarted.resolve();
+                await params.steeringSource.waitUntilPotentiallyReady(params.signal);
+                const claimed = params.steeringSource.claimReady();
+                expect(claimed).toEqual([expect.objectContaining({ role: 'user', content: 'new instruction' })]);
+                expect(evaluatorOptions.getUserAuthorization()).toEqual({ request: 'new instruction', steering: [] });
+                expect(assessment.isCurrent()).toBe(false);
+                const decision = await requestApprovalForTest(params.approvalCapability, {
+                  id: randomUUID(), callId: 'approval-call', executionId: 'approval-execution',
+                  toolName: 'demo_tool', operations: [{ action: 'tool_call', input: {} }],
+                  sessionId: params.sessionId, turnId: params.turnId,
+                }, params.signal);
+                expect(decision).toEqual({ code: 'approved', source: 'user' });
+                continued.resolve();
+              } else {
+                const framework = new DefaultAsyncToolExecutionFramework({
+                  sessionManager: config.sessionManager, sessionExecutions: registry,
+                  reportDetachedFailure: vi.fn(),
+                  createExecutionId: () => 'host-authority-execution',
+                });
+                await framework.submit({
+                  callId: 'call', toolName: 'demo', unitId: 'demo', input: {}, yieldAfterMs: 0,
+                  execute: () => work.promise,
+                }, {
+                  sessionId: params.sessionId, turnId: params.turnId, subagentDepth: 0,
+                  signal: params.signal, retainGeneration: params.retainExecutionGeneration,
+                });
+                await framework.waitForNextEvent(new AbortController().signal);
+                framework.releaseTurn();
+              }
+              return {
+                text: '', content: [], stopReason: 'end_turn',
+                usage: { inputTokens: 0, outputTokens: 0 }, toolRounds: 0,
+              };
+            },
+          } as never;
+        },
+      }),
+    });
+    try {
+      await origin.dispatch({ sessionId: 'main', message: 'initial request', clientId: 'initial-client' });
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isRunning('main')).toBe(false));
+      work.resolve({ outcome: 'success', content: 'background result' });
+      await hostStarted.promise;
+      await origin.dispatch({ sessionId: 'main', message: 'new instruction', clientId: 'steering-client' });
+      await vi.waitFor(() => expect(candidateRequests).toHaveLength(1));
+      expect(originRequests).toHaveLength(1);
+      expect(candidateRequests[0]).toMatchObject({
+        originChannelId: undefined, originClientId: undefined,
+      });
+      candidate.respond({
+        id: candidateRequests[0]!.id, kind: 'approval', outcome: 'submitted', decision: 'allow',
+      });
+      await continued.promise;
+    } finally {
+      work.resolve({ outcome: 'success', content: 'cleanup' });
+      app.application.abortTurn('main');
+      await app.close();
+      evaluatorSpy.mockRestore();
+    }
+  });
+
+  it.each([
+    { scenario: 'startup fails', outcome: 'failed', restart: false },
+    { scenario: 'preparation is aborted', outcome: 'aborted', restart: false },
+    { scenario: 'startup fails before a Runtime restart', outcome: 'failed', restart: true },
+  ] as const)('recovers a Host completion on the next Turn after continuation $scenario', async ({ outcome, restart }) => {
+    const work = createDeferred<ToolExecutionOutput>();
+    const execute = vi.fn(() => work.promise);
+    const resolutionStarted = vi.fn();
+    const releaseResolution = createDeferred<void>();
+    const continuationRun = vi.fn(() => { throw new Error('continuation startup failed'); });
+    let sessions = new SessionManager(agentHome);
+    const events: RuntimeEvent[] = [];
+    const recoveryRequests: Parameters<ResolvedModel['invocationPort']['chatStream']>[0][] = [];
+    let registry!: SessionExecutions;
+    const createApp = (sessionManager: SessionManager) => RuntimeApp.create({
+      agentHome,
+      applicationConfig: testApplicationConfig(),
+      onEvent: event => events.push(event),
+      dependencies: createTestDependencies({
+        createSessionManager: () => sessionManager,
+        getBuiltinContributionUnits: () => [builtinUnit({
+          name: 'demo', description: 'Yieldable demo',
+          inputSchema: { type: 'object', properties: {} },
+          capabilities: { yield: true },
+          execute,
+        })],
+        createAgentRunner: config => {
+          if (!config.sessionExecutions) throw new Error('Missing execution registry.');
+          registry = config.sessionExecutions;
+          const realRunner = new AgentRunner(config);
+          return {
+            async run(params: RunParams): Promise<RunResult> {
+              if (params.hostCompletion) return continuationRun();
+              let calls = 0;
+              return realRunner.run({
+                ...params,
+                resolvedModel: {
+                  ...params.resolvedModel,
+                  invocationPort: {
+                    async *chatStream(request) {
+                      calls++;
+                      if (params.message === 'recover') recoveryRequests.push(request);
+                      yield { type: 'message_start' };
+                      if (params.message === 'start' && calls === 1) {
+                        yield {
+                          type: 'tool_call',
+                          call: {
+                            callId: 'call', name: 'demo',
+                            input: { state: 'ready', value: { input: {}, control: { yieldAfterMs: 0 } } },
+                          },
+                        };
+                        yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+                        return;
+                      }
+                      yield { type: 'text_delta', text: 'done' };
+                      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+                    },
+                    async chat() { throw new Error('not used'); },
+                  },
+                },
+              });
+            },
+          } as never;
+        },
+      }),
+    });
+    let app = await createApp(sessions);
+    let restoreResolver: (() => void) | undefined;
+    try {
+      const { sessionId } = await app.application.createSession();
+      await runRootTurnForTest(app, { sessionId, turnId: 'original', message: 'start', promptMode: 'full' });
+      const accepted = sessions.getAsyncToolRecords(sessionId).find(record => record.type === 'tool_execution_accepted');
+      if (!accepted) throw new Error('Missing accepted execution.');
+      if (outcome === 'aborted') {
+        const resolve = ModelResolver.prototype.resolve;
+        const spy = vi.spyOn(ModelResolver.prototype, 'resolve').mockImplementationOnce(async function (
+          this: ModelResolver, input, signal,
+        ) {
+          resolutionStarted();
+          await releaseResolution.promise;
+          return resolve.call(this, input, signal);
+        });
+        restoreResolver = () => spy.mockRestore();
+      }
+      work.resolve({ outcome: 'success', content: 'recoverable' });
+      if (outcome === 'aborted') {
+        await vi.waitFor(() => expect(resolutionStarted).toHaveBeenCalledOnce());
+        expect(app.application.abortTurn(sessionId)).toEqual({ aborted: true, dropped: 0 });
+        releaseResolution.resolve();
+      }
+      await vi.waitFor(() => expect(registry.has(sessionId, accepted.executionId)).toBe(false));
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false));
+      expect(events.filter(event => event.type === 'turn_start')).toHaveLength(2);
+      const continuationEnd = events.find(event => event.type === 'turn_end' && event.turnId !== 'original');
+      if (continuationEnd?.type !== 'turn_end') throw new Error('Missing Host continuation outcome.');
+      expect(continuationEnd).toMatchObject({ sessionId, outcome });
+      expect(continuationEnd).not.toHaveProperty('originMessageId');
+      expect(continuationRun).toHaveBeenCalledTimes(outcome === 'failed' ? 1 : 0);
+      expect(registry.isCompletionSuppressed(sessionId, accepted.executionId)).toBe(false);
+      const beforeRecovery = sessions.getAsyncToolRecords(sessionId);
+      const terminal = beforeRecovery.find(record => record.type === 'tool_execution_terminal');
+      expect(terminal).toMatchObject({
+        type: 'tool_execution_terminal', executionId: accepted.executionId, outcome: 'success',
+      });
+      expect(beforeRecovery.filter(record => record.type === 'host_task_completion')).toEqual([]);
+      expect(beforeRecovery.filter(record => record.type === 'turn_aborted')).toEqual(outcome === 'aborted' ? [
+        expect.objectContaining({ turnId: continuationEnd.turnId }),
+      ] : []);
+      if (restart) {
+        expect(await app.close()).toMatchObject({ outcome: 'completed' });
+        const restartEventOffset = events.length;
+        sessions = new SessionManager(agentHome);
+        app = await createApp(sessions);
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(events.slice(restartEventOffset).filter(event => event.type === 'turn_start')).toEqual([]);
+        expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false);
+        expect(sessions.getAsyncToolRecords(sessionId)).toEqual(beforeRecovery);
+      }
+      const recoveryEventOffset = events.length;
+      await runRootTurnForTest(app, { sessionId, turnId: 'recovery', message: 'recover', promptMode: 'full' });
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false));
+      expect(events.slice(recoveryEventOffset).filter(event => event.type === 'turn_start')).toEqual([
+        expect.objectContaining({ sessionId, turnId: 'recovery' }),
+      ]);
+      const afterRecovery = sessions.getAsyncToolRecords(sessionId);
+      expect(afterRecovery.filter(record => record.type === 'tool_execution_terminal')).toEqual([terminal]);
+      expect(afterRecovery.filter(record => record.type === 'host_task_completion')).toEqual([
+        expect.objectContaining({
+          type: 'host_task_completion', turnId: 'original',
+          completion: expect.objectContaining({ executionId: accepted.executionId, content: 'recoverable' }),
+        }),
+      ]);
+      expect(recoveryRequests[0]?.messages).toContainEqual(expect.objectContaining({
+        origin: 'host', content: expect.stringContaining('recoverable'),
+      }));
+      expect(execute).toHaveBeenCalledOnce();
+    } finally {
+      work.resolve({ outcome: 'success', content: 'cleanup' });
+      releaseResolution.resolve();
+      restoreResolver?.();
+      await app.close();
+    }
+  });
+
+  it('presents live executions across failed and aborted Turns while preserving queued completions', async () => {
+    const first = createDeferred<ToolExecutionOutput>();
+    const second = createDeferred<ToolExecutionOutput>();
+    const activeStarted = createDeferred<void>();
+    const continued = createDeferred<string>();
+    const agentEvents: AgentEvent[] = [];
+    const channel = createTestChannel('background-presentation');
+    const channelSend = vi.spyOn(channel.channel, 'send');
+    let registry!: SessionExecutions;
+    let secondSignal!: AbortSignal;
+    const app = await RuntimeApp.create({
+      agentHome,
+      applicationConfig: testApplicationConfig(),
+      loadedUnits: [channel.unit],
+      onAgentEvent: event => { agentEvents.push(event); },
+      dependencies: createTestDependencies({
+        createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
+          getSubagentPresentationRoute: vi.fn(),
+          initialize: vi.fn(async () => undefined),
+          close: vi.fn(async () => undefined),
+          getPersistedSession: vi.fn((id: string) => sessionEntry(id)),
+          prepareSessionWorkDirectory: vi.fn(async (id: string) => join(agentHome, 'work', id, 'files')),
+          appendToolExecutionAccepted: vi.fn(async () => {}),
+          appendToolExecutionTerminal: vi.fn(async () => {}),
+        }) as never,
+        createAgentRunner: config => {
+          if (!config.sessionExecutions) throw new Error('Missing execution registry.');
+          registry = config.sessionExecutions;
+          return {
+            async run(params: RunParams): Promise<RunResult> {
+              if (!params.signal || !params.retainExecutionGeneration) throw new Error('Missing Root context.');
+              if (params.message === 'start') {
+                let id = 0;
+                const framework = new DefaultAsyncToolExecutionFramework({
+                  sessionManager: config.sessionManager, sessionExecutions: registry,
+                  reportDetachedFailure: vi.fn(),
+                  createExecutionId: () => `abort-queue-${++id}`,
+                });
+                for (const [index, work] of [first, second].entries()) {
+                  await framework.submit({
+                    callId: `call-${index}`, toolName: 'demo', unitId: 'demo', input: {}, yieldAfterMs: 0,
+                    execute: (_input, context) => {
+                      if (index === 1) secondSignal = context.signal;
+                      return work.promise;
+                    },
+                  }, {
+                    sessionId: params.sessionId, turnId: params.turnId, subagentDepth: 0,
+                    signal: params.signal, retainGeneration: params.retainExecutionGeneration,
+                  });
+                }
+                await framework.waitForNextEvent(new AbortController().signal);
+                await framework.waitForNextEvent(new AbortController().signal);
+                framework.releaseTurn();
+              } else if (params.message === 'fail') {
+                throw new Error('Runner startup failed');
+              } else if (params.hostCompletion) {
+                continued.resolve(params.hostCompletion.executionId);
+              } else {
+                activeStarted.resolve();
+                await new Promise<void>(resolve => params.signal!.addEventListener('abort', () => resolve(), { once: true }));
+              }
+              return {
+                text: '', content: [], stopReason: params.signal.aborted ? 'aborted' : 'end_turn',
+                usage: { inputTokens: 0, outputTokens: 0 }, toolRounds: 0,
+              };
+            },
+          } as never;
+        },
+      }),
+    });
+    let active: Promise<RunTurnResult> | undefined;
+    try {
+      await runRootTurnForTest(app, {
+        sessionId: 'main', turnId: 'start', message: 'start', promptMode: 'full',
+      });
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isRunning('main')).toBe(false));
+      await expect(runRootTurnForTest(app, {
+        sessionId: 'main', turnId: 'failed', message: 'fail', promptMode: 'full',
+      })).rejects.toThrow('Runner startup failed');
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isRunning('main')).toBe(false));
+      active = runRootTurnForTest(app, {
+        sessionId: 'main', turnId: 'aborted', message: 'active', promptMode: 'full',
+      });
+      await activeStarted.promise;
+      first.resolve({ outcome: 'success', content: 'drop' });
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).pendingCount('main')).toBe(1));
+      expect(app.application.abortTurn('main')).toEqual({ aborted: true, dropped: 1 });
+      expect(registry.isCompletionSuppressed('main', 'abort-queue-1')).toBe(true);
+      expect(secondSignal.aborted).toBe(false);
+      await active;
+      expect(agentEvents.filter(event => event.type === 'background_executions')).toEqual([
+        expect.objectContaining({ sessionId: 'main', turnId: 'start', count: 2 }),
+        expect.objectContaining({ sessionId: 'main', turnId: 'failed', count: 2 }),
+        expect.objectContaining({ sessionId: 'main', turnId: 'aborted', count: 1 }),
+      ]);
+      expect(channelSend.mock.calls.map(([event]) => event)
+        .filter(event => event.type === 'background_executions'))
+        .toEqual(agentEvents.filter(event => event.type === 'background_executions'));
+      second.resolve({ outcome: 'success', content: 'later' });
+      await expect(continued.promise).resolves.toBe('abort-queue-2');
+      expect(registry.isCompletionSuppressed('main', 'abort-queue-2')).toBe(false);
+    } finally {
+      first.resolve({ outcome: 'success', content: 'cleanup' });
+      second.resolve({ outcome: 'success', content: 'cleanup' });
+      app.application.abortTurn('main');
+      if (active) await Promise.allSettled([active]);
+      await app.close();
+    }
+  });
+
+  it('cancels the old generation execution without aborting a newer Session Turn', async () => {
+    const llm = {
+      builtin: { sources: [{
+        id: 'relay',
+        baseURL: 'https://example.test',
+        models: [
+          { modelId: 'first', protocol: 'openai-responses' as const },
+          { modelId: 'second', protocol: 'openai-responses' as const },
+        ],
+      }] },
+      defaultModel: { providerId: 'builtin', modelId: 'relay:first' },
+    };
+    await writeFile(join(agentHome, 'config.json'), JSON.stringify({ llm }));
+    const configuration = await loadAgentConfig({ agentHome, environment: {} });
+    const oldWork = createDeferred<ToolExecutionOutput>();
+    const cancelled = vi.fn();
+    const nextStarted = createDeferred<void>();
+    const releaseNext = createDeferred<void>();
+    const deleteSession = vi.fn(async () => {});
+    let nextSignal: AbortSignal | undefined;
+    let nextGeneration: number | undefined;
+    let continuation: {
+      generation: number;
+      modelId: string;
+      deniesDemoTool: boolean;
+      laterToolUnitId: string | undefined;
+    } | undefined;
+    let registry!: SessionExecutions;
+    const optional = createLoadedRuntimeUnit({
+      registration: {
+        id: 'later-unit',
+        source: 'external',
+        register(api) {
+          api.registerTool({
+            name: 'later_tool', description: 'Marks the current tool snapshot',
+            inputSchema: { type: 'object', properties: {} },
+            execute: async () => ({ outcome: 'success', content: 'later' }),
+          });
+        },
+      },
+      required: false,
+      initiallyEnabled: false,
+    });
+    const app = await RuntimeApp.create({
+      agentHome,
+      loadedUnits: [optional],
+      deadlinePolicy: { retirementGracefulDrainMs: 200, retirementAbortConvergenceMs: 3_000 },
+      startupContext: { installDir: agentHome, configuration, environment: {} },
+      dependencies: createTestDependencies({
+        createBuiltinProviderUnit: createBuiltinLlmProviderUnit,
+        managedProcessLifecycle: {
+          cleanupSession: vi.fn(async () => undefined),
+          shutdown: vi.fn(async () => undefined),
+        },
+        createSessionManager: () => ({
+          sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
+          getSubagentPresentationRoute: vi.fn(),
+          initialize: vi.fn(async () => undefined),
+          close: vi.fn(async () => undefined),
+          getPersistedSession: vi.fn((id: string) => sessionEntry(id)),
+          assertSessionDeletable: vi.fn(),
+          deleteSession,
+          prepareSessionWorkDirectory: vi.fn(async (id: string) => join(agentHome, 'work', id, 'files')),
+          appendToolExecutionAccepted: vi.fn(async () => {}),
+          appendToolExecutionTerminal: vi.fn(async () => {}),
+        }) as never,
+        createAgentRunner: (config) => {
+          if (!config.sessionExecutions) throw new Error('Missing execution registry.');
+          registry = config.sessionExecutions;
+          return {
+            async run(params: RunParams): Promise<RunResult> {
+              if (!params.signal || !params.retainExecutionGeneration) throw new Error('Missing generation binding.');
+              if (params.turnId === 'old-turn') {
+                expect(params.resolvedModel.identity.modelId).toBe('relay:first');
+                expect(params.toolPolicy.isDenied('demo_tool')).toBe(false);
+                expect(params.toolProjection.resolve('later_tool')).toBeUndefined();
+                const framework = new DefaultAsyncToolExecutionFramework({
+                  sessionManager: config.sessionManager, sessionExecutions: registry,
+                  reportDetachedFailure: vi.fn(),
+                  createExecutionId: () => 'old-generation-execution',
+                });
+                await framework.submit({
+                  callId: 'old-call', toolName: 'demo', unitId: 'demo', input: {}, yieldAfterMs: 0,
+                  execute: async (_input, context) => {
+                    context.signal.addEventListener('abort', () => cancelled(), { once: true });
+                    return oldWork.promise;
+                  },
+                }, {
+                  sessionId: params.sessionId, turnId: params.turnId, subagentDepth: 0,
+                  signal: params.signal, retainGeneration: params.retainExecutionGeneration,
+                });
+                await framework.waitForNextEvent(new AbortController().signal);
+                framework.releaseTurn();
+              } else if (params.hostCompletion) {
+                const lease = params.retainExecutionGeneration();
+                continuation = {
+                  generation: lease.generation,
+                  modelId: params.resolvedModel.identity.modelId,
+                  deniesDemoTool: params.toolPolicy.isDenied('demo_tool'),
+                  laterToolUnitId: params.toolProjection.resolve('later_tool')?.unitId,
+                };
+                lease.release();
+                registry.retire(params.hostCompletion.executionId);
+              } else {
+                nextSignal = params.signal;
+                const lease = params.retainExecutionGeneration();
+                nextGeneration = lease.generation;
+                lease.release();
+                nextStarted.resolve();
+                await releaseNext.promise;
+              }
+              return {
+                text: 'done', content: [], stopReason: 'end_turn',
+                usage: { inputTokens: 0, outputTokens: 0 }, toolRounds: 0,
+              };
+            },
+          } as never;
+        },
+      }),
+    });
+    let next: Promise<RunTurnResult> | undefined;
+    try {
+      await runRootTurnForTest(app, { sessionId: 'main', turnId: 'old-turn', message: 'start', promptMode: 'full' });
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isRunning('main')).toBe(false));
+      // A Unit reload cancels the old pin after its drain deadline; an LLM save does not.
+      await expect(app.composition.enableUnit('later-unit')).resolves.toMatchObject({
+        outcome: 'published', generation: 2,
+      });
+      const settings = app.application.settings;
+      const llmSection = settingsSection(await settings.execute({ requestId: 'load-llm', action: 'load', input: {} }), 'llm');
+      await expect(settings.execute({
+        requestId: 'switch-model', action: 'update',
+        input: {
+          sectionId: 'llm', expectedRevision: llmSection['revision'],
+          settings: { ...llm, defaultModel: { providerId: 'builtin', modelId: 'relay:second' } },
+        },
+      })).resolves.toMatchObject({ ok: true });
+      next = runRootTurnForTest(app, { sessionId: 'main', turnId: 'new-turn', message: 'next', promptMode: 'full' });
+      await nextStarted.promise;
+      await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+      expect(nextSignal?.aborted).toBe(false);
+      expect(nextGeneration).toBe(3);
+      expect(registry.get('old-generation-execution')?.generationLease?.generation).toBe(1);
+      oldWork.resolve({ outcome: 'success', content: 'done' });
+      await vi.waitFor(() => expect(registry.get('old-generation-execution')?.handedOff).toBe(true));
+      expect(registry.get('old-generation-execution')?.generationLease).toBeUndefined();
+      await expect(app.application.deleteSession('main')).rejects.toMatchObject({ code: 'SESSION_BUSY' });
+      expect(deleteSession).not.toHaveBeenCalled();
+      const defaultsSection = settingsSection(
+        await settings.execute({ requestId: 'load-agent-defaults', action: 'load', input: {} }), 'agents:defaults',
+      );
+      await expect(settings.execute({
+        requestId: 'change-tool-policy', action: 'update',
+        input: {
+          sectionId: 'agents:defaults', expectedRevision: defaultsSection['revision'],
+          settings: { tools: { deny: ['demo_tool'] } },
+        },
+      })).resolves.toMatchObject({ ok: true });
+      releaseNext.resolve();
+      await next;
+      await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy('main')).toBe(false));
+      expect(continuation).toEqual({
+        generation: 3, modelId: 'relay:second', deniesDemoTool: true, laterToolUnitId: 'later-unit',
+      });
+      expect(registry.get('old-generation-execution')).toBeUndefined();
+      await expect(app.application.deleteSession('main')).resolves.toBeUndefined();
+      expect(deleteSession).toHaveBeenCalledOnce();
+    } finally {
+      oldWork.resolve({ outcome: 'success', content: 'cleanup' });
+      releaseNext.resolve();
+      registry?.retire('old-generation-execution');
+      if (next) await Promise.allSettled([next]);
+      await app.close();
+    }
+  });
+
   it('keeps a Parent tree on N while Catalog/default recover on N+1', async () => {
     const parentEntered = createDeferred<void>();
     const continueParent = createDeferred<void>();
@@ -2673,7 +3626,7 @@ describe('RuntimeApp', () => {
           turnId: params.turnId,
           callId: 'generation-task',
           executionId: 'generation-task-execution',
-          reportActivity: () => {},
+          registerSnapshot: () => {},
           subagentDepth: 0,
           signal: params.signal,
           authorize: async () => {},
@@ -3726,7 +4679,7 @@ describe('RuntimeApp', () => {
       },
     },
   ])('steering with $name does not affect the active Turn settings', async ({ overrides }) => {
-    const firstClaims: SteeringMessage[][] = [];
+    const firstClaims: Array<ReturnType<NonNullable<RunParams['steeringSource']>['claimReady']>> = [];
     const makeResult = (text: string): RunResult => ({
       text,
       content: [{ type: 'text', text }],
@@ -4130,7 +5083,7 @@ describe('RuntimeApp', () => {
       onEvent: event => events.push(event),
       dependencies: {
         getBuiltinContributionUnits: () => [createEnvironmentContribution({
-          agentHome, webFetchEnabled: false, processEnabled: false, execEnabled: false,
+          agentHome, webFetchEnabled: false, execEnabled: false,
         })],
         createBuiltinProviderUnit: config => createBuiltinLlmProviderUnit(config, {
           fetch: async (_input, init) => {
@@ -4143,7 +5096,7 @@ describe('RuntimeApp', () => {
                   { type: 'content_block_start', index, content_block: {
                     type: 'tool_use', id: `image-${index}`, name: 'read_image', input: {},
                   } },
-                  { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ path }) } },
+                  { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ input: { path } }) } },
                   { type: 'content_block_stop', index },
                 ]) : [{ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Only the detail image was available.' } }]),
                 { type: 'message_delta', delta: { stop_reason: first ? 'tool_use' : 'end_turn' }, usage: { output_tokens: 2 } },
@@ -4158,7 +5111,7 @@ describe('RuntimeApp', () => {
               const delta = first ? {
                 tool_calls: names.map((path, index) => ({
                   index, id: `image-${index}`, type: 'function',
-                  function: { name: 'read_image', arguments: JSON.stringify({ path }) },
+                  function: { name: 'read_image', arguments: JSON.stringify({ input: { path } }) },
                 })),
               } : { content: 'Only the detail image was available.' };
               const chunks = [
@@ -4174,7 +5127,7 @@ describe('RuntimeApp', () => {
               ...(sent.length === 1
                 ? names.map((path, index) => ({
                     type: 'response.output_item.done',
-                    item: { type: 'function_call', call_id: `image-${index}`, name: 'read_image', arguments: JSON.stringify({ path }) },
+                    item: { type: 'function_call', call_id: `image-${index}`, name: 'read_image', arguments: JSON.stringify({ input: { path } }) },
                   }))
                 : [{ type: 'response.output_text.delta', delta: 'Only the detail image was available.' }]),
               { type: 'response.completed', response: { usage: { input_tokens: 10, output_tokens: 2 } } },
@@ -4477,6 +5430,96 @@ describe('RuntimeApp', () => {
       });
 
       await app.close();
+    });
+
+    it.each([
+      { scenario: 'persists and presents a Root Abort from turn_start', abortOnStart: true, failsIndependently: false },
+      { scenario: 'persists and presents a Root Abort during model resolution', abortOnStart: false, failsIndependently: false },
+      { scenario: 'preserves an unrelated model resolution failure during Root Abort', abortOnStart: false, failsIndependently: true },
+    ])('$scenario without entering the Runner', async ({ abortOnStart, failsIndependently }) => {
+      const catalogStarted = createDeferred<void>();
+      const releaseCatalog = createDeferred<void>();
+      const runnerRun = vi.fn();
+      const resolveModel = vi.fn(() => { throw new Error('Cancelled model must not resolve'); });
+      const sessions = new SessionManager(agentHome);
+      const runtimeEvents: RuntimeEvent[] = [];
+      let abortResult: ReturnType<RuntimeApp['abortTurn']> | undefined;
+      const { channel, unit, dispatch } = createTestChannel('pre-run-abort');
+      const send = vi.spyOn(channel, 'send');
+      const app = await RuntimeApp.create({
+        agentHome,
+        loadedUnits: [unit],
+        applicationConfig: testApplicationConfig(),
+        onEvent: event => {
+          runtimeEvents.push(event);
+          if (abortOnStart && event.type === 'turn_start') {
+            abortResult = app.application.abortTurn(event.sessionId);
+          }
+        },
+        dependencies: createTestDependencies({
+          createSessionManager: () => sessions,
+          createAgentRunner: () => ({ run: runnerRun }) as never,
+          createBuiltinProviderUnit: () => createTestProviderUnit([{
+            id: 'test',
+            protocol: 'test',
+            async getModelCatalog() {
+              catalogStarted.resolve();
+              await releaseCatalog.promise;
+              if (failsIndependently) throw new Error('model catalog unavailable');
+              return { models: [{ modelId: 'test-model' }], resolveModel };
+            },
+            resolveConnection: () => ({ ok: true, connection: { endpointId: 'test' } }),
+          }]),
+        }),
+      });
+      const { sessionId } = await app.application.createSession();
+      const request = dispatch({ sessionId, message: 'cancel before execution' });
+      const settled = Promise.allSettled([request]);
+      try {
+        if (!abortOnStart) {
+          await catalogStarted.promise;
+          abortResult = app.application.abortTurn(sessionId);
+        }
+        releaseCatalog.resolve();
+        const outcomes = await settled;
+        expect(abortResult).toEqual({ aborted: true, dropped: 0 });
+        const events = send.mock.calls.map(([event]) => event);
+        expect(sessions.getMessages(sessionId)).toEqual([]);
+        expect(runnerRun).not.toHaveBeenCalled();
+        expect(resolveModel).not.toHaveBeenCalled();
+        if (failsIndependently) {
+          expect(outcomes).toEqual([{
+            status: 'rejected', reason: expect.objectContaining({ message: 'model catalog unavailable' }),
+          }]);
+          expect(events.map(event => event.type)).toEqual(['user_message']);
+          expect(sessions.getAsyncToolRecords(sessionId)).toEqual([]);
+          expect(runtimeEvents.filter(event => event.type === 'turn_end')).toEqual([
+            expect.objectContaining({ outcome: 'failed' }),
+          ]);
+          return;
+        }
+
+        expect(outcomes).toEqual([{ status: 'fulfilled', value: undefined }]);
+        const message = events.find(event => event.type === 'user_message');
+        const start = events.find(event => event.type === 'run_start');
+        if (!message || !start) throw new Error('Missing Channel message or Turn identity.');
+        expect(start).toMatchObject({ sessionId, originMessageId: message.messageId });
+        expect(events.map(event => event.type)).toEqual(['user_message', 'run_start', 'run_end']);
+        expect(events[2]).toMatchObject({
+          sessionId, turnId: start.turnId, requestId: start.requestId,
+          result: { stopReason: 'aborted', toolRounds: 0 },
+        });
+        expect(runtimeEvents.filter(event => event.type === 'turn_end')).toEqual([
+          expect.objectContaining({ turnId: start.turnId, requestId: start.requestId, outcome: 'aborted' }),
+        ]);
+        expect(sessions.getAsyncToolRecords(sessionId)).toEqual([
+          expect.objectContaining({ type: 'turn_aborted', turnId: start.turnId }),
+        ]);
+      } finally {
+        releaseCatalog.resolve();
+        await settled;
+        await app.close();
+      }
     });
 
     // Public Channel path aborts the active Turn and drops queued messages once.
@@ -4864,13 +5907,136 @@ describe('RuntimeApp', () => {
       await app.close();
     });
 
+    it.each(['settles', 'does not settle'] as const)(
+      'reports shutdown when a yielded execution %s',
+      async (outcome) => {
+        const deadlineDriver = new ManualDeadlineDriver();
+        const cancelled = createDeferred<void>();
+        const work = createDeferred<ToolExecutionOutput>();
+        const closed = vi.fn(async () => {});
+        const shutdownProcesses = vi.fn(async () => {});
+        let registry!: SessionExecutions;
+        const app = await RuntimeApp.create({
+          agentHome,
+          deadlineDriver,
+          applicationConfig: testApplicationConfig(),
+          dependencies: createTestDependencies({
+            managedProcessLifecycle: {
+              cleanupSession: vi.fn(async () => undefined),
+              shutdown: shutdownProcesses,
+            },
+            createSessionManager: () => ({
+              sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
+              getSubagentPresentationRoute: vi.fn(),
+              initialize: vi.fn(async () => undefined),
+              close: closed,
+              getPersistedSession: vi.fn((id: string) => sessionEntry(id)),
+              prepareSessionWorkDirectory: vi.fn(async (id: string) => join(agentHome, 'work', id, 'files')),
+              appendToolExecutionAccepted: vi.fn(async () => {}),
+              appendToolExecutionTerminal: vi.fn(async () => {}),
+            }) as never,
+            createAgentRunner: (config) => {
+              if (!config.sessionExecutions) throw new Error('Missing execution registry.');
+              registry = config.sessionExecutions;
+              return {
+                async run(params: RunParams): Promise<RunResult> {
+                  if (!params.signal || !params.retainExecutionGeneration) {
+                    throw new Error('Missing execution generation binding.');
+                  }
+                  const framework = new DefaultAsyncToolExecutionFramework({
+                    sessionManager: config.sessionManager, sessionExecutions: registry,
+                    reportDetachedFailure: vi.fn(),
+                    createExecutionId: () => 'shutdown-yielded',
+                  });
+                  await framework.submit({
+                    callId: 'call', toolName: 'demo', unitId: 'demo', input: {}, yieldAfterMs: 0,
+                    execute: async (_input, context) => {
+                      context.signal.addEventListener('abort', () => cancelled.resolve(), { once: true });
+                      return work.promise;
+                    },
+                  }, {
+                    sessionId: params.sessionId, turnId: params.turnId, subagentDepth: 0,
+                    signal: params.signal, retainGeneration: params.retainExecutionGeneration,
+                  });
+                  await framework.waitForNextEvent(new AbortController().signal);
+                  framework.releaseTurn();
+                  return {
+                    text: 'done', content: [], stopReason: 'end_turn',
+                    usage: { inputTokens: 0, outputTokens: 0 }, toolRounds: 1,
+                  };
+                },
+              } as never;
+            },
+          }),
+        });
+
+        try {
+          await runRootTurnForTest(app, { sessionId: 'main', message: 'start', promptMode: 'full' });
+          await expect(app.application.deleteSession('main')).rejects.toMatchObject({ code: 'SESSION_BUSY' });
+          const closing = app.close('test shutdown');
+          await vi.waitFor(() => expect(deadlineDriver.pendingCount).toBeGreaterThan(0));
+          deadlineDriver.advanceBy(30_000);
+          await cancelled.promise;
+          expect(closed).not.toHaveBeenCalled();
+
+          if (outcome === 'settles') {
+            work.resolve({ outcome: 'success', content: 'done' });
+            await expect(closing).resolves.toMatchObject({ outcome: 'completed' });
+            expect(registry.get('shutdown-yielded')).toBeUndefined();
+            expect(registry.isCompletionSuppressed('main', 'shutdown-yielded')).toBe(true);
+            expect(closed).toHaveBeenCalledOnce();
+            expect(shutdownProcesses).toHaveBeenCalledOnce();
+          } else {
+            await vi.waitFor(() => expect(deadlineDriver.pendingCount).toBeGreaterThan(0));
+            deadlineDriver.advanceBy(10_000);
+            await expect(closing).resolves.toMatchObject({
+              outcome: 'deadline-exhausted',
+              residuals: expect.arrayContaining([
+                expect.objectContaining({
+                  phase: 'shutdown-abort-convergence',
+                  message: expect.stringContaining('shutdown-yielded'),
+                }),
+                expect.objectContaining({ phase: 'session-cleanup' }),
+                expect.objectContaining({ phase: 'managed-process-cleanup' }),
+              ]),
+              turns: expect.objectContaining({ protectedGenerations: [1] }),
+            });
+            expect(closed).not.toHaveBeenCalled();
+            expect(shutdownProcesses).not.toHaveBeenCalled();
+            work.resolve({ outcome: 'success', content: 'late' });
+            await vi.waitFor(() => expect(registry.get('shutdown-yielded')).toBeUndefined());
+            expect(registry.isCompletionSuppressed('main', 'shutdown-yielded')).toBe(true);
+          }
+        } finally {
+          work.resolve({ outcome: 'success', content: 'cleanup' });
+          registry?.retire('shutdown-yielded');
+          deadlineDriver.advanceBy(60_000);
+          await app.close();
+        }
+      },
+    );
+
     it('nonresponsive Root seals once, preserves its pin, and ignores late success', async () => {
       const deadlineDriver = new ManualDeadlineDriver();
       const releaseRun = createDeferred<void>();
+      const releaseTool = createDeferred<ToolExecutionOutput>();
       const runtimeEvents: RuntimeEvent[] = [];
+      const agentEvents: AgentEvent[] = [];
       const testChannel = createTestChannel('nonconverged-root');
       const stop = vi.spyOn(testChannel.channel, 'stop');
-      const runnerRun = vi.fn(async (): Promise<RunResult> => {
+      let registry!: SessionExecutions;
+      let framework!: DefaultAsyncToolExecutionFramework;
+      const runnerRun = vi.fn(async (params: RunParams): Promise<RunResult> => {
+        if (!params.signal || !params.retainExecutionGeneration) throw new Error('Missing Root context.');
+        await framework.submit({
+          callId: 'call', toolName: 'demo', unitId: 'demo', input: {}, yieldAfterMs: 0,
+          execute: () => releaseTool.promise,
+        }, {
+          sessionId: params.sessionId, turnId: params.turnId, subagentDepth: 0,
+          signal: params.signal, retainGeneration: params.retainExecutionGeneration,
+        });
+        await framework.waitForNextEvent(new AbortController().signal);
+        framework.releaseTurn();
         await releaseRun.promise;
         return {
           text: 'late',
@@ -4885,10 +6051,30 @@ describe('RuntimeApp', () => {
         loadedUnits: [testChannel.unit],
         deadlineDriver,
         onEvent: (event) => runtimeEvents.push(event),
+        onAgentEvent: (event) => { agentEvents.push(event); },
         applicationConfig: testApplicationConfig(),
 
         dependencies: createTestDependencies({
-          createAgentRunner: () => ({ run: runnerRun }) as never,
+          createSessionManager: () => ({
+            sweepExpiredSubagentTranscripts: vi.fn(async () => undefined),
+            getSubagentPresentationRoute: vi.fn(),
+            initialize: vi.fn(async () => undefined),
+            close: vi.fn(async () => undefined),
+            getPersistedSession: vi.fn((id: string) => sessionEntry(id)),
+            prepareSessionWorkDirectory: vi.fn(async (id: string) => join(agentHome, 'work', id, 'files')),
+            appendToolExecutionAccepted: vi.fn(async () => {}),
+            appendToolExecutionTerminal: vi.fn(async () => {}),
+          }) as never,
+          createAgentRunner: config => {
+            if (!config.sessionExecutions) throw new Error('Missing execution registry.');
+            registry = config.sessionExecutions;
+            framework = new DefaultAsyncToolExecutionFramework({
+              sessionManager: config.sessionManager, sessionExecutions: registry,
+              reportDetachedFailure: vi.fn(),
+              createExecutionId: () => 'shutdown-background',
+            });
+            return { run: runnerRun } as never;
+          },
           createMemoryManager: async () => null,
         }),
       });
@@ -4903,7 +6089,7 @@ describe('RuntimeApp', () => {
         () => 'resolved',
         (error: unknown) => error instanceof Error ? error.message : String(error),
       );
-      await vi.waitFor(() => expect(runnerRun).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() => expect(registry.get('shutdown-background')?.yielded).toBe(true));
 
       const close = app.close('test shutdown');
       await vi.waitFor(() => expect(deadlineDriver.pendingCount).toBeGreaterThan(0));
@@ -4921,8 +6107,14 @@ describe('RuntimeApp', () => {
       expect(messageSchedulerForTest(app).isRunning('main')).toBe(true);
       expect(Object.isFrozen(report)).toBe(true);
       expect(Object.isFrozen(report.residuals)).toBe(true);
+      expect(agentEvents.filter(event => event.type === 'background_executions')).toEqual([
+        expect.objectContaining({
+          sessionId: 'main', turnId: 'turn-nonconverged', requestId: 'request-nonconverged', count: 1,
+        }),
+      ]);
       const sealedResidualCount = report.residuals.length;
 
+      releaseTool.resolve({ outcome: 'success', content: 'late' });
       releaseRun.resolve();
       await vi.waitFor(() => {
         expect(app.application.getState().activeRunCount).toBe(0);
@@ -4930,6 +6122,7 @@ describe('RuntimeApp', () => {
       });
       expect(runtimeEvents.filter((event) =>
         event.type === 'turn_end' && event.requestId === 'request-nonconverged')).toHaveLength(1);
+      expect(agentEvents.filter(event => event.type === 'background_executions')).toHaveLength(1);
       expect(report.residuals).toHaveLength(sealedResidualCount);
       expect(stop).not.toHaveBeenCalled();
     });

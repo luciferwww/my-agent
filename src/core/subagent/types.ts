@@ -78,7 +78,6 @@ export interface SubagentDelegationRequest {
   readonly parentSignal: AbortSignal;
   /** Execution-local cancellation signal used by the delegated Child. */
   readonly signal: AbortSignal;
-  readonly reportActivity: () => void;
 }
 
 export interface SubagentDelegationPort {

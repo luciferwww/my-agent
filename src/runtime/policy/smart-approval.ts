@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ContentBlock } from '../../core/session/types.js';
 import { ModelInvocationError } from '../../core/model-invocation/index.js';
 import type { ResolvedModel } from '../../core/model-resolution/index.js';
+import type { CompactionConfig } from '../../core/runner/compaction-config.js';
 import type { SessionPermissionState } from '../../core/approval/index.js';
 import type { SessionManager } from '../../core/session/SessionManager.js';
 import type { ApplicationToolPolicy } from '../../core/tools/types.js';
@@ -36,12 +37,16 @@ export interface RootUserAuthorization {
   readonly steering: readonly RootUserAuthorization['request'][];
 }
 
-export function createRootUserAuthorization(request: RootUserAuthorization['request']) {
-  let current: RootUserAuthorization = Object.freeze({ request, steering: [] });
+export function createRootUserAuthorization(request?: RootUserAuthorization['request']) {
+  let current: RootUserAuthorization | undefined = request === undefined
+    ? undefined
+    : Object.freeze({ request, steering: [] });
   return {
     get: () => current,
     append: (content: RootUserAuthorization['request']) => {
-      current = Object.freeze({ request, steering: [...current.steering, content] });
+      current = current === undefined
+        ? Object.freeze({ request: content, steering: [] })
+        : Object.freeze({ request: current.request, steering: [...current.steering, content] });
     },
   };
 }
@@ -57,6 +62,7 @@ export function createToolAuthorizationEvaluator(options: {
   readonly child: boolean;
   readonly getMode: () => SessionPermissionState;
   readonly getUserAuthorization: () => RootUserAuthorization | undefined;
+  readonly compaction?: Pick<CompactionConfig, 'toolResultHeadChars' | 'toolResultTailChars'>;
 }): ToolAuthorizationEvaluationPort {
   let calls = 0;
   let unknownUsageCalls = 0;
@@ -133,6 +139,7 @@ export function createToolAuthorizationEvaluator(options: {
           currentTurnId: call.turnId,
           child: options.child,
           agentHome: options.agentHome,
+          compaction: options.compaction,
         }),
       };
       if (containsReviewCredentials(context, options.agentHome)) {

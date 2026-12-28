@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { AgentExecutionFailure } from '../core/runner/index.js';
-import type { AgentEvent } from '../core/runner/index.js';
+import type { AgentEvent, RunParams } from '../core/runner/index.js';
 import { ModelResolutionError } from '../core/model-resolution/index.js';
 import { ModelResolver, type ModelReference } from '../core/model-resolution/index.js';
 import type { RegistrySnapshot } from '../core/registry/index.js';
@@ -39,6 +39,7 @@ export interface ActiveParentTurn {
   readonly turnId: string;
   readonly rootTurnId: string;
   readonly signal: AbortSignal;
+  readonly retainExecutionGeneration?: RunParams['retainExecutionGeneration'];
   readonly sandboxRuntime: SandboxTurnRuntime;
   readonly skills: readonly string[];
   readonly resolveFilesystemPlan?: () => Promise<FilesystemPlan | undefined>;
@@ -48,7 +49,7 @@ export interface ActiveParentTurn {
   readonly approvalCapability: CurrentCallApprovalCapability;
   readonly getSessionPermissionMode: () => SessionPermissionMode;
   readonly getPermissionState?: () => SessionPermissionState;
-  readonly getUserAuthorization?: () => RootUserAuthorization;
+  readonly getUserAuthorization?: () => RootUserAuthorization | undefined;
   readonly appendUserAuthorization?: (content: RootUserAuthorization['request']) => void;
   readonly canRequestToolApproval?: () => boolean;
   registerChild(): () => void;
@@ -150,7 +151,6 @@ export function createSubagentDelegationPort(
         await params.sessionManager.beginSubagentPresentation(eventIdentity);
         presentationStarted = true;
         params.onEvent({ type: 'subagent_start', ...eventIdentity });
-        request.reportActivity();
 
         const parentRoute = params.routeContextByTurn.get(parent.turnId);
         if (parentRoute) {
@@ -179,6 +179,7 @@ export function createSubagentDelegationPort(
           childTurnId,
           maxLlmCallsPerTurn: executionPolicy.maxLlmCallsPerTurn,
           signal: request.signal,
+          retainExecutionGeneration: parent.retainExecutionGeneration,
           toolProjection: parent.registrySnapshot.tools,
           hookProjection: parent.registrySnapshot.hooks,
           approvalCapability: parent.approvalCapability,
@@ -277,7 +278,6 @@ export function createSubagentDelegationPort(
                 usage: terminal.usage,
                 durationMs: terminal.durationMs,
               });
-              request.reportActivity();
             } catch (error) {
               log.warn('child terminal event delivery failed', {
                 sessionId: childSessionId,

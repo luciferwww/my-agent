@@ -1,6 +1,6 @@
 import type { ResolvedModel } from '../model-resolution/index.js';
 import type { ChatToolDefinition } from '../model-invocation/index.js';
-import type { AgentRunner, RunResult } from '../runner/index.js';
+import type { AgentRunner, RunParams, RunResult } from '../runner/index.js';
 import type { HookProjection, ToolProjection } from '../registry/index.js';
 import type { ApplicationToolPolicy } from '../tools/index.js';
 import type { ToolAuthorizationPort } from '../tools/authorization.js';
@@ -38,6 +38,7 @@ export interface SubagentExecutionRequest {
   readonly maxLlmCallsPerTurn?: number;
   readonly getAvailableSkills?: () => Promise<readonly SkillSummary[]>;
   readonly signal: AbortSignal;
+  readonly retainExecutionGeneration?: RunParams['retainExecutionGeneration'];
   readonly toolProjection: ToolProjection;
   readonly hookProjection: HookProjection;
   readonly approvalCapability: CurrentCallApprovalCapability;
@@ -55,6 +56,7 @@ export interface PreparedSubagentExecution {
   readonly systemPrompt: string;
   readonly maxLlmCalls?: number;
   readonly signal: AbortSignal;
+  readonly retainExecutionGeneration?: RunParams['retainExecutionGeneration'];
   readonly profile: SubagentProfile;
   readonly tools: readonly ChatToolDefinition[];
   readonly toolPolicy: ApplicationToolPolicy;
@@ -99,6 +101,7 @@ export class SubagentExecutor {
       turnId: request.childTurnId,
       maxLlmCalls: request.maxLlmCallsPerTurn,
       signal: request.signal,
+      retainExecutionGeneration: request.retainExecutionGeneration,
       profile: request.profile,
       tools,
       toolPolicy,

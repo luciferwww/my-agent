@@ -53,6 +53,24 @@ describe('detectAttachmentAnimation', () => {
 });
 
 describe('WebSocket Client core', () => {
+  it('shows a transient Turn-end background observation and rejects invalid counts', () => {
+    const state = createSessionUiState();
+    let nextId = 0;
+    const context = { clientId: 'browser', nextId: () => ++nextId };
+    applyAgentEvent(state, {
+      type: 'background_executions', sessionId: 'root', turnId: 'turn', count: 1,
+    }, context);
+    expect(state.chatItems).toContainEqual(expect.objectContaining({
+      kind: 'system', label: 'Background', text: 'At Turn end: 1 background execution still running',
+    }));
+    const effects = applyAgentEvent(state, {
+      type: 'background_executions', sessionId: 'root', turnId: 'turn', count: 0,
+    }, context);
+    expect(effects).toContainEqual(expect.objectContaining({ type: 'protocol_error' }));
+    applyAgentEvent(state, { type: 'run_start', sessionId: 'root', turnId: 'next' }, context);
+    expect(state.chatItems.some(item => item.label === 'Background')).toBe(false);
+  });
+
   it('preserves upload metadata when merging a realtime placeholder with Session image history', () => {
     const [historyItem] = buildHistoryItems([{
       entryId: 'observer-entry', sourceSessionId: 'child', sourceEntryId: 'child-entry',

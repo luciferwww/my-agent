@@ -17,6 +17,7 @@ import type {
   RegistrySnapshot,
   RegistryStartupDiagnostic,
 } from '../../core/registry/index.js';
+import type { Tool } from '../../core/tools/types.js';
 import { Logger } from '../../platform/logger/index.js';
 import {
   prepareStagedUnitChannels,
@@ -87,6 +88,7 @@ interface PreparedCompositionReload extends PreparedRuntimeReload {
 
 export interface RuntimeCompositionManagerOptions {
   readonly llmConfiguration?: LLMConfig;
+  readonly toolControl?: Tool['execute'];
   readonly createBuiltinProviderUnit?: (config: BuiltinLlmProviderConfig) => LoadedRuntimeUnit;
   readonly createInstanceId?: (unitId: string) => string;
   readonly candidateCleanupTimeoutMs?: number;
@@ -119,6 +121,7 @@ export class RuntimeCompositionManager implements ChannelCompletionObserver {
   private readonly shutdownController = new AbortController();
   private appliedLlmConfiguration: LLMConfig;
   private readonly createBuiltinProviderUnit: (config: BuiltinLlmProviderConfig) => LoadedRuntimeUnit;
+  private readonly toolControl?: Tool['execute'];
 
   constructor(
     private catalog: RuntimeUnitCatalog,
@@ -128,6 +131,7 @@ export class RuntimeCompositionManager implements ChannelCompletionObserver {
     options: RuntimeCompositionManagerOptions = {},
   ) {
     this.appliedLlmConfiguration = Object.freeze(structuredClone(options.llmConfiguration ?? {}));
+    this.toolControl = options.toolControl;
     this.createBuiltinProviderUnit = options.createBuiltinProviderUnit ?? createBuiltinLlmProviderUnit;
     const createInstanceId = options.createInstanceId
       ?? ((unitId: string) => `unit:${unitId}:${randomUUID()}`);
@@ -496,6 +500,7 @@ export class RuntimeCompositionManager implements ChannelCompletionObserver {
       const bindings = [...acceptedUnits.values()].flatMap((unit) => [...unit.channels.bindings]);
       const snapshot = finalizeRegistrySnapshot({
         defaultModel: llmConfiguration.defaultModel,
+        toolControl: this.toolControl,
         candidate: resolved,
         acceptedUnits: resolved.units,
         channelBindings: bindings,

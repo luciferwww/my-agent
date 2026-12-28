@@ -428,6 +428,13 @@ code preserves the presentation decision a Channel needs without exposing
 concrete Session or Media error classes. Transport-specific limits and wire
 errors remain owned by each Channel implementation.
 
+`background_executions` is an advisory Runtime event carrying `sessionId`,
+`turnId`, `requestId` and a positive `count` of currently nonterminal executions
+in that Session. Runtime can emit it when a Root Turn ends, including failure
+or Abort, if executions remain. This is a point-in-time presentation hint,
+not History, Model input or proof that a particular process is still alive.
+It is not a subscription or a completion event.
+
 Selecting a new conversation is client-local state. CLI creates a Pending Session only when the first ordinary message is submitted, then immediately sends with the returned ID. WebSocket clients perform the same explicit `create_session` -> `session_created` -> `run_turn` sequence; `session_created` confirms that the creating connection is already subscribed. WebSocket JSON properties use camelCase while `type` discriminator values use snake_case.
 
 Completing WebSocket `hello` does not select a Session or trigger History.

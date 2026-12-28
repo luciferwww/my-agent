@@ -7,6 +7,42 @@ export interface RuntimeGenerationPin {
   release(): void;
 }
 
+export interface SharedRuntimeGenerationPin extends RuntimeGenerationPin {
+  retain(): { readonly generation: number; release(): void };
+}
+
+/** Allows admitted executions to outlive their Root without retaining its routes. */
+export function shareRuntimeGenerationPin(pin: RuntimeGenerationPin): SharedRuntimeGenerationPin {
+  let references = 1;
+  let rootReleased = false;
+  const releaseReference = () => {
+    references--;
+    if (references === 0) pin.release();
+  };
+  return Object.freeze({
+    generation: pin.generation,
+    snapshot: pin.snapshot,
+    retain: () => {
+      if (rootReleased) throw new Error('Cannot retain a released Root generation pin.');
+      references++;
+      let released = false;
+      return Object.freeze({
+        generation: pin.generation,
+        release: () => {
+          if (released) return;
+          released = true;
+          releaseReference();
+        },
+      });
+    },
+    release: () => {
+      if (rootReleased) return;
+      rootReleased = true;
+      releaseReference();
+    },
+  });
+}
+
 export interface RuntimeSnapshotAccess {
   currentSnapshot(): RegistrySnapshot;
   captureRootGeneration(): RuntimeGenerationPin;

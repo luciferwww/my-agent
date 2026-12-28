@@ -446,7 +446,7 @@ describe('SessionManager transcript behavior', () => {
     expect(manager.getAsyncToolRecords(sessionId)).toHaveLength(2);
   });
 
-  it('maps outcome_unknown only to an aborted Host completion', async () => {
+  it('persists outcome_unknown and its reason without folding it into aborted', async () => {
     const sessionId = await materialize();
     await manager.appendToolExecutionAccepted(sessionId, {
       turnId: 'test-turn',
@@ -477,6 +477,17 @@ describe('SessionManager transcript behavior', () => {
         executionId: 'execution-1',
         toolName: 'demo',
         status: 'aborted',
+        content: 'Supervision was lost.',
+      },
+    })).rejects.toMatchObject({ code: 'SESSION_DATA_INVALID' });
+
+    await expect(manager.appendHostTaskCompletion(sessionId, {
+      turnId: 'test-turn',
+      completion: {
+        executionId: 'execution-1',
+        toolName: 'demo',
+        status: 'outcome_unknown',
+        reason: 'host_recovery',
         content: 'Supervision was lost.',
       },
     })).resolves.toEqual(expect.any(String));

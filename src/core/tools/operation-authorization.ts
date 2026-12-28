@@ -2,16 +2,12 @@ import { isAbsolute } from 'node:path';
 import { Ajv } from 'ajv/dist/ajv.js';
 import { assertJsonValue, deepFreeze } from './portable-schema.js';
 
-export type ExecAuthorizationOperation = {
+export interface ExecAuthorizationOperation {
   readonly action: 'exec';
   readonly command: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-} & (
-  | { readonly mode: 'foreground'; readonly timeoutMs: number }
-  | { readonly mode: 'background'; readonly timeoutMs?: number }
-  | { readonly mode: 'yield'; readonly yieldMs: number; readonly timeoutMs?: number }
-);
+}
 
 export type ReadTarget =
   | { readonly path: string; readonly type: 'file' }
@@ -117,7 +113,6 @@ export function authorizationCancellationResult(signal: AbortSignal): Exclude<
 
 const text = { type: 'string' };
 const path = { type: 'string', minLength: 1 };
-const duration = { type: 'number', minimum: 0 };
 const exec = {
   action: { const: 'exec' },
   command: { type: 'string', minLength: 1 },
@@ -138,15 +133,7 @@ export const TOOL_AUTHORIZATION_REQUEST_SCHEMA = deepFreeze(objectSchema({
     minItems: 1,
     items: {
       oneOf: [
-        objectSchema({ ...exec, mode: { const: 'foreground' }, timeoutMs: duration }),
-        objectSchema(
-          { ...exec, mode: { const: 'background' }, timeoutMs: duration },
-          [...Object.keys(exec), 'mode'],
-        ),
-        objectSchema(
-          { ...exec, mode: { const: 'yield' }, yieldMs: duration, timeoutMs: duration },
-          [...Object.keys(exec), 'mode', 'yieldMs'],
-        ),
+        objectSchema(exec),
         objectSchema({
           action: { const: 'read' },
           targets: {

@@ -3,7 +3,7 @@
 > Status: Current Authority
 > Authority: Current implemented builtin Tool behavior
 > Verified: 2026-12-15
-> Ownership: Builtin inventory and concrete filesystem, search, web, Exec, and Process behavior
+> Ownership: Builtin inventory and concrete filesystem, search, web, and Exec behavior
 > Ownership key: builtin-tool-capabilities
 
 ## 1. Publication and ownership
@@ -15,12 +15,12 @@
 | Filesystem | `list_dir`, `read_file`, `apply_patch`, `write_file`, `edit_file` | Agent Home-anchored Environment factories |
 | Search | `file_search`, `grep_search` | Agent Home-anchored Environment factories with optional call-level roots |
 | Web | `web_fetch` | Enabled by the Environment contribution option |
-| Exec/Process | `exec`, `process` | Independently enabled by Environment contribution options |
+| Exec | `exec` | Enabled by the Environment contribution option |
 | Memory | `memory_search`, `memory_get`, `memory_write` | Memory manager and Unit are created; behavior belongs to [Memory](memory.md) |
 | Subagent | `task` | Subagent Tool Unit is created; orchestration belongs to [Runtime](runtime.md) |
 | Skills | `skill` | Runtime registers one Home-bound loading Tool; normal visibility, deny and Turn authority apply |
 
-The default Runtime builder enables web, Exec, and Process, while explicit Unit options remain the publication control. All Builtins enter the same portable Tool Registry path described by [Tool Contract and Policy](tools.md); this page does not redefine generic validation, policy, approval, or Hook semantics.
+The default Runtime builder enables web and Exec, while explicit Unit options remain the publication control. All Builtins enter the same portable Tool Registry path described by [Tool Contract and Policy](tools.md); this page does not redefine generic validation, policy, approval, or Hook semantics.
 
 `skill` accepts only `{ name }`. It checks the active session/Turn and bound Turn
 authority plus that Turn's captured selection, discovers the name afresh and
@@ -100,31 +100,26 @@ For HTML, it removes script, style, and noscript content, maps common structural
 
 The singleton binds no filesystem path. Its timeout is not a Tool input and it uses its own timeout controller rather than `ToolExecutionContext.signal`.
 
-## 6. Exec modes
+## 6. Exec lifecycle
 
 `exec` accepts:
 
 ```text
 command: string
-cwd?: string
-                        # relative to Agent Home; omission uses Agent Home
+cwd?: string            # relative to Agent Home; omission uses Agent Home
 env?: Record<string, string>
-timeout?: number        # seconds; must be positive when supplied
-yieldMs?: number        # positive milliseconds
-background?: boolean
 ```
 
 Only `string:string` environment entries are accepted. Host-direct execution merges them over string-valued `process.env` entries and uses `cmd.exe /d /s /c` on Windows or `/bin/sh -c` on Unix; `shell` is false. Unix managed commands use detached process groups. Enabled sandbox execution uses a minimal trusted bootstrap environment and applies validated nonreserved caller entries only to the actual command.
 
-Exec is always blocked by an effective Tool-name deny. Before spawn it submits the normalized command, absolute `cwd`, environment overrides and foreground/background/yield facts as one `exec` operation. Manual requires human Approval and fails closed when unavailable; Smart uses finite complete-match rules or the shared Reviewer with human fallback; `allow_all` approves the request. `cwd` is execution context, not confinement. An approved request does not verify the executable selected by the Shell or provide process, filesystem, or network isolation.
+Exec is always blocked by an effective Tool-name deny. Before spawn it submits one flat authorization operation, `{ action: 'exec', command, cwd, env }`, with the normalized command, absolute `cwd`, and environment overrides. Manual requires human Approval and fails closed when unavailable; Smart uses finite complete-match rules or the shared Reviewer with human fallback; `allow_all` approves the request. `cwd` is execution context, not confinement. An approved request does not verify the executable selected by the Shell or provide process, filesystem, or network isolation.
 
-| Mode | Selection | Behavior |
-|---|---|---|
-| Foreground | Neither `background` nor valid `yieldMs` | Waits for completion; default timeout is 30 seconds |
-| Yield | Positive `yieldMs`, without `background` | Races completion against the deadline; completed commands return normally, still-running commands become background-visible |
-| Background | `background: true` | Waits only for successful spawn and returns a `runId` immediately |
-
-An explicit timeout applies to every mode. Background and yield modes have no implicit 30-second timeout. Host-direct foreground commands bypass the registry; sandbox foreground execution has a private resource entry that is not Process-visible. Managed yield/background commands create records. Output combines stdout and stderr chunks in observed timestamp order and reports real Framework activity. Non-zero exit, timeout, and Abort are failed Tool executions; `ToolExecutionContext.signal` is passed to process execution until ownership is handed to ProcessRegistry.
+Both host-direct and Sandbox commands register a managed process before startup
+and await a confirmed outcome. There is no command-local timeout or background
+mode. A Root Tool call can request Yield with `control.yieldAfterMs` in the
+common Tool envelope; Yield releases the Turn's wait without changing process
+ownership or the Host's total deadline. Delegated Turns wait without Yield.
+[Tools and Hooks](../specifications/tools-and-hooks.md) owns the Host lifecycle.
 
 ### Opt-in native sandbox
 
@@ -178,33 +173,34 @@ and user rules in software, as described above.
 
 ## 7. Process management
 
-`process` manages background-visible records created by `exec`:
+`ProcessRegistry` owns Session-scoped OS process records, controls, and output;
+the Host owns Tool execution records and their public IDs. The separate
+`process` Tool is no longer published. The Model uses the Host's `tool_ctl`
+with a Tool execution ID to request Abort or read a snapshot, not an internal
+process ID.
 
-```text
-{ action: 'list' }
-{ action: 'status', runId }
-{ action: 'log', runId, tailLines? }
-{ action: 'kill', runId }
-```
+The Registry admits at most eight managed process reservations, including
+records with unconfirmed cleanup, and retains at most 32 released terminal
+records. Both runners stream stdout and stderr into one buffer per record,
+retaining up to 1 MiB of recent output including any truncation marker. `exec`
+reads that buffer for live snapshots and final results. The Host separately
+bounds the snapshot returned by `tool_ctl`.
 
-`ProcessRegistry` is a module-level in-memory singleton shared by both Tools. Records are owned and queried by Session. It admits at most eight managed resource reservations, including terminal records whose cleanup remains unconfirmed, retains only the newest 1 MiB of managed output with an explicit truncation marker, and retains at most 32 released terminal managed records. Private foreground sandbox resources do not consume those quotas or appear in Process queries. Records track command, working directory, lifecycle status, visibility, timing, PID, bounded output, exit data, control ownership and whether a yield promoted the process.
-
-Pure host-direct foreground processes are not registered. Managed startup records are internal; immediate background becomes visible after successful startup/handoff, and yield promotes only a still-running record. Successful handoff removes Parent Abort ownership. `list` returns only visible managed records owned by the calling Session in creation order; status, log, and kill reject internal, foreground, unknown, or cross-Session IDs. Logs may return a positive `tailLines` suffix. Forks inherit no records. Session deletion and bounded Host shutdown visit unreleased controls even after command termination, including private foreground entries; unconfirmed cleanup remains owned and is reported as failure.
-
-`kill` is idempotent for released terminal or concurrently disappeared processes and records manual termination as `aborted`. Host-direct Windows termination tries `taskkill /T /PID` and escalates to `/F /T /PID`; Unix uses process groups/signals as before. Sandbox termination uses its retained SDK handle, not the displayed Shell PID. Timeout and Abort reuse the corresponding control. Cleanup failure is not reported as successful kill. The registry's normal completion does not overwrite an existing terminal state; manual kill has a force-complete path to settle active-process platform races.
+Host cancellation signals the command runner. Host-direct termination uses
+the process tree on Windows or process groups on Unix; Sandbox termination
+uses the retained SDK handle. Confirmed cancellation preserves captured
+output. A cancellation request does not confirm exit or resource release;
+unreleased controls remain owned for Session deletion or bounded Host shutdown,
+and cleanup errors are reported.
 
 ## 8. Evidence
 
 | Kind | Evidence |
 |---|---|
 | Source | [Environment contribution](../../src/builtins/tools/environment/contribution.ts), [process registry](../../src/builtins/tools/environment/process/process-registry.ts) |
-| Tests | [Environment contribution tests](../../src/builtins/tools/environment/contribution.test.ts), [process registry tests](../../src/builtins/tools/environment/process/process-registry.test.ts), [Process Tool unit tests](../../src/builtins/tools/environment/process/process-tool.test.ts), [command lifecycle unit tests](../../src/builtins/tools/environment/process/run-command.test.ts), [managed-process OS integration](../../src/builtins/tools/environment/process/managed-process.integration.test.ts), [parent/descendant termination integration](../../src/builtins/tools/environment/process/kill-process-tree.integration.test.ts) |
+| Tests | [Environment contribution tests](../../src/builtins/tools/environment/contribution.test.ts), [process registry tests](../../src/builtins/tools/environment/process/process-registry.test.ts), [Exec unit tests](../../src/builtins/tools/environment/process/exec-tool.test.ts), [command lifecycle unit tests](../../src/builtins/tools/environment/process/run-command.test.ts), [managed-process OS integration](../../src/builtins/tools/environment/process/managed-process.integration.test.ts), [parent/descendant termination integration](../../src/builtins/tools/environment/process/kill-process-tree.integration.test.ts), [Sandbox integration](../../src/builtins/tools/environment/process/sandbox/mxc.integration.test.ts) |
 | Controlling authority | [Tools and Hooks Specification](../specifications/tools-and-hooks.md) |
 
-Process Tool and command-lifecycle unit tests use controlled registry records,
-child-process events and termination results to verify state mapping without
-depending on operating-system termination latency. Integration tests exercise
-real background kill, Abort, deadline termination and parent/descendant cleanup.
-The managed-process integration cases use the existing process-tree integration
-layer's explicit 10-second test budget; the default unit timeout and production
-termination policy are unchanged.
+Unit tests cover shared snapshot and final output, bounded Registry retention,
+and command outcomes without depending on OS termination latency. Integration
+tests cover Abort, process-tree cleanup, and Sandbox snapshots and cancellation.

@@ -316,7 +316,7 @@ describe('Tool group presentation', () => {
           { operation: 'delete', path: `C:\\work\\${id}-old.txt` },
         ] },
         { action: 'exec', command: 'echo FIRST &&\necho SECOND', cwd: 'C:\\work',
-          env: {}, mode: 'foreground', timeoutMs: 1000 },
+          env: {} },
         { action: 'tool_call', input: { task: 'fallback-input' } },
       ],
     }));

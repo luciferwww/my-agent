@@ -465,6 +465,20 @@ export function applyAgentEvent(
       break;
     }
 
+    case 'background_executions':
+      if (!Number.isSafeInteger(event.count) || event.count === undefined || event.count < 1) {
+        protocolError('Background execution count must be a positive safe integer');
+        break;
+      }
+      appendConversationItem(state, {
+        kind: 'system',
+        label: 'Background',
+        turnId: event.turnId,
+        text: `At Turn end: ${event.count} background execution${event.count === 1 ? '' : 's'} still running`,
+      }, context);
+      scroll();
+      break;
+
     case 'request_end':
       state.isSending = false;
       appendConversationItem(state, {

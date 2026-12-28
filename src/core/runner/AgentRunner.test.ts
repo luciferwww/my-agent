@@ -30,7 +30,7 @@ import type { HookProjection, ToolProjection } from '../registry/index.js';
 import type { AgentEvent, AgentRunnerConfig, RunParams, RunResult, SteeringMessage } from './types.js';
 
 type LegacyTestRunParams = Omit<
-  RunParams,
+  Extract<RunParams, { message: unknown }>,
   'resolvedModel' | 'toolProjection' | 'hookProjection' | 'toolPolicy'
 > & {
   model: string;
@@ -233,7 +233,7 @@ function createMockLLMClient(responses: LegacyTestStreamEvent[][]): ModelInvocat
               call: {
                 callId: event.id,
                 name: event.name,
-                input: { state: 'ready', value: event.input },
+                input: { state: 'ready', value: { input: event.input } },
               },
             }
           : event;
@@ -1264,7 +1264,6 @@ describe('AgentRunner', () => {
         subagentDepth: 0,
         signal: expect.any(AbortSignal),
         executionId: expect.any(String),
-        reportActivity: expect.any(Function),
       }));
     });
 
@@ -1407,7 +1406,8 @@ describe('AgentRunner', () => {
           type: 'host_task_completion',
           completion: expect.objectContaining({
             executionId: 'execution-recovery-2',
-            status: 'aborted',
+            status: 'outcome_unknown',
+            reason: 'host_recovery',
           }),
         }),
       ]));
@@ -1643,7 +1643,7 @@ describe('AgentRunner', () => {
               call: {
                 callId: 'tool_01',
                 name: 'search',
-                input: { state: 'ready', value: {} },
+                input: { state: 'ready', value: { input: {} } },
               },
             } as ModelStreamEvent;
             yield {
@@ -1827,7 +1827,7 @@ describe('AgentRunner', () => {
               call: {
                 callId: 'task-call',
                 name: 'task_spike',
-                input: { state: 'ready', value: {} },
+                input: { state: 'ready', value: { input: {} } },
               },
             } as ModelStreamEvent;
             yield {
@@ -1846,7 +1846,7 @@ describe('AgentRunner', () => {
               call: {
                 callId: 'wait-call',
                 name: 'scope_control_spike',
-                input: { state: 'ready', value: { action: 'wait' } },
+                input: { state: 'ready', value: { input: { action: 'wait' } } },
               },
             } as ModelStreamEvent;
             yield {
@@ -3231,9 +3231,68 @@ describe('AgentRunner', () => {
       expect(result.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
       expect(result.toolRounds).toBe(0);
       expect(llmCalled).toBe(false);
+      expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).filter(
+        record => record.type === 'turn_aborted' && record.turnId === 't-early-abort',
+      )).toHaveLength(1);
       // The run_start and run_end event pair remains complete.
       expect(events.find(e => e.type === 'run_start')).toBeDefined();
       expect(events.find(e => e.type === 'run_end')).toBeDefined();
+
+      const requests: ModelInvocationRequest[] = [];
+      const nextRunner = new AgentRunner({
+        sessionManager,
+        llmClient: {
+          async *chatStream(request) {
+            requests.push(request);
+            yield { type: 'message_start' };
+            yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0 } };
+          },
+          async chat() { throw new Error('Not used'); },
+        },
+      });
+      await nextRunner.run({
+        sessionId: MAIN_SESSION_ID, message: 'Continue', model: 'test',
+        systemPrompt: '', turnId: 'after-early-abort',
+      });
+      expect(requests[0]?.messages).toContainEqual(expect.objectContaining({
+        origin: 'host', content: expect.stringContaining('t-early-abort'),
+      }));
+    });
+
+    it('projects abort facts only from retained active history', async () => {
+      await sessionManager.appendTurnAborted(MAIN_SESSION_ID, 'before-compaction');
+      const base = await appendPersistedMessage(sessionManager, { role: 'user', content: 'base' });
+      await appendPersistedMessage(sessionManager, { role: 'assistant', content: 'abandoned branch' });
+      await sessionManager.appendTurnAborted(MAIN_SESSION_ID, 'abandoned-abort');
+      sessionManager.branch(MAIN_SESSION_ID, base.id);
+      const retained = await appendPersistedMessage(sessionManager, { role: 'assistant', content: 'active branch' });
+      await sessionManager.appendTurnAborted(MAIN_SESSION_ID, 'active-abort');
+      await sessionManager.appendCompactionRecord(MAIN_SESSION_ID, {
+        type: 'compaction', id: 'compaction-test', timestamp: new Date().toISOString(),
+        summary: 'Earlier history.', tokensBefore: 100, tokensAfter: 10,
+        trigger: 'manual', droppedMessages: 1,
+      }, retained.id);
+
+      const requests: ModelInvocationRequest[] = [];
+      const runner = new AgentRunner({
+        sessionManager,
+        llmClient: {
+          async *chatStream(request) {
+            requests.push(request);
+            yield { type: 'message_start' };
+            yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0 } };
+          },
+          async chat() { throw new Error('Not used'); },
+        },
+      });
+      await runner.run({
+        sessionId: MAIN_SESSION_ID, message: 'Continue', model: 'test',
+        systemPrompt: '', turnId: 'after-compaction',
+      });
+      const history = JSON.stringify(requests[0]?.messages);
+      expect(history).toContain('active-abort');
+      expect(history).not.toContain('abandoned-abort');
+      expect(history).not.toContain('before-compaction');
     });
 
     // Abort during streaming persists a partial assistant with abort metadata.
@@ -3271,6 +3330,9 @@ describe('AgentRunner', () => {
 
       expect(result.stopReason).toBe('aborted');
       expect(result.text).toBe('partial reply…');
+      expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).filter(
+        record => record.type === 'turn_aborted' && record.turnId === 't-stream-abort',
+      )).toHaveLength(1);
 
       // The final assistant record carries abort metadata.
       const records = sessionManager.getMessages(MAIN_SESSION_ID);

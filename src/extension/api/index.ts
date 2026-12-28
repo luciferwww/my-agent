@@ -89,6 +89,7 @@ export type {
   ReadAuthorizationOperation,
   ReadTarget,
   Tool,
+  ToolCapabilities,
   ToolAuthorizationErrorCode,
   ToolAuthorizationOperation,
   ToolAuthorizationRequest,
@@ -97,6 +98,7 @@ export type {
   ToolDefinition,
   ToolExecutionContext,
   ToolExecutionOutput,
+  ToolSnapshotProvider,
   WebFetchAuthorizationOperation,
   WriteAuthorizationOperation,
 } from '../../core/tools/index.js';

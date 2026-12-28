@@ -5,7 +5,7 @@ import type { Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1';
 import { Logger } from '../../../../../platform/logger/index.js';
-import type { CommandRunner, OutputChunk, RunCommandOptions } from '../exec-types.js';
+import type { CommandRunOutcome, CommandRunner, OutputChunk, RunCommandOptions } from '../exec-types.js';
 import { BOOTSTRAP_FRAME_BYTES, BOOTSTRAP_REQUEST_BYTES, ROOT_VARIABLE, validateCommandEnvironment } from './bootstrap.js';
 import type { SandboxConfig } from './config.js';
 import {
@@ -228,40 +228,34 @@ function runSandboxCommand(
   const streams: Readable[] = [];
   let root: string | undefined;
   let released = false;
-  let stopReason: 'manual' | 'timeout' | 'abort' | undefined;
+  let nativeExitObserved = false;
+  let stopRequested = false;
+  let commandStarted = false;
   let failure: Error | undefined;
   const canceled = new Error('Sandbox startup was canceled');
   let startedSettled = false;
   let resolveStarted!: (pid: number) => void;
   let rejectStarted!: (error: Error) => void;
   const started = new Promise<number>((yes, no) => { resolveStarted = yes; rejectStarted = no; });
-  // Foreground callers observe completion rather than started; the same failure is reported there.
+  // Callers observing completion do not need to consume the separate readiness rejection.
   void started.catch(() => undefined);
-  const output: string[] = [];
-  let resolveCompletion!: (value: {
-    mode: 'foreground'; status: 'completed' | 'failed' | 'timed_out' | 'aborted';
-    output: string; exitCode?: number; errorMessage?: string;
-  }) => void;
-  const completion = new Promise<{
-    mode: 'foreground'; status: 'completed' | 'failed' | 'timed_out' | 'aborted';
-    output: string; exitCode?: number; errorMessage?: string;
-  }>(yes => { resolveCompletion = yes; });
+  let resolveCompletion!: (value: CommandRunOutcome) => void;
+  const completion = new Promise<CommandRunOutcome>(yes => { resolveCompletion = yes; });
 
-  function stop(reason: 'manual' | 'timeout' | 'abort'): void {
-    stopReason ??= reason;
+  function stop(): void {
+    if (nativeExitObserved || released) return;
+    stopRequested = true;
     native?.kill();
   }
-  function stopSafely(reason: 'timeout' | 'abort') {
+  const onAbort = () => {
     try {
-      stop(reason);
+      stop();
     } catch {
       failure = new Error('Sandbox process termination failed');
       log.error('Sandbox process termination failed');
     }
-  }
-  const onAbort = () => stopSafely('abort');
-  const timeout = options.timeoutMs ? setTimeout(() => stopSafely('timeout'), options.timeoutMs) : undefined;
-  if (options.signal?.aborted) stopReason = 'abort';
+  };
+  if (options.signal?.aborted) stopRequested = true;
   else options.signal?.addEventListener('abort', onAbort, { once: true });
 
   function rejectStart(error: Error) {
@@ -271,7 +265,6 @@ function runSandboxCommand(
   }
   function push(stream: 'stdout' | 'stderr', text: string) {
     if (!text) return;
-    output.push(text);
     const chunk: OutputChunk = { stream, text, timestamp: Date.now() };
     (stream === 'stdout' ? options.onStdout : options.onStderr)?.(chunk);
   }
@@ -309,7 +302,7 @@ function runSandboxCommand(
             catch { throw new Error('Invalid sandbox startup frame'); }
             if (typeof frame !== 'object' || frame === null || !('type' in frame)) throw new Error('Invalid sandbox startup frame');
             if (frame.type === 'failed') {
-              if (stopReason) {
+              if (stopRequested) {
                 parsed = true;
                 rejectStart(canceled);
                 return;
@@ -323,7 +316,7 @@ function runSandboxCommand(
             // A native chunk can contain both the frame and large user output; cap only the frame.
             bytes = header.subarray(newline + 1);
             header = Buffer.alloc(0);
-            if (stopReason) rejectStart(canceled);
+            if (stopRequested) rejectStart(canceled);
             else {
               // Linux reports namespace PIDs; only the SDK root is a meaningful host process ID.
               const pid = process.platform === 'linux' ? native?.id : frame.pid;
@@ -331,6 +324,7 @@ function runSandboxCommand(
                 throw new Error('Sandbox host process ID is unavailable');
               }
               options.onSpawn?.(pid);
+              commandStarted = true;
               startedSettled = true;
               resolveStarted(pid);
             }
@@ -345,7 +339,7 @@ function runSandboxCommand(
       });
       stream.once('end', () => {
         if (finished) return;
-        if (!parsed && stopReason) {
+        if (!parsed && stopRequested) {
           rejectStart(canceled);
           finished = true;
           yes();
@@ -366,7 +360,7 @@ function runSandboxCommand(
       });
       stream.once('close', () => {
         if (finished) return;
-        if (stopReason || failure) {
+        if (stopRequested || failure) {
           finished = true;
           yes();
         } else failed(new Error(`Sandbox ${kind} closed before output completion`));
@@ -375,12 +369,10 @@ function runSandboxCommand(
   }
 
   // The Tool installs the control in its lifecycle owner before native work begins.
-  queueMicrotask(() => {
-    void (async () => {
+  const attempt = Promise.resolve().then(async () => {
       let exitCode: number | undefined;
-      let nativeReleased = false;
       try {
-        if (stopReason) {
+        if (stopRequested) {
           released = true;
           throw canceled;
         }
@@ -399,7 +391,7 @@ function runSandboxCommand(
         let sessionFilesRoot: string | undefined;
         if (options.sessionFilesSessionId) {
           const grant = await resolveSessionFilesRoot(canonicalHome, options.sessionFilesSessionId);
-          if (stopReason) throw canceled;
+          if (stopRequested) throw canceled;
           if ('reason' in grant) {
             options.onSessionFilesWithheld?.(grant.reason);
           } else if (!await canGrantSessionFiles(plan, grant.root, canonicalHome)) {
@@ -445,68 +437,69 @@ function runSandboxCommand(
           const probe = sdk.probe(request);
           if (probe.tier !== 'base-container') throw new Error(`Sandbox request is unsupported: ${probe.error ?? 'native policy unavailable'}`);
         }
-        if (stopReason) throw canceled;
+        if (stopRequested) throw canceled;
         native = await sdk.spawn(request);
         const input = native.standardInput;
         if (!input) throw new Error('Sandbox stdin is unavailable');
         const stdout = watch(native.standardOutput, 'stdout');
         const stderr = watch(native.standardError, 'stderr');
         outputWaits = [stdout, stderr];
-        nativeWait = native.wait();
+        nativeWait = native.wait().then(result => {
+          nativeExitObserved = true;
+          return result;
+        });
         input.once('error', error => {
-          if (!released && !stopReason) {
+          if (!released && !stopRequested) {
             failure = error;
             rejectStart(error);
             try { native?.kill(); } catch { log.error('Sandbox stdin failure cleanup remains unconfirmed'); }
           }
         });
-        if (stopReason) {
+        if (stopRequested) {
           rejectStart(canceled);
           native.kill();
           input.end();
         } else input.end(envelope);
         const [result] = await Promise.all([nativeWait, stdout, stderr]);
         exitCode = result.exitCode;
-        nativeReleased = true;
       } catch (error) {
         if (error !== canceled) failure ??= error instanceof Error ? error : new Error('Sandbox execution failed');
         rejectStart(failure ?? canceled);
         if (native) {
           try {
-            native.kill();
+            if (!nativeExitObserved) native.kill();
             nativeWait ??= native.wait();
             const result = await nativeWait;
             exitCode = result.exitCode;
-            nativeReleased = true;
+            nativeExitObserved = true;
           } catch {
             log.error('Sandbox native cleanup remains unconfirmed');
           }
         }
       } finally {
-        if (timeout) clearTimeout(timeout);
         options.signal?.removeEventListener('abort', onAbort);
         if (failure) {
           for (const stream of streams) stream.destroy();
           await Promise.allSettled(outputWaits);
         }
         // A failed wait/free leaves the private root in place for shutdown.
-        if (!native || nativeReleased) {
+        if (!native || nativeExitObserved) {
           try {
             native?.dispose();
             if (root) await rm(root, { recursive: true, force: true });
             released = true;
           } catch {
-            failure = new Error('Sandbox resource cleanup failed');
             log.error('Sandbox resource cleanup remains unconfirmed');
           }
         }
-        let status: 'failed' | 'timed_out' | 'aborted' | 'completed' = failure ? 'failed'
-          : stopReason === 'timeout' ? 'timed_out'
-          : stopReason ? 'aborted'
-          : failure || exitCode !== 0 ? 'failed' : 'completed';
-        let errorMessage = status === 'timed_out' && options.timeoutMs
-          ? `Process timed out after ${options.timeoutMs / 1000} seconds`
-          : failure?.message;
+      }
+      // Leave completion pending when native exit is unknown; Host grace and Registry cleanup still own it.
+      if (!native || nativeExitObserved) {
+        let status: CommandRunOutcome['status'] = failure ? 'failed'
+          : commandStarted && exitCode === 0 ? 'completed'
+          : stopRequested ? 'aborted'
+          : exitCode !== 0 ? 'failed' : 'completed';
+        let errorMessage = failure?.message;
         rejectStart(new Error(errorMessage ?? 'Sandbox ended before command readiness'));
         try {
           options.onExit?.({ status, exitCode, errorMessage });
@@ -515,18 +508,16 @@ function runSandboxCommand(
           errorMessage = 'Sandbox terminal observer failed';
           log.error(errorMessage);
         }
-        resolveCompletion({ mode: 'foreground', status, output: output.join(''), exitCode, errorMessage });
+        resolveCompletion({ status, exitCode, errorMessage });
       }
-    })();
   });
   return {
     started, completion,
     control: {
-      sandboxed: true,
       get released() { return released; },
-      async terminate(reason: 'manual' | 'timeout' | 'abort') {
-        stop(reason);
-        await completion;
+      async terminate() {
+        stop();
+        await attempt;
         if (!released) throw new Error('Sandbox cleanup remains unconfirmed');
       },
     },

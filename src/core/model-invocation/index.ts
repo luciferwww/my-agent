@@ -45,6 +45,8 @@ export {
 export {
   renderExecutionAcceptedReceipt,
   renderHostTaskCompletion,
+  renderTurnAborted,
+  projectToolResultContent,
 } from './lifecycle-projection.js';
 export type {
   ContextLimitCorrection,

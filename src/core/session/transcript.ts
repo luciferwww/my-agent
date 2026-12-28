@@ -5,6 +5,7 @@ import { isCanonicalSessionId, SessionDataError } from './store.js';
 import { withFileLock } from './lock.js';
 import { isToolAuthorizationMetadata } from '../approval/index.js';
 import { captureToolAuthorizationRequest } from '../tools/operation-authorization.js';
+import { hostCompletionMatchesTerminal } from '../tools/execution.js';
 import { ATTACHMENT_RAW_MAX_BYTES, SUPPORTED_IMAGE_MIME } from '../media/constants.js';
 import type { CompactionRecord, TranscriptEntry, TranscriptState } from './types.js';
 import {
@@ -34,7 +35,7 @@ const OUTCOME_UNKNOWN_REASONS = new Set([
   'cancellation_grace_expired',
   'host_recovery',
 ]);
-const HOST_COMPLETION_STATUSES = new Set(['success', 'failed', 'aborted']);
+const HOST_COMPLETION_STATUSES = new Set(['success', 'failed', 'aborted', 'outcome_unknown']);
 const TOOL_RESULT_STATUSES = new Set(['success', 'error', 'denied', 'aborted']);
 
 /**
@@ -423,8 +424,11 @@ function assertTranscriptEntry(
         if (
           accepted.turnId !== entry.turnId
           || accepted.toolName !== completion.toolName
-          || hostCompletionStatus(terminal.outcome) !== completion.status
-          || terminal.content !== completion.content
+          || !hostCompletionMatchesTerminal({
+            status: completion.status,
+            content: completion.content,
+            reason: completion.reason,
+          }, terminal, true)
         ) {
           throw new SessionDataError(
             `Session Transcript Host completion "${entry.id}" conflicts with its execution facts.`,
@@ -450,13 +454,6 @@ function assertTranscriptEntry(
         );
       }
   }
-}
-
-function hostCompletionStatus(
-  outcome: Extract<TranscriptEntry, { type: 'tool_execution_terminal' }>['outcome'],
-): 'success' | 'failed' | 'aborted' {
-  if (outcome === 'success' || outcome === 'failed') return outcome;
-  return 'aborted';
 }
 
 function assertInvocation(value: unknown, entryId: string): void {

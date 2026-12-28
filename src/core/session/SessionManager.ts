@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { SessionError, SessionWorkDirectoryError } from './errors.js';
 import { withFileLock } from './lock.js';
 import type { AuthorizationResult } from '../tools/operation-authorization.js';
+import { captureToolAuthorizationRequest } from '../tools/operation-authorization.js';
 import { isCanonicalSessionId, loadStore, loadStoreForMaintenance, updateStore } from './store.js';
 import {
   loadTranscript,
@@ -20,6 +21,7 @@ import type {
   ExecutionTerminalFact,
   HostTaskCompletion,
 } from '../tools/execution.js';
+import { hostCompletionMatchesTerminal } from '../tools/execution.js';
 import type {
   AsyncToolTranscriptRecord,
   ResolvedSession,
@@ -55,6 +57,7 @@ import type {
 import {
   normalizeReasoningPreference,
   projectThinkingText,
+  projectToolResultContent,
   type ReasoningPreference,
 } from '../model-invocation/index.js';
 import { Logger } from '../../platform/logger/index.js';
@@ -1104,6 +1107,8 @@ export class SessionManager {
     sessionId: string,
     input: Pick<ToolAuthorizationRequestRecord, 'requestId' | 'executionId' | 'operations'>,
   ): Promise<void> {
+    const { requestId, executionId } = input;
+    const { operations } = captureToolAuthorizationRequest({ operations: input.operations }, requestId);
     await this.withTranscriptWrite(sessionId, async () => {
       const state = this.ensureTranscriptLoaded(sessionId);
       const records = this.asyncToolRecords(state);
@@ -1124,7 +1129,7 @@ export class SessionManager {
         id: randomUUID(),
         parentId: state.leafId,
         timestamp: this.nowIso(),
-        ...input,
+        requestId, executionId, operations,
       });
     });
   }
@@ -1287,8 +1292,7 @@ export class SessionManager {
       if (
         accepted.turnId !== input.turnId
         || accepted.toolName !== input.completion.toolName
-        || this.hostCompletionStatus(terminal.outcome) !== input.completion.status
-        || terminal.content !== input.completion.content
+        || !hostCompletionMatchesTerminal(input.completion, terminal)
       ) {
         throw this.lifecycleConflict(
           `Host completion "${input.completion.executionId}" conflicts with its execution facts.`,
@@ -1305,8 +1309,7 @@ export class SessionManager {
         if (
           existing.turnId === input.turnId
           && existing.completion.toolName === input.completion.toolName
-          && existing.completion.status === input.completion.status
-          && existing.completion.content === input.completion.content
+          && hostCompletionMatchesTerminal(existing.completion, terminal, true)
         ) {
           return existing.id;
         }
@@ -1596,13 +1599,6 @@ export class SessionManager {
     );
   }
 
-  private hostCompletionStatus(
-    outcome: ToolExecutionTerminalRecord['outcome'],
-  ): HostTaskCompletion['status'] {
-    if (outcome === 'success' || outcome === 'failed') return outcome;
-    return 'aborted';
-  }
-
   private lifecycleConflict(message: string): SessionError {
     return new SessionError('SESSION_DATA_INVALID', message);
   }
@@ -1613,22 +1609,11 @@ export class SessionManager {
 
   /** Caps persisted tool-result blocks when both head and tail limits are set. */
   private capToolResults(blocks: ContentBlock[]): ContentBlock[] {
-    const { toolResultHeadChars, toolResultTailChars } = this.options;
-    if (!toolResultHeadChars || !toolResultTailChars) {
-      return blocks;
-    }
-
-    const maxChars = toolResultHeadChars + toolResultTailChars;
+    if (!this.options.toolResultHeadChars || !this.options.toolResultTailChars) return blocks;
     return blocks.map((block) => {
-      if (block.type !== 'tool_result' || block.content.length <= maxChars) {
-        return block;
-      }
-      const head = block.content.slice(0, toolResultHeadChars);
-      const tail = block.content.slice(-toolResultTailChars);
-      const capped = `${head}\n\n...\n\n${tail}`
-        + `\n\n[Tool result trimmed: kept first ${toolResultHeadChars} and last ${toolResultTailChars}`
-        + ` of ${block.content.length} chars]`;
-      return { ...block, content: capped };
+      if (block.type !== 'tool_result') return block;
+      const content = projectToolResultContent(block.content, this.options);
+      return content === block.content ? block : { ...block, content };
     });
   }
 

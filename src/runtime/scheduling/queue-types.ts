@@ -5,6 +5,7 @@ import type {
 } from '../../core/model-invocation/index.js';
 import type { CanonicalModelIdentity } from '../../core/model-resolution/index.js';
 import type { ContentBlock } from '../../core/session/types.js';
+import type { HostTaskCompletion } from '../../core/tools/execution.js';
 
 export type MessageRouteContext = {
   originChannel?: ChannelRuntimeBinding;
@@ -28,3 +29,11 @@ export type QueuedUserMessage = {
    */
   originMessageId: string;
 };
+
+export type QueuedHostMessage = {
+  kind: 'host';
+  sessionId: string;
+  completion: HostTaskCompletion;
+};
+
+export type QueuedSessionMessage = QueuedUserMessage | QueuedHostMessage;

@@ -3,7 +3,6 @@ import type { ToolExecutionContext, ToolExecutionOutput } from './types.js';
 const turnAuthoritySignals = new WeakMap<ToolExecutionContext, AbortSignal>();
 
 export const MAX_TOOL_EXECUTION_SLOTS = 8;
-export const TOOL_IDLE_TIMEOUT_MS = 5 * 60 * 1_000;
 export const TOOL_TOTAL_TIMEOUT_MS = 60 * 60 * 1_000;
 export const TOOL_CANCELLATION_GRACE_MS = 10 * 1_000;
 
@@ -14,9 +13,10 @@ export type ExecutionOutcome =
   | 'outcome_unknown';
 
 export type ExecutionCancelReason =
-  | 'idle_timeout'
   | 'total_timeout'
   | 'root_abort'
+  | 'tool_ctl'
+  | 'generation_retirement'
   | 'shutdown';
 
 export type ExecutionTerminalReason =
@@ -42,6 +42,14 @@ export type ExecutionTerminalFact =
       readonly reason: 'cancellation_grace_expired' | 'host_recovery';
     };
 
+/** Internal result from a Tool that observed cancellation settle. */
+export class ConfirmedToolCancellation extends Error {
+  constructor(readonly content: string) {
+    super('Tool cancellation confirmed.');
+    this.name = 'ConfirmedToolCancellation';
+  }
+}
+
 export interface ExecutionAcceptedReceipt {
   readonly executionId: string;
   readonly status: 'accepted';
@@ -50,8 +58,23 @@ export interface ExecutionAcceptedReceipt {
 export interface HostTaskCompletion {
   readonly executionId: string;
   readonly toolName: string;
-  readonly status: 'success' | 'failed' | 'aborted';
+  readonly status: ExecutionOutcome;
   readonly content: string;
+  readonly reason?: ExecutionTerminalReason;
+}
+
+export function hostCompletionMatchesTerminal(
+  completion: { readonly status: unknown; readonly content: unknown; readonly reason?: unknown },
+  terminal: ExecutionTerminalFact,
+  allowLegacy = false,
+): boolean {
+  // Older transcripts folded unknown outcomes into aborted and omitted reasons.
+  const statusMatches = completion.status === terminal.outcome
+    || (allowLegacy && terminal.outcome === 'outcome_unknown'
+      && completion.status === 'aborted' && completion.reason === undefined);
+  return statusMatches
+    && completion.content === terminal.content
+    && (completion.reason === terminal.reason || (allowLegacy && completion.reason === undefined));
 }
 
 /**
@@ -70,6 +93,10 @@ export function bindToolTurnAuthority<T extends ToolExecutionContext>(
 
 export function getToolTurnAuthority(context: ToolExecutionContext): AbortSignal {
   return turnAuthoritySignals.get(context) ?? context.signal;
+}
+
+export function unbindToolTurnAuthority(context: ToolExecutionContext): void {
+  turnAuthoritySignals.delete(context);
 }
 
 export type SupervisedToolExecute = (

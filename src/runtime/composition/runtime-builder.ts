@@ -86,6 +86,7 @@ import {
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
 import { getToolTurnAuthority } from '../../core/tools/execution.js';
+import { createToolControl } from '../../core/runner/async-tools/tool-control.js';
 import type { ActiveParentTurn } from '../subagent-orchestration.js';
 import type { MessageRouteContext } from '../scheduling/queue-types.js';
 import { classifyRuntimeError } from '../errors.js';
@@ -107,6 +108,7 @@ export interface RuntimeApplicationKernel {
   onChannelMessage(binding: ChannelRuntimeBinding, request: ChannelRunRequest): Promise<void>;
   onInteractionResponse(binding: ChannelRuntimeBinding, response: TurnInteractionResponse): void;
   getPendingApprovals(sessionId?: string): readonly ApprovalRequest[];
+  isExecutionAwaitingDecision(sessionId: string, executionId: string): boolean;
   querySessionsNeedingAbort(): string[];
   abortTurn(sessionId: string): { aborted: boolean; dropped: number };
   blockingTurnIds(generation: number): readonly string[];
@@ -187,7 +189,7 @@ export async function buildRuntimeHandle(
       : compositionManager?.currentChannelBindings() ?? [];
     const deliveries: Promise<void>[] = [];
     const terminal = event.type === 'run_end' || event.type === 'request_end'
-      || event.type === 'subagent_end';
+      || event.type === 'subagent_end' || event.type === 'background_executions';
     const track = (
       owner: string,
       invoke: () => unknown,
@@ -452,6 +454,14 @@ export async function buildRuntimeHandle(
       channelHost,
       {
         llmConfiguration: bootstrap.resources.appConfig.llm,
+        toolControl: createToolControl(
+          resources.sessionExecutions,
+          (sessionId, executionId) => {
+            if (!kernel) throw new Error('Runtime Application kernel is not ready.');
+            return kernel.isExecutionAwaitingDecision(sessionId, executionId);
+          },
+          failure => log.error('Tool execution cancellation failed', failure),
+        ),
         createBuiltinProviderUnit: bootstrap.dependencies.createBuiltinProviderUnit,
         candidateCleanupTimeoutMs: deadlinePolicy.candidateCleanupMs,
         retirementDrainTimeoutMs: deadlinePolicy.retirementGracefulDrainMs,
@@ -633,37 +643,49 @@ export async function buildRuntimeHandle(
         if (settingsReport.residuals.length === 0 && settingsReport.failed.length === 0) completed.push('settings');
       }
 
-      const sessionCleanup = await budget.raceRemainingLazy(
-        async () => {
-          await maintenancePass;
-          await bootstrap.resources.sessionManager.close();
-        },
-      );
-      if (sessionCleanup.outcome === 'completed') {
-        completed.push('sessionManager');
-      } else if (sessionCleanup.outcome === 'failed') {
-        failed.push({ resource: 'sessionManager', message: sessionCleanup.message });
-      } else {
+      if (bootstrap.resources.sessionExecutions.entries().length > 0) {
         residuals.push({
           owner: 'resource',
           phase: 'session-cleanup',
-          message: 'Session cleanup did not converge before the shutdown deadline.',
-        });
-      }
-
-      const processCleanup = await budget.raceRemainingLazy(
-        () => bootstrap.resources.managedProcessLifecycle.shutdown(),
-      );
-      if (processCleanup.outcome === 'completed') {
-        completed.push('managedProcesses');
-      } else if (processCleanup.outcome === 'failed') {
-        failed.push({ resource: 'managedProcesses', message: processCleanup.message });
-      } else {
-        residuals.push({
+          message: 'Session resources are retained until process exit because tool executions have not converged.',
+        }, {
           owner: 'resource',
           phase: 'managed-process-cleanup',
-          message: 'Managed process cleanup did not converge before the shutdown deadline.',
+          message: 'Managed process resources are retained until process exit because tool executions have not converged.',
         });
+      } else {
+        const sessionCleanup = await budget.raceRemainingLazy(
+          async () => {
+            await maintenancePass;
+            await bootstrap.resources.sessionManager.close();
+          },
+        );
+        if (sessionCleanup.outcome === 'completed') {
+          completed.push('sessionManager');
+        } else if (sessionCleanup.outcome === 'failed') {
+          failed.push({ resource: 'sessionManager', message: sessionCleanup.message });
+        } else {
+          residuals.push({
+            owner: 'resource',
+            phase: 'session-cleanup',
+            message: 'Session cleanup did not converge before the shutdown deadline.',
+          });
+        }
+
+        const processCleanup = await budget.raceRemainingLazy(
+          () => bootstrap.resources.managedProcessLifecycle.shutdown(),
+        );
+        if (processCleanup.outcome === 'completed') {
+          completed.push('managedProcesses');
+        } else if (processCleanup.outcome === 'failed') {
+          failed.push({ resource: 'managedProcesses', message: processCleanup.message });
+        } else {
+          residuals.push({
+            owner: 'resource',
+            phase: 'managed-process-cleanup',
+            message: 'Managed process cleanup did not converge before the shutdown deadline.',
+          });
+        }
       }
 
       const pendingFanouts = [...pendingTerminalFanouts.values()];
@@ -878,7 +900,6 @@ async function assembleLoadedRuntimeUnits(params: {
     agentHome: options.agentHome,
     webFetchEnabled: true,
     execEnabled: true,
-    processEnabled: true,
     sandbox,
     commandRunner: commandRunnerForTurn,
     ...((process.platform === 'win32' || process.platform === 'linux')
@@ -946,6 +967,7 @@ async function assembleLoadedRuntimeUnits(params: {
         sessionManager: resources.sessionManager, currentTask: execution.message, child: true,
         getMode: parent.getPermissionState,
         getUserAuthorization: () => parent.getUserAuthorization?.(),
+        compaction: resources.resolvedConfig.compaction,
       });
       return createToolAuthorizationPort({
         evaluator, approval: parent.approvalCapability,
@@ -1013,7 +1035,6 @@ function createRuntimeDependencies(
           agentHome: options.agentHome,
           webFetchEnabled: options.webFetchEnabled ?? true,
           execEnabled: options.execEnabled ?? true,
-          processEnabled: options.processEnabled ?? true,
           commandRunner: options.commandRunner,
           sandbox: options.sandbox,
           resolveFilesystemPlan: options.resolveFilesystemPlan,

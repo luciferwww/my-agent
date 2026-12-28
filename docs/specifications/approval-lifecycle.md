@@ -38,9 +38,9 @@ code rejects the shared Error with the same Runtime-assigned requestId.
 | approved | Permission for this complete request only; retain actual user, session_allow_all, smart_rule or smart_reviewer source |
 | policy_denied | A hard constraint prohibits the request; no user/Model override |
 | user_denied | Actual user refusal or cancellation of this grant |
-| approval_unavailable | Human decision is needed but no eligible, approval-capable client/Channel can receive it |
+| approval_unavailable | The execution cannot start a new authorization after Yield, or a required human decision cannot be delivered to an eligible client/Channel |
 | invalid_request | Invalid authorization request, distinct from Tool-input validation before execution |
-| execution_timeout | Execution idle_timeout/total_timeout; preserve the producing cause rather than flatten to Turn Abort |
+| execution_timeout | Execution total deadline; preserve the producing cause rather than flatten to Turn Abort |
 | aborted | Root/Turn Abort, Shutdown, other execution cancellation or execution end |
 | failed | Authorization processing or required Host capability failed, not user refusal |
 
@@ -171,7 +171,10 @@ requests and cannot be recorded as authorization of future operations.
 
 - Each Tool execution may create multiple serial/concurrent requests with independent Runtime IDs. callId/executionId identify ownership, not a 1:1 approval key.
 - No single-pending restriction or authorization serial queue is introduced.
-- Requests have no separate approval timer. The existing five-minute idle/sixty-minute total execution limits and slots remain active during rules, review and human waiting; do not pause, reset or fake activity.
+- Requests have no separate approval timer or inactivity timeout. Execution
+  slots and the 60-minute total deadline remain active during rule evaluation,
+  Reviewer calls and human waiting. An execution cannot Yield with a request
+  in flight and cannot obtain new authorization after Yield.
 - Execution timeout, Abort, Shutdown or execution end revokes all its active requests, closes human pending and invalidates late Allow/Reviewer results.
 - One pending entry retains source context and one Abort listener. Final settlement cleans the entry/listeners before Promise completion and closure.
 - Each request finalizes exactly once after checks and necessary recording, not on receipt of a candidate.
@@ -179,6 +182,12 @@ requests and cannot be recorded as authorization of future operations.
 - Late responses are ignored and may be logged.
 - Origin Channel scope is enforced for requests, responses, and closure;
   no-Origin requests permit decisions from candidate Channels.
+- A Host completion and a Child's Agent-authored initial task are not user
+  requests. A Host-origin Turn does not inherit an earlier authorization or
+  Origin route. Actual user steering updates current authorization context
+  under the ordinary rules; it grants neither approval nor an Origin route.
+  If Smart lacks required trusted user facts, apply the existing human
+  fallback and routing rules, not a Host-origin bypass or blanket denial.
 - Use the actual execution signal, retaining Parent/Turn cancellation and producing timeout causes; do not reconstruct cancellation by ID lookup.
 - Shutdown settles pending requests as aborted before Channels stop.
 - Closure notification failure is contained after Promise settlement.
@@ -196,7 +205,7 @@ requests and cannot be recorded as authorization of future operations.
 | Condition | Result |
 |---|---|
 | Turn Abort or Runtime Shutdown | aborted |
-| Execution idle/total timeout | execution_timeout |
+| Execution total deadline | execution_timeout |
 | Missing handler or no accepting candidate, including zero Channels/all adapter failures | approval_unavailable |
 | Individual Client disconnects | No settlement; request stays pending |
 | Unhandled manager delivery-handler exception | `failed` |

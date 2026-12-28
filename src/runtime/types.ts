@@ -18,7 +18,7 @@ import type { SessionManager, SessionManagerOptions } from '../core/session/Sess
 import type { RuntimeContributionUnit } from '../core/registry/index.js';
 import type { ContextFile } from '../core/agent-context/types.js';
 import type { AgentDefinitionSnapshot } from '../core/agent-context/index.js';
-import type { AgentEvent, AgentRunner, AgentRunnerConfig } from '../core/runner/index.js';
+import type { AgentEvent, AgentRunner, AgentRunnerConfig, SessionExecutions } from '../core/runner/index.js';
 import type { RunnerConfig } from '../core/runner/config.js';
 import type { UserPromptBuilder } from '../core/prompt/UserPromptBuilder.js';
 import type {
@@ -53,6 +53,7 @@ export interface RuntimeResourceSet {
   readonly resolvedConfig: AgentDefaults;
   readonly agentHome: string;
   readonly sessionManager: SessionManager;
+  readonly sessionExecutions: SessionExecutions;
   readonly memoryManager: MemoryManager | null;
   readonly systemPromptBuilder: SystemPromptBuilder;
   readonly userPromptBuilder: UserPromptBuilder;
@@ -81,7 +82,6 @@ export interface RuntimeBuiltinToolOptions {
   agentHome: string;
   webFetchEnabled?: boolean;
   execEnabled?: boolean;
-  processEnabled?: boolean;
   sandbox?: AppConfig['agents']['sandbox'];
 }
 

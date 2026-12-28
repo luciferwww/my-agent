@@ -219,7 +219,6 @@ function setup(options: {
     },
     parentSignal: controller.signal,
     signal: executionController.signal,
-    reportActivity: vi.fn(),
   };
   return {
     setExecutionPolicy: (value: typeof executionPolicy) => { executionPolicy = value; },
@@ -418,7 +417,6 @@ describe('Runtime Subagent delegation', () => {
     const result = await port.delegate(request);
 
     expect(result.text).toBe('parent/parent-model');
-    expect(request.reportActivity).toHaveBeenCalledTimes(2);
     expect(execute.mock.calls[0]![1].identity).toEqual({
       providerId: 'parent',
       modelId: 'parent-model',

@@ -32,7 +32,7 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
 
 ## Invariants
 
-- Preflight failure does not persist current user input; current user text is excluded from Compaction input.
+- Preflight failure does not persist current user input; current user text is excluded from Compaction input. A Host completion or Child's initial Agent task is not persisted as a user message.
 - A failed attempt detaches its trailing user from the active in-memory branch; append-only JSONL remains unchanged.
 - `sanitizeSessionTail()` runs at attempt and Compaction entry; a trailing Tool Result is preserved because side effects may have occurred.
 - Already-claimed steering awaiting Model acceptance is preserved verbatim
@@ -55,12 +55,16 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
 - The original response is a Provider-order pairing barrier. Accepted ownership closes an admitted call once; its real terminal outcome is a later trusted Host completion, not a second result for the original call ID.
 - Abort prevents later Tool starts and waits for Framework terminalization or quarantine isolation before the Turn returns.
 - Compaction keeps atomic Tool Call/accepted-or-immediate-result exchanges intact, retains undelivered Host completions, and must make measurable progress.
-- Runtime places every accepted Channel user message in one per-Session FIFO.
+- Runtime places accepted Channel user messages and deferred Host completions
+  in one per-Session FIFO. Host completions are eligible at Model-call and
+  Tool-wait boundaries even when user steering is disabled. They do not skip
+  an incompatible user item ahead of them.
 - At an eligible safe point Runner synchronously claims the largest contiguous
-  compatible FIFO prefix, persists each message separately, and performs one
-  continuation Model call for the batch.
+  compatible FIFO prefix, persists each user message separately, and performs
+  one continuation Model call for the batch. Host items are recorded as
+  trusted completions, never as user messages.
 - Runner checks Abort and Model-call capacity before claim. An empty claim is
-  the final steering boundary for that Turn; claimed input is at-most-once.
+  the final user-steering boundary for that Turn; claimed input is at-most-once.
 - `maxLlmCalls` is an optional positive integer. Omission means no Model-call
   count limit; there is no hidden fallback. Active Tool work holds one shared
   completion reserve. Tool Calls returned by the last available call are paired
@@ -81,6 +85,27 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
 - Continuation budgeting runs only before another eligible Model call, after
   steering injection and with no unsettled Framework work. A completed answer or
   exhausted Model-call quota is not a reason to compact.
+
+## Host completion delivery and recovery
+
+Persist the terminal fact before offering a deferred Host completion to the
+FIFO. Handoff precedes Session release or remains outstanding work; a failed
+handoff is reported, not treated as clean convergence. When the idle FIFO head
+is a Host completion, the same scheduler reserves the Session and starts a
+Root Turn with current bindings and explicit Host input. This adds no second
+loop and inherits no earlier user authorization or route. Real Channel
+steering remains eligible under the normal setting and FIFO rules.
+
+The durable completion retains the original accepting `turnId`; the receiving
+Turn and Transcript placement are separate. Main Model and Smart Reviewer
+use the same bounded head/tail completion projection with a truncation marker;
+the Transcript retains full captured content. A later Turn does not run the
+original Turn's `after_tool_call` observers.
+
+Recovery runs only inside an existing Runner attempt, retaining its input
+origin. It skips still-supervised executions and same-Runtime dropped
+notifications. Restart may redeliver a previously queued or dropped durable
+completion; no Tool effect is replayed and no idle scan starts a Turn.
 
 ## Failure and events
 

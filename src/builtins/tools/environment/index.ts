@@ -9,7 +9,6 @@ export { webFetchTool } from './web/web-fetch-tool.js';
 export { createExecTool, normalizeExecRequest, toExecAuthorizationOperation } from './process/exec-tool.js';
 export { runCommand } from './process/run-command.js';
 export type { CommandRunner } from './process/exec-types.js';
-export { processTool } from './process/process-tool.js';
 export { processRegistry } from './process/process-registry.js';
 export { resolveEnvironmentPath } from './common/path-policy.js';
 export { createFilesystemPolicy, pathIdentity } from './common/filesystem-policy.js';

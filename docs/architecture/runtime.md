@@ -375,9 +375,12 @@ Image intake is atomic. Runtime validates and normalizes inbound image data, wri
 
 `handleInboundChannelMessage()` never calls the Turn body directly. The per-session scheduler starts only a queue head when that Session is idle. The request gate and Turn ID are generated when the item leaves the queue, then its origin Channel/client route is registered for that Turn. `RuntimeApplication` exposes no direct Root user-message execution API.
 
-The private `SessionMessageScheduler` owns the FIFO, Root busy/reservation
-state, and wake-only steering waiters. Standalone selection removes a queue
-head and reserves its Session synchronously before launch. RuntimeApp uses
+The private `SessionMessageScheduler` owns the FIFO of user requests and Host
+completions, Root busy/reservation state, and wake-only waiters. Standalone
+selection removes a queue head and reserves its Session synchronously before
+launch. An idle Host head starts a normal Root Turn with Host input and current
+generation bindings. It inherits no user authorization or prior Origin route.
+RuntimeApp uses
 read-only work queries for Session operations and pending Abort discovery; it
 retains phase admission, actual execution, request gates, routing/events,
 generation pins, and cancellation controllers. There is no second scheduling
@@ -394,7 +397,12 @@ When `agents.steeringEnabled` is true, Runner may request a claim at a safe poin
 - message `modelReference` and `reasoning` apply only when that message starts a new Turn; they neither restrict steering eligibility nor change the active Turn's Model or reasoning policy;
 - clearly unsupported media stops claim, while unknown capability is fail-open.
 
-Runtime never skips, dequeues, or requeues an incompatible item. Claimed messages remain separate user messages, are persisted immediately, and produce one continuation Model call. `user_message_bound` associates each claimed message with the active Turn without changing the active origin route.
+Host completions remain eligible at the same boundaries even when user steering
+is disabled, but never bypass a blocked user head. When ordinary steering is
+enabled, genuine user input may steer a Host-origin Root Turn. Claimed user
+messages are persisted separately, and `user_message_bound` associates each
+with the active Turn without changing its Origin route. Host completions retain
+their original accepting Turn ID.
 
 An empty claim closes steering for the active Turn. Input accepted afterward remains queued. At completion, `max_llm_calls`, Abort, or failure, Runtime releases the Session gate and schedules the next unclaimed FIFO head. Abort and Shutdown may explicitly remove queued work and emit correlated cancellation.
 
@@ -434,9 +442,10 @@ or resolution failure is contained to that request; Runtime records and emits
 the failure but the application remains usable. Execution cleanup clears
 Session/Turn/Abort/Parent state, decrements the active count, and releases the
 Root member. Actual worker settlement releases the scheduler reservation and
-schedules the next unclaimed FIFO head. There is no unread inbox to promote
-or discard; only explicit Abort or Shutdown removes unclaimed queued input
-without running it.
+schedules the next unclaimed FIFO head. Deferred terminal completions are
+handed off before release or remain outstanding work. Session deletion is busy
+while user/Host items, live executions or unfinished terminal persistence or
+handoff remain. There is no independent inbox or idle recovery scheduler.
 
 ## 8. Generations, reload, and retirement
 
@@ -505,13 +514,19 @@ After Tool-name deny admission, a Tool may submit complete operation groups thro
 `RuntimeApplication.abortTurn(sessionId)` is the shared library/Channel abort command. It:
 
 - aborts the active Turn's controller when present;
-- removes all not-yet-started normal queue items for that session;
-- seals each removed queued request as one `request_end` without a Turn ID;
-- emits `messages_dropped` only when at least one normal queued item was removed;
+- drops all unclaimed FIFO items in that Session;
+- seals each dropped user request as one `request_end` without a Turn ID;
+- suppresses each dropped Host completion for this Runtime without deleting
+  its terminal fact;
+- emits `messages_dropped` only when at least one item was removed;
 - leaves other sessions unchanged;
 - returns `{ aborted, dropped }` and does not throw because of a Runtime-event subscriber failure.
 
-Unread steering is discarded during Turn cleanup and is not counted in `dropped`. The Abort signal also reaches tracked Children and Runner. A responsive Runner returns `stopReason = 'aborted'`; user Abort is not treated as an ordinary execution error.
+The Abort signal reaches tracked Children and Runner, including yielded
+executions accepted by the active Root Turn. It does not cancel earlier-Turn
+executions in the same Session. Later arrivals follow normal FIFO scheduling.
+A responsive Runner returns `stopReason = 'aborted'`; user Abort is not an
+ordinary execution error.
 
 `RuntimeHandle.close()` admits Shutdown through the same coordinator used by capture/publication and creates one shared monotonic deadline budget. Shutdown then:
 

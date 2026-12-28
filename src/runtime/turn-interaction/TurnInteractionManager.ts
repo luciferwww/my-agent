@@ -132,6 +132,14 @@ export class TurnInteractionManager {
     return entry !== undefined && !entry.proposed;
   }
 
+  isExecutionAwaitingDecision(sessionId: string, executionId: string): boolean {
+    for (const { request, delivered, proposed } of this.pending.values()) {
+      if (delivered === true && !proposed
+        && request.sessionId === sessionId && request.executionId === executionId) return true;
+    }
+    return false;
+  }
+
   authorizeSession(sessionId: string, isTurnEligible: (turnId: string) => boolean): number {
     const matchingIds = [...this.pending]
       .filter(([, { request }]) => request.sessionId === sessionId && isTurnEligible(request.turnId))

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { access, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
+import { access, appendFile, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { ATTACHMENT_RAW_MAX_BYTES } from '../media/constants.js';
 import { SessionError } from './errors.js';
 import { withFileLock } from './lock.js';
 import { SessionManager } from './SessionManager.js';
+import { loadTranscript } from './transcript.js';
 import * as sessionStore from './store.js';
 
 describe('SessionManager lifecycle persistence', () => {
@@ -900,6 +901,33 @@ describe('SessionManager lifecycle persistence', () => {
       return true;
     });
     await expect(manager.finalizeToolAuthorization(sessionId, scope, () => true)).rejects.toThrow(/already finalized/);
+  });
+
+  it('writes flat exec authorization facts and rejects legacy variants on write and read', async () => {
+    const sessionId = await materialize();
+    await manager.appendToolExecutionAccepted(sessionId, {
+      turnId: 'turn', callId: 'call', executionId: 'execution', toolName: 'exec',
+    });
+    const operation = { action: 'exec' as const, command: 'test', cwd: agentHome, env: {} };
+    const legacy = { ...operation, mode: 'yield', yieldMs: 25 };
+    await expect(manager.appendToolAuthorizationRequest(sessionId, {
+      requestId: 'legacy', executionId: 'execution', operations: [legacy],
+    })).rejects.toMatchObject({ code: 'invalid_request' });
+    expect(manager.getAsyncToolRecords(sessionId)).not.toContainEqual(expect.objectContaining({
+      type: 'tool_authorization_request',
+    }));
+    await manager.appendToolAuthorizationRequest(sessionId, {
+      requestId: 'current', executionId: 'execution', operations: [operation],
+    });
+    const transcriptFile = join(agentHome, 'sessions', `${sessionId}.jsonl`);
+    const authorization = [...loadTranscript(transcriptFile).byId.values()]
+      .find(entry => entry.type === 'tool_authorization_request');
+    expect(authorization).toMatchObject({ operations: [operation] });
+
+    await appendFile(transcriptFile, JSON.stringify({
+      ...authorization, id: randomUUID(), requestId: 'legacy', operations: [legacy],
+    }) + '\n', 'utf8');
+    expect(() => loadTranscript(transcriptFile)).toThrow(/invalid operations/);
   });
 
   it('removes temporary and unindexed Transcript artifacts at initialization', async () => {

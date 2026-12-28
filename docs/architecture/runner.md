@@ -39,13 +39,15 @@ An already-aborted Turn still emits the `run_start`/`run_end` pair but performs 
 Each `runAttempt()` performs these steps before Model invocation:
 
 1. If the active Session branch ends in an isolated `user` message from a failed attempt, `sanitizeSessionTail()` branches back to its parent and emits `session_tail_sanitized`.
-2. Lifecycle recovery reconstructs accepted ownership, terminal facts, and trusted Host completions. A terminal without Host delivery is delivered once; an accepted execution without a terminal becomes `outcome_unknown` and is never replayed. Only Tool Uses with no accepted ownership receive synthetic unavailable pairing.
+2. Lifecycle recovery reconstructs accepted ownership, terminal facts, and trusted Host completions. It skips still-supervised work and notifications dropped in this Runtime. After restart an undelivered terminal may be recovered; an orphaned acceptance without terminal outcome becomes `outcome_unknown`. Tool effects are not replayed. Only Tool Uses with no accepted ownership receive synthetic unavailable pairing.
 3. Runner reloads the current Session branch and applies Layer 1 in-memory Tool Result pruning.
 4. Layer 2 estimates System prompt, Tool definitions, history, and the current prompt separately.
 5. If Tool-only reduction can cover overflow, Layer 1.5 aggregate pruning runs; if summary Compaction is required, preflight throws before persisting the current message.
-6. After preflight succeeds, Runner persists the original `message` and appends
-   `userPrompt ?? message` to the in-memory Model input. The optional prompt is
-   also used for current-input budgeting, but is never saved as message content.
+6. After preflight succeeds, Runner persists ordinary user input and appends
+   `userPrompt ?? message` to Model input. The optional prompt is used for
+   budgeting, not saved as message content. A Child's initial Agent task goes
+   directly to the Child Runner; an idle Host continuation supplies an explicit
+   Host completion. Neither is persisted as user input.
 
 This delayed append keeps the initiating prompt out of summary input and prevents preemptive retries from duplicating it. Overflow later in an attempt can leave a trailing user; `compactHistory()` and the next attempt sanitize it before loading and re-appending, except for already-claimed steering awaiting Model acceptance.
 
@@ -100,11 +102,23 @@ an overflow retry may reset the round. Synthetic Assistant messages do not
 invent this field. Clients use each actual `llm_call` boundary in realtime
 and each marked Assistant entry in History, never round equality, to group Tools.
 
-The Async Tool Execution Framework exclusively owns admitted implementation Promises, process-global execution slots, activity/deadline clocks, cancellation grace, terminal persistence, quarantine transfer, and late-settlement isolation. Runner waits on Framework events and wakeable steering rather than directly awaiting a Tool implementation. Accepted ownership closes the original Provider Tool Call with `execution_accepted`; real terminal facts are delivered later through trusted Host completion messages and one serialized continuation.
+The Framework supervises implementation Promises on behalf of their Session,
+including slots, deadlines, cancellation grace, terminal persistence and
+quarantine. Runner waits on Framework events and wakeable FIFO input, not Tool
+Promises. Accepted ownership closes the original Provider Tool Call with
+`execution_accepted`. A Yield-capable Root execution can continue across Turns
+under the same ownership and deadline. Once a terminal fact is durable, the
+original Runner observes it or the Framework hands it to the Session FIFO.
+Only the original Runner observing the outcome runs its `after_tool_call`
+observers. The [Runner Turn Flow Specification](../specifications/runner-turn-flow.md#host-completion-delivery-and-recovery)
+owns the delivery contract.
 
 An explicit positive quota counts actual Model calls and reserves one shared completion call while a Tool batch owns unfinished work. The last available Model call cannot start Hook, Approval, or Tool work: any Tool Calls it returns are paired as unavailable and the Assistant persists `turnStopReason='max_llm_calls'`. Abort releases the reserve without a later Model call. With no quota, Runner has no hidden numeric cutoff. Usage is summed from `message_end` records; if a later execution error occurs, `AgentExecutionFailure` carries usage already accumulated.
 
-Steering is read after every completed loop iteration, not only Tool-producing ones. The reader uses consume-and-clear semantics. Runner filters malformed entries and accepts only messages with `user` or `assistant` role plus a `content` property. Every accepted item is persisted and appended separately in FIFO order; one ready batch produces one continuation Model call. Locally pending steering is dropped and logged on Abort or an explicit limit.
+Runner claims ready input at Model-call and Tool-wait boundaries. Runtime
+supplies the contiguous FIFO prefix, including Host completions even when
+user steering is disabled. Runner persists user messages and Host completions
+separately and projects each under its actual origin before continuing.
 
 Steering preparation preserves original `content` for Session storage and may
 add a model-only `userPrompt`. Both injection paths append that prompt to the

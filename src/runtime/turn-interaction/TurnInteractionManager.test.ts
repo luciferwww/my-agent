@@ -53,6 +53,8 @@ describe('TurnInteractionManager approval lifecycle', () => {
     const second = requestApproval(manager, controller.signal);
     const [one, two] = manager.getPending('main');
     expect(one.id).not.toBe(two.id);
+    expect(manager.isExecutionAwaitingDecision('main', 'execution-1')).toBe(true);
+    expect(manager.isExecutionAwaitingDecision('other', 'execution-1')).toBe(false);
     const operation = one.operations[0];
     if (operation.action !== 'tool_call') throw new Error('Expected opaque request.');
     Object.assign(operation.input, { nested: { value: 99 } });
@@ -63,9 +65,11 @@ describe('TurnInteractionManager approval lifecycle', () => {
     await expect(first).resolves.toMatchObject({ code: 'user_denied' });
     manager.settle(one.id, { code: 'user_denied', message: 'User denied.' });
     expect(manager.getPending().map(request => request.id)).toEqual([two.id]);
+    expect(manager.isExecutionAwaitingDecision('main', 'execution-1')).toBe(true);
     controller.abort('idle_timeout');
     await expect(second).resolves.toMatchObject({ code: 'execution_timeout' });
     expect(manager.getPending()).toHaveLength(1);
+    expect(manager.isExecutionAwaitingDecision('main', 'execution-1')).toBe(false);
     manager.settle(two.id, { code: 'execution_timeout', message: 'Execution timed out.' });
     expect(manager.getPending()).toEqual([]);
   });

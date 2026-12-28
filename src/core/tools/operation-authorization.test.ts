@@ -9,7 +9,7 @@ describe('operation authorization requests', () => {
   it('captures one immutable whole-operation snapshot without changing the caller input', () => {
     const source = {
       operations: [
-        { action: 'exec', command: 'git --version', cwd: resolve('.'), env: {}, mode: 'foreground', timeoutMs: 1000 },
+        { action: 'exec', command: 'git --version', cwd: resolve('.'), env: {} },
         { action: 'read', targets: [
           { path: resolve('source.txt'), type: 'file' },
           { path: resolve('.'), type: 'directory', access: 'contents', recursive: true },
@@ -41,7 +41,7 @@ describe('operation authorization requests', () => {
     { operations: [{ action: 'write', files: [{ operation: 'create', path: resolve('a'), moveTo: resolve('b') }] }] },
     { operations: [{ action: 'webfetch', url: 'file:///private.txt' }] },
     { operations: [{ action: 'write', files: [{ operation: 'edit', path: resolve('a'), movePath: resolve('b') }] }] },
-    { operations: [{ action: 'exec', command: 'run', cwd: resolve('.'), env: {}, mode: 'foreground', timeoutMs: '1' }] },
+    { operations: [{ action: 'exec', command: 'run', cwd: resolve('.'), env: {}, mode: 'foreground', timeoutMs: 1000 }] },
     { operations: [{ action: 'tool_call', input: { hidden: new Map([['target', 'secret']]) } }] },
   ])('rejects invalid facts without coercion or dropping fields: %j', (input) => {
     try {

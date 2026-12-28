@@ -1,4 +1,7 @@
 import { resolve } from 'node:path';
+import { projectToolResultContent } from '../../core/model-invocation/index.js';
+import { DEFAULT_COMPACTION_CONFIG } from '../../core/runner/compaction-config.js';
+import type { CompactionConfig } from '../../core/runner/compaction-config.js';
 import type { AsyncToolTranscriptRecord, ContentBlock, MessageRecord } from '../../core/session/types.js';
 
 function credentialField(name: string): boolean {
@@ -47,6 +50,7 @@ export function renderReviewerHistory(input: {
   readonly currentTurnId: string;
   readonly child: boolean;
   readonly agentHome?: string;
+  readonly compaction?: Pick<CompactionConfig, 'toolResultHeadChars' | 'toolResultTailChars'>;
 }): string {
   const results = new Map<string, unknown>();
   const callKey = (turnId: string, callId: string) => JSON.stringify([turnId, callId]);
@@ -62,7 +66,11 @@ export function renderReviewerHistory(input: {
     if (record.type !== 'tool_execution_accepted') continue;
     const terminal = terminals.get(record.executionId);
     if (terminal?.type === 'tool_execution_terminal') {
-      results.set(callKey(record.turnId, record.callId), { outcome: terminal.outcome, content: terminal.content });
+      results.set(callKey(record.turnId, record.callId), {
+        outcome: terminal.outcome,
+        ...(terminal.reason === undefined ? {} : { reason: terminal.reason }),
+        content: projectToolResultContent(terminal.content, input.compaction ?? DEFAULT_COMPACTION_CONFIG),
+      });
     }
   }
 

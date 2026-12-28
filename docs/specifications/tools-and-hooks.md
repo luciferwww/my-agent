@@ -5,7 +5,7 @@
 > Accepted: 2026-12-03
 > Validation status: Local regression, types and build verified; real Reviewer evidence remains limited to the earlier Exec-only implementation
 > Authority: Stable Tool and Hook contract
-> Decision: [ADR-030](../decisions/adr-030-tool-owned-authorization.md)
+> Decision: [ADR-030](../decisions/adr-030-tool-owned-authorization.md), [ADR-040](../decisions/adr-040-tool-yield-and-cancellation.md)
 
 This document owns the Tool/Hook contract and public authorization API.
 The tool-owned amendment is implemented and locally verified; new-action real
@@ -16,25 +16,37 @@ facts remain in [Runner](../architecture/runner.md).
 
 Own canonical Tool definitions/calls/results/context, portable schemas and validation, Tool/Hook contribution staging, immutable projections, Hook identity/order, before-interceptor transformation, policy/approval ordering, observer settlement, and Tool Result closure boundaries.
 
-Provider wire codecs, Channel lifecycle, Runtime generations, parallel Tool execution, durable Tool journals/replay, and arbitrary Hook dependency graphs are excluded.
+Provider wire codecs, Channel lifecycle, Runtime generation management, Transcript storage, and arbitrary Hook dependency graphs are excluded.
 
 ## Tool contract
 
-The canonical Tool Result type admits `success`, `unknown_tool`, `denied`, `invalid_input`, `unavailable`, `failed`, `aborted`, `not_executed`, and `outcome_unknown`. Current in-Turn execution produces the first eight outcomes. `outcome_unknown` is reserved for a canonical representation of unknown execution state; next-Turn transcript repair currently persists a neutral Provider-facing Tool Result block rather than emitting that canonical outcome.
+The canonical Tool Result type admits `success`, `unknown_tool`, `denied`, `invalid_input`, `unavailable`, `failed`, `aborted`, `not_executed`, and `outcome_unknown`. An admitted execution has one terminal fact: `success`, `failed`, `aborted` or `outcome_unknown`, with its terminal reason when applicable. New writes do not collapse unknown outcomes into Abort. Older completion records that did so remain readable and are not rewritten.
 
 ```ts
 interface ToolExecutionContext {
   readonly sessionId: string;
+  readonly subagentDepth: number;
   readonly turnId: string;
   readonly callId: string;
   readonly executionId: string;
   readonly signal: AbortSignal;
-  reportActivity(): void;
+  registerSnapshot(provider: () => string | undefined): void;
   authorize(request: ToolAuthorizationRequest): Promise<void>;
 }
 ```
 
-Definitions use the portable schema profile accepted by Registry validation. Provider adapters encode that canonical definition independently.
+The author's portable schema describes business input. The Registry projects
+every named Model-facing Tool as `{ input, control? }`, without mutating the
+author's schema. `input` is required; `control` may be omitted or empty. Only
+Tools declaring `capabilities.yield` allow `control.yieldAfterMs` (integer
+0–3,600,000; default 300,000). Snapshot content is a separate capability.
+Provider adapters encode the projected definition independently.
+
+The Host validates the envelope before before-Hooks. Hooks, business validation,
+policy, authorization and the Tool implementation see only `input`. A business
+`input.control` or one added by a Hook is not Host control. Transcript replay
+retains the original Model arguments, including historical flat calls; raw
+arguments in traces or history are not re-admitted or treated as authority.
 
 ## Hook contract and ordering
 
@@ -50,11 +62,47 @@ Hook kinds are `before_tool_call`, `after_tool_call`, `before_compaction`, and `
 4. Validate the complete effective input and apply final Tool deny, cancellation and necessary binding checks independently of sibling calls. Do not generate an automatic invocation-level Approval.
 5. Submit the captured input/implementation to the Async Tool Execution Framework. Accepted persistence and `executionId` precede implementation start; acceptance does not authorize later operations.
 6. Framework supplies the execution-bound authorization capability and actual signal. Tools or controlled adapters submit necessary operations and await authorization before performing them.
-7. Let implementations and independent authorization requests run concurrently under the existing activity, total, and cancellation-grace deadlines. Waiting does not pause or reset deadlines.
-8. Persist one canonical terminal fact, run bounded after observers, and deliver one trusted Host completion. The original call ID receives no second Provider Tool Result.
+7. Let implementations and independent authorization requests run concurrently under the total deadline and cancellation-grace period. Waiting does not pause or reset the total deadline.
+8. Persist one terminal fact before delivery. Only the original Runner observing that outcome within its Turn invokes bounded `after_tool_call` observers. Deferred delivery does not replay or backfill observers. A trusted Host completion is not a second Provider Tool Result for the original call ID.
 9. After Abort, do not start later Tools; close unstarted calls as `not_executed`, and isolate a noncooperative started execution in quarantine after grace.
 
-A real terminal Tool result wins an Abort race. `signal.aborted` alone does not prove cancellation. Unknown crash/persistence recovery synthesizes only missing same-ID transcript pairings with neutral recovery content, never replaces a real result, and never replays automatically. Tool implementations report only real activity; synthetic heartbeat is forbidden.
+A real terminal Tool result wins an Abort race. `signal.aborted` alone does not prove cancellation. Recovery runs on existing Runner attempts, skips live supervised work, and never replays Tool effects. An orphaned acceptance without terminal outcome becomes `outcome_unknown`; a durable terminal without delivery can be recovered. Only calls without accepted ownership receive synthetic unavailable pairing.
+
+## Session supervision and Tool control
+
+The Session owns each accepted execution until terminal handling. Eight ordinary
+slots and the 60-minute total deadline apply regardless of waits or Yield; there
+is no inactivity timeout. Cancellation starts a 10-second grace period. Work
+without a confirmed outcome at grace expiry is quarantined and its slot stays
+occupied until settlement.
+
+Yield releases the Root Runner's wait, not execution ownership, the slot or the
+deadline. Child executions wait without Yield. No execution yields while an
+authorization request is outstanding, and a new request after Yield fails with
+`approval_unavailable`. An accepted execution may finish in its original Turn or
+deliver through the Session FIFO. See [Runner Turn Flow](runner-turn-flow.md)
+for delivery and recovery boundaries.
+
+`tool_ctl` is a registered Host Tool, subject to ordinary Tool deny policy but
+exempt from ordinary execution slots. Host admission rejects incompatible
+operation fields before allocating an execution ID or looking up an execution.
+All operations are scoped to the calling Session:
+
+- `list` takes no IDs and reports nonterminal executions other than `tool_ctl`,
+  with `executionId`, `toolName` and `active` or `waiting_approval` status. The
+  latter denotes a pending human decision, not background evaluation.
+- `abort` takes 1–64 unique `executionIds` and independently requests
+  cancellation for each. It reports only requests not accepted, in input order,
+  and does not wait for termination. Already cancelling or terminal executions
+  are no-ops; missing, retired and foreign IDs are indistinguishable.
+- `snapshot` takes one `executionId` and returns status and any available
+  content without consuming or advancing the execution. A live provider reads
+  existing memory synchronously, without I/O or mutation. The Host bounds
+  content to 15,000 UTF-16 code units including its truncation marker, keeping up
+  to the first 10,000 and last 5,000 without splitting surrogate pairs. A
+  provider error reports a content error alongside status. A terminal record
+  returns only the last successful bounded live copy, if any, without calling
+  the provider again. The copy is discarded on retirement, not persisted.
 
 ## Policy and visibility
 
@@ -66,7 +114,7 @@ configuration errors, not compatibility or automatic file repair.
 Modes apply to submitted operation requests under
 [Approval Lifecycle](approval-lifecycle.md#session-permission-mode).
 No request is forced on a Tool with no new authorization need, including existing
-process-management, Memory and task capabilities. Their Session, resource,
+Host Tool control, Memory and task capabilities. Their Session, resource,
 depth and cancellation checks remain. This cooperative API is not transparent
 I/O enforcement or isolation of same-process extensions/remote services.
 
@@ -91,16 +139,12 @@ public human-request projection. Core depends only on shared types and the
 Runtime-injected abstraction, never concrete Provider SDKs or Tree-sitter.
 
 ```ts
-type ExecAuthorizationOperation = {
+interface ExecAuthorizationOperation {
   readonly action: 'exec';
   readonly command: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-} & (
-  | { readonly mode: 'foreground'; readonly timeoutMs: number }
-  | { readonly mode: 'background'; readonly timeoutMs?: number }
-  | { readonly mode: 'yield'; readonly yieldMs: number; readonly timeoutMs?: number }
-);
+}
 
 type ReadTarget =
   | { readonly path: string; readonly type: 'file' }
@@ -210,7 +254,7 @@ cannot replace that identity, Root authority or execution cancellation.
 
 | Action | Required meaning |
 | --- | --- |
-| exec | Actual normalized command, cwd, explicit env overrides and run mode. Host verifies implementation/Shell; claiming exec does not confer Builtin rule eligibility. |
+| exec | Actual normalized command, absolute cwd and explicit env overrides only. Reject legacy mode/timeout/Yield fields at capture, Transcript writes and reads; no migration is performed. Host verifies implementation/Shell; claiming exec does not confer Builtin rule eligibility. |
 | read | File contents, or directory entries/contents with explicit recursive scope. Content search belongs here, not a separate glob/grep action or per-file prompt. |
 | write | One or more create/edit/delete items, decided together. Only edit has moveTo: path is source and moveTo destination; assess both. diff is optional. |
 | webfetch | HTTP(S) GET target and optional redirectedFrom, for pages, API queries, status and downloads. No new headers/auth fields, response-format restriction or unauthenticated-only rule. |

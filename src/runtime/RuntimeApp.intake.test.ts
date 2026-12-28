@@ -49,7 +49,7 @@ const processInboundMock = vi.fn<
     messageId: string,
     sessions: Pick<SessionManager, 'storeSessionImages'>,
     beforeImageStore?: () => Promise<void>,
-  ) => Promise<{ normalized: RunParams['message'] | ContentBlock[]; dropped: DroppedAttachment[] }>
+  ) => Promise<{ normalized: string | ContentBlock[]; dropped: DroppedAttachment[] }>
 >();
 
 vi.mock(import('../core/media/attachment-pipeline.js'), async importOriginal => ({
@@ -1190,7 +1190,7 @@ async function buildApp(
             if (options.sandboxFiles?.calls.length) {
               for (const { name, input } of options.sandboxFiles.calls.splice(0)) {
                 yield { type: 'tool_call', call: {
-                  callId: `file-${++fileCallId}`, name, input: { state: 'ready', value: input },
+                  callId: `file-${++fileCallId}`, name, input: { state: 'ready', value: { input } },
                 } };
               }
               yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
@@ -1278,7 +1278,7 @@ async function buildApp(
           getBuiltinContributionUnits: ({ agentHome, sandbox, resolveFilesystemPlan }) => [
             createEnvironmentContribution({
               agentHome, sandbox, resolveFilesystemPlan,
-              webFetchEnabled: false, processEnabled: false, execEnabled: false,
+              webFetchEnabled: false, execEnabled: false,
             }),
           ],
         }

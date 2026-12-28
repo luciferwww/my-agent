@@ -11,6 +11,7 @@ import {
 } from '../../core/channel/index.js';
 import type { ProviderProjectionEntry } from '../../core/model-resolution/index.js';
 import { SessionError } from '../../core/session/index.js';
+import { SessionExecutions } from '../../core/runner/async-tools/session-executions.js';
 import type { RuntimeDeadlineDriver, RuntimeDeadlineRaceResult } from '../runtime-deadline.js';
 import type { RuntimeAppOptions } from '../types.js';
 import {
@@ -135,6 +136,7 @@ function createHarness(options: {
   };
   vi.mocked(bootstrapRuntime).mockResolvedValue({
     resources: {
+      sessionExecutions: new SessionExecutions(),
       memoryManager: options.memoryClose ? { close: options.memoryClose } : null,
       sessionManager: {
         close: sessionClose,
@@ -282,6 +284,7 @@ function createHarness(options: {
       onChannelMessage: vi.fn(),
       onInteractionResponse: vi.fn<RuntimeApplicationKernel['onInteractionResponse']>(),
       getPendingApprovals: vi.fn<RuntimeApplicationKernel['getPendingApprovals']>(() => []),
+      isExecutionAwaitingDecision: vi.fn(() => false),
       querySessionsNeedingAbort: vi.fn(() => []),
       abortTurn: vi.fn(() => ({ aborted: false, dropped: 0 })),
       blockingTurnIds: vi.fn(() => []),

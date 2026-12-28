@@ -12,13 +12,8 @@ import {
 function createRecord(overrides: Partial<ProcessRecord> = {}): ProcessRecord {
   return {
     runId: 'proc_1',
-    command: 'node -e "console.log(1)"',
-    cwd: process.cwd(),
-    env: {},
     status: 'starting',
-    visibility: 'internal',
     createdAt: Date.now(),
-    chunks: [],
     output: '',
     ...overrides,
     sessionId: overrides.sessionId ?? 'session-1',
@@ -26,34 +21,9 @@ function createRecord(overrides: Partial<ProcessRecord> = {}): ProcessRecord {
 }
 
 describe('InMemoryProcessRegistry', () => {
-  it('hides internal records from listVisible', () => {
-    const registry = new InMemoryProcessRegistry();
-    registry.create(createRecord({ runId: 'internal', visibility: 'internal' }));
-    registry.create(createRecord({ runId: 'background', visibility: 'background' }));
-
-    const visible = registry.listVisible('session-1');
-    expect(visible).toHaveLength(1);
-    expect(visible[0]?.runId).toBe('background');
-  });
-
-  it('appends chunks and aggregated output together', () => {
-    const registry = new InMemoryProcessRegistry();
-    registry.create(createRecord({ visibility: 'background' }));
-
-    registry.appendOutput('proc_1', {
-      stream: 'stdout',
-      text: 'hello',
-      timestamp: Date.now(),
-    });
-
-    const record = registry.get('proc_1', 'session-1');
-    expect(record?.chunks).toHaveLength(1);
-    expect(record?.output).toBe('hello');
-  });
-
   it('does not roll back a terminal status', () => {
     const registry = new InMemoryProcessRegistry();
-    registry.create(createRecord({ visibility: 'background', status: 'running' }));
+    registry.create(createRecord({ status: 'running' }));
 
     registry.complete('proc_1', {
       status: 'completed',
@@ -71,13 +41,12 @@ describe('InMemoryProcessRegistry', () => {
     expect(record?.exitCode).toBe(0);
   });
 
-  it('isolates lookup and listing by Session', () => {
+  it('isolates lookup by Session', () => {
     const registry = new InMemoryProcessRegistry();
-    registry.create(createRecord({ runId: 'owned', visibility: 'background' }));
+    registry.create(createRecord({ runId: 'owned' }));
 
     expect(registry.get('owned', 'other-session')).toBeUndefined();
-    expect(registry.listVisible('other-session')).toEqual([]);
-    expect(registry.listVisible('session-1')).toHaveLength(1);
+    expect(registry.get('owned', 'session-1')).toBeDefined();
   });
 
   it('rejects the ninth active managed process without a wait queue', () => {
@@ -104,8 +73,6 @@ describe('InMemoryProcessRegistry', () => {
       MAX_PROCESS_OUTPUT_BYTES,
     );
     expect(record?.output).toMatch(/^\[Earlier process output truncated\]/);
-    expect(record?.outputTruncated).toBe(true);
-    expect(record?.chunks).toHaveLength(1);
   });
 
   it('evicts terminal records beyond the fixed retention bound', () => {
@@ -134,12 +101,11 @@ describe('InMemoryProcessRegistry', () => {
     registry.create(createRecord({
       runId: 'owned',
       status: 'running',
-      control: { sandboxed: false, get released() { return released; }, terminate },
+      control: { get released() { return released; }, terminate },
     }));
     registry.create(createRecord({
       runId: 'other',
       sessionId: 'session-2',
-      visibility: 'background',
     }));
 
     await registry.cleanupSession('session-1');
@@ -152,7 +118,7 @@ describe('InMemoryProcessRegistry', () => {
   it('keeps terminal cleanup failures through history eviction and shutdown', async () => {
     const registry = new InMemoryProcessRegistry();
     const terminate = vi.fn(async () => { throw new Error('unconfirmed'); });
-    registry.create(createRecord({ runId: 'retained', control: { sandboxed: true, released: false, terminate } }));
+    registry.create(createRecord({ runId: 'retained', control: { released: false, terminate } }));
     registry.complete('retained', { status: 'failed', endedAt: 0 });
     for (let index = 0; index <= MAX_RETAINED_TERMINAL_PROCESSES; index++) {
       registry.create(createRecord({ runId: `history-${index}` }));
@@ -165,25 +131,22 @@ describe('InMemoryProcessRegistry', () => {
     expect(registry.get('retained', 'session-1')).toBeDefined();
   });
 
-  it('owns invisible foreground cleanup without consuming managed capacity', async () => {
+  it('counts a terminal process with unconfirmed resource release against capacity', async () => {
     const registry = new InMemoryProcessRegistry();
     let released = false;
     const terminate = vi.fn(async () => { released = true; });
-    for (let index = 0; index < MAX_ACTIVE_MANAGED_PROCESSES; index++) {
+    for (let index = 0; index < MAX_ACTIVE_MANAGED_PROCESSES - 1; index++) {
       registry.create(createRecord({ runId: `managed-${index}`, sessionId: 'session-2' }));
     }
-    for (let index = 0; index <= MAX_ACTIVE_MANAGED_PROCESSES; index++) {
-      registry.create(createRecord({
-        runId: `foreground-${index}`, kind: 'foreground', status: 'completed',
-        control: { sandboxed: true, get released() { return released; }, terminate },
-      }));
-    }
-    expect(registry.get('foreground-0', 'session-1')).toBeUndefined();
-    expect(registry.listVisible('session-1')).toEqual([]);
+    registry.create(createRecord({
+      runId: 'retained', status: 'completed',
+      control: { get released() { return released; }, terminate },
+    }));
     expect(() => registry.create(createRecord({ runId: 'managed-overflow', sessionId: 'session-2' })))
       .toThrow(ProcessRegistryCapacityError);
     await registry.cleanupSession('session-1');
-    expect(terminate).toHaveBeenCalled();
+    expect(terminate).toHaveBeenCalledExactlyOnceWith('abort');
     expect(registry.get('managed-0', 'session-2')).toBeDefined();
+    expect(() => registry.create(createRecord({ runId: 'new' }))).not.toThrow();
   });
 });

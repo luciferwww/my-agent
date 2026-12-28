@@ -30,7 +30,7 @@ function makeCtx(overrides: Partial<ToolExecutionContext> = {}): ToolExecutionCo
     signal: new AbortController().signal,
     ...overrides,
     executionId: overrides.executionId ?? 'execution-42',
-    reportActivity: overrides.reportActivity ?? (() => {}),
+    registerSnapshot: overrides.registerSnapshot ?? (() => {}),
     authorize: overrides.authorize ?? (async () => {}),
   };
 }

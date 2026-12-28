@@ -36,7 +36,7 @@ describe('Environment Runtime Contribution', () => {
       await writeFile(join(allowed, 'visible.txt'), 'needle allowed');
       const reads = [...await getSandboxDependencyReads(), baseline];
       const tools = toolProjection({
-        agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+        agentHome: root, execEnabled: false, webFetchEnabled: false,
         dependencyReads: reads,
         sandbox: resolveSandboxConfig({ mode: 'strict', write: [work, allowed], deny: [denied] }),
       });
@@ -94,7 +94,7 @@ describe('Environment Runtime Contribution', () => {
       await writeFile(join(outside, 'secret.txt'), 'KEEP');
       await symlink(outside, alias, process.platform === 'win32' ? 'junction' : 'dir');
       const tools = toolProjection({
-        agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+        agentHome: root, execEnabled: false, webFetchEnabled: false,
         sandbox: resolveSandboxConfig({ mode: 'strict', write: [work], deny: [outside] }),
       });
       const read = tools.resolve('read_file')!;
@@ -133,7 +133,7 @@ describe('Environment Runtime Contribution', () => {
         const sandbox = resolveSandboxConfig({ mode: 'strict', read, deny: [restricted] });
         const filesystemPlan = createFilesystemPlan(sandbox)!;
         const tools = toolProjection({
-          agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+          agentHome: root, execEnabled: false, webFetchEnabled: false,
           sandbox, filesystemPlan,
           resolveFilesystemPlan: () => withSessionFilesGrant(filesystemPlan, files),
         });
@@ -152,7 +152,7 @@ describe('Environment Runtime Contribution', () => {
     try {
       const path = join(root, 'file.txt');
       const tools = toolProjection({
-        agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+        agentHome: root, execEnabled: false, webFetchEnabled: false,
         dependencyReads: [root], sandbox: resolveSandboxConfig({ mode: 'off', deny: [root] }),
       });
       expect((await tools.resolve('write_file')!.execute({ path, content: 'HOST' }, TEST_TOOL_CONTEXT)).outcome).toBe('success');
@@ -172,7 +172,7 @@ describe('Environment Runtime Contribution', () => {
       const enabled = resolveSandboxConfig({ mode: 'strict', read: [sandboxRoot] });
       let currentPlan: ReturnType<typeof createFilesystemPlan> | null = null;
       const tools = toolProjection({
-        agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+        agentHome: root, execEnabled: false, webFetchEnabled: false,
         sandbox: resolveSandboxConfig({ mode: 'off' }),
         resolveFilesystemPlan: async () => currentPlan,
       });
@@ -200,7 +200,7 @@ describe('Environment Runtime Contribution', () => {
       if (!initialPlan) throw new Error('Enabled Sandbox requires a filesystem plan.');
       let currentPlan: ReturnType<typeof createFilesystemPlan> | null = initialPlan;
       const tools = toolProjection({
-        agentHome: root, execEnabled: false, processEnabled: false, webFetchEnabled: false,
+        agentHome: root, execEnabled: false, webFetchEnabled: false,
         sandbox, filesystemPlan: initialPlan,
         resolveFilesystemPlan: async () => currentPlan,
       });
@@ -219,7 +219,6 @@ describe('Environment Runtime Contribution', () => {
         agentHome: 'C:/agent-home',
         webFetchEnabled: true,
         execEnabled: true,
-        processEnabled: true,
       })].map(stageRegistryUnit),
     });
     const snapshot = finalizeRegistrySnapshot({
@@ -242,8 +241,8 @@ describe('Environment Runtime Contribution', () => {
       'edit_file',
       'web_fetch',
       'exec',
-      'process',
     ]));
+    expect(snapshot.tools.resolve('process')).toBeUndefined();
     for (const definition of snapshot.tools.definitions) {
       expect(definition.inputSchema.type).toBe('object');
       expect(snapshot.tools.resolve(definition.name)?.validator.validate({}).errors)

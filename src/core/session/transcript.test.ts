@@ -250,6 +250,34 @@ describe('transcript', () => {
       expect(state.leafId).toBe('s1');
     });
 
+    it.each([
+      { status: 'outcome_unknown', reason: 'host_recovery' },
+      { status: 'aborted' },
+    ])('loads current and legacy unknown Host completions: %j', async (completion) => {
+      const filePath = join(dir, 'unknown-host-completion.jsonl');
+      const records = [
+        { type: 'session', id: 's1', parentId: null, timestamp: '2026-10-01T00:00:00Z', version: 1 },
+        {
+          type: 'tool_execution_accepted', id: 'accepted', parentId: 's1',
+          timestamp: '2026-10-01T00:00:01Z', turnId: 'turn-1',
+          callId: 'call-1', executionId: 'execution-1', toolName: 'demo',
+        },
+        {
+          type: 'tool_execution_terminal', id: 'terminal', parentId: 'accepted',
+          timestamp: '2026-10-01T00:00:02Z', executionId: 'execution-1',
+          outcome: 'outcome_unknown', reason: 'host_recovery', content: 'unknown',
+        },
+        {
+          type: 'host_task_completion', id: 'completion', parentId: 'terminal',
+          timestamp: '2026-10-01T00:00:03Z', turnId: 'turn-1',
+          completion: { executionId: 'execution-1', toolName: 'demo', content: 'unknown', ...completion },
+        },
+      ];
+      await writeFile(filePath, records.map(record => JSON.stringify(record)).join('\n'), 'utf-8');
+
+      expect(loadTranscript(filePath).byId.get('completion')).toMatchObject({ completion });
+    });
+
     it('rejects an accepted record without an execution identity', async () => {
       const filePath = join(dir, 'invalid-accepted.jsonl');
       await writeFile(filePath, [
@@ -326,7 +354,7 @@ describe('transcript', () => {
           completion: {
             executionId: 'execution-1',
             toolName: 'demo',
-            status: 'outcome_unknown',
+            status: 'not-a-status',
             content: 'unknown',
           },
         }),

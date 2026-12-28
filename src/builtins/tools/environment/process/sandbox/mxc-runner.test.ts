@@ -299,7 +299,11 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     const test = fixture();
     const reads = await getSandboxDependencyReads();
     const runner = await runnerFor(resolveSandboxConfig({ mode: 'strict' }), process.cwd(), async () => test.sdk, reads);
-    const running = runner({ command: 'node test.cjs', cwd: process.cwd(), env: { NODE_OPTIONS: '--require ./hook.cjs' } });
+    let output = '';
+    const running = runner({
+      command: 'node test.cjs', cwd: process.cwd(), env: { NODE_OPTIONS: '--require ./hook.cjs' },
+      onStdout: chunk => { output += chunk.text; },
+    });
     await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
     expect(test.request()?.environment?.NODE_OPTIONS).toBeUndefined();
     expect(test.request()?.filesystem?.readonlyPaths).toEqual(reads);
@@ -318,8 +322,8 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     test.finish();
     const result = await running.completion;
     expect(result.status).toBe('completed');
-    expect(result.output).toContain('{"type":"started","pid":999}');
-    expect(result.output).not.toContain('"pid":123');
+    expect(output).toContain('{"type":"started","pid":999}');
+    expect(output).not.toContain('"pid":123');
     expect(running.control.released).toBe(true);
   });
 
@@ -353,11 +357,13 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     test.native.kill.mockImplementation(() => {});
     test.native.standardOutput.end();
     test.native.standardError.end();
+    const completed = vi.fn();
+    void running.completion.then(completed);
     test.rejectWait(new Error('native release failed'));
     try {
-      expect((await running.completion).status).toBe('failed');
-      expect(running.control.released).toBe(false);
       await expect(running.control.terminate('abort')).rejects.toThrow('unconfirmed');
+      expect(completed).not.toHaveBeenCalled();
+      expect(running.control.released).toBe(false);
       expect((await stat(root)).isDirectory()).toBe(true);
     } finally {
       // This is a fake native driver, so no workload owns the retained fixture.

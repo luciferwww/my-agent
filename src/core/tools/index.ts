@@ -28,6 +28,7 @@ export type {
   ApplicationToolPolicy,
   CanonicalToolResult,
   Tool,
+  ToolCapabilities,
   ToolCall,
   ToolCallInput,
   ToolResult,
@@ -36,11 +37,11 @@ export type {
   ToolExecutionContext,
   ToolExecutionOutput,
   ToolDefinition,
+  ToolSnapshotProvider,
 } from './types.js';
 export {
   MAX_TOOL_EXECUTION_SLOTS,
   TOOL_CANCELLATION_GRACE_MS,
-  TOOL_IDLE_TIMEOUT_MS,
   TOOL_TOTAL_TIMEOUT_MS,
 } from './execution.js';
 export type {

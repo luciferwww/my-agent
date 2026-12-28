@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MessageRecord } from '../../core/session/types.js';
+import { projectToolResultContent } from '../../core/model-invocation/index.js';
 import { renderReviewerHistory } from './reviewer-context.js';
 
 function message(id: string, content: MessageRecord['message']['content'], role: MessageRecord['message']['role'] = 'user'): MessageRecord {
@@ -11,6 +12,15 @@ function render(messages: MessageRecord[], child = false) {
 }
 
 describe('Reviewer attached history', () => {
+  it('uses the existing head and tail limits only when both are nonzero', () => {
+    const content = 'HEAD-middle-TAIL';
+    expect(projectToolResultContent(content, { toolResultHeadChars: 0, toolResultTailChars: 4 })).toBe(content);
+    expect(projectToolResultContent(content, { toolResultHeadChars: 4, toolResultTailChars: 0 })).toBe(content);
+    expect(projectToolResultContent('short', { toolResultHeadChars: 4, toolResultTailChars: 4 })).toBe('short');
+    expect(projectToolResultContent(content, { toolResultHeadChars: 4, toolResultTailChars: 4 }))
+      .toBe('HEAD\n\n...\n\nTAIL\n\n[Tool result trimmed: kept first 4 and last 4 of 16 chars]');
+  });
+
   it('measures exact UTF-8 bytes including source and omits whole oversized items', () => {
     const available = 16 * 1024 - Buffer.byteLength(JSON.stringify({ history: 'user:\n' }), 'utf8');
     const text = '你'.repeat(Math.floor(available / 3)) + 'x'.repeat(available % 3);

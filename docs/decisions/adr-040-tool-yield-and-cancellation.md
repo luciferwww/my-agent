@@ -2,9 +2,38 @@
 
 > Status: Accepted
 > Decision date: 2026-12-27 (accepted by owner at G0)
+> Amendment: Accepted by owner on 2026-12-28
 > Owner: Project owner
-> Related Plan/Specification: [Tool Yield and Cancellation Plan](../changes/active/tool-yield-and-cancellation/plan.md), [Tool Yield, Snapshot, and Session-Owned Completion Specification](../changes/active/tool-yield-and-cancellation/specification.md)
+> Stable contracts: [Tools and Hooks](../specifications/tools-and-hooks.md), [Runner Turn Flow](../specifications/runner-turn-flow.md), [Approval Lifecycle](../specifications/approval-lifecycle.md)
 > Supersedes: none; amends specific decisions of [ADR-018](adr-018-unified-async-tool-execution-and-completion-delivery.md) as listed under Migration and rollback
+
+## Accepted amendment
+
+The owner accepted this amendment on 2026-12-28. It supersedes conflicting G0
+decision text below, retained as the historical G0 record. Decision acceptance
+is separate from implementation and release validation.
+
+- Project a common `{ input, control? }` Model-facing envelope for all Tools,
+  without changing Tool authors' business schemas or `execute` inputs. Host
+  control is optional; non-Yield Tools permit an empty object but reject
+  unsupported control fields.
+- Add Session-scoped `tool_ctl.list` for nonterminal execution IDs, Tool names
+  and status, excluding all `tool_ctl` executions.
+- Serve a terminal snapshot from the last successful bounded live copy, if
+  available. Do not invoke the provider once the execution settles.
+- Allow actual user steering in a Host-origin Turn while retaining the
+  distinction between Host input and user authority. Apply existing approval
+  and Origin routing rules. Host input does not inherit an earlier route or
+  authorization, and a genuine steering claim grants neither by itself.
+- Clarify that retirement after `outcome_unknown` does not prove process exit;
+  existing quarantine and process-resource responsibilities remain.
+- Accept only flat `exec` authorization facts at capture, on write, and on read.
+  Reject legacy authorization facts rather than retaining compatibility or
+  migrating data. Legacy completion tolerance and stored Tool Calls are
+  unaffected.
+
+This amends decisions 2, 3, 9, 10, 11 and 13 below and the affected validation,
+migration and retirement wording. All other G0 decisions remain unchanged.
 
 ## Context
 
@@ -17,9 +46,17 @@ That leaves four real gaps for long-running work:
 - `exec` exposes three user-facing modes with different timeouts, ownership handoff and completion behavior, plus a separate `process` Tool that only exists because of that handoff. A silent long-running command is cancelled by a five-minute inactivity clock even though it is still working.
 - Tools cannot declare that they are able to continue under Host supervision or provide bounded progress content; eligibility is not expressed on the Tool.
 
-The discussion draft in [design.md](../changes/active/tool-yield-and-cancellation/design.md) originally proposed a wider change: a universal `{ input, control }` envelope for every Tool Call, cross-Turn `task` and Child continuation with originating-context and Reviewer preservation, a second per-Session background capacity, persisted completion-discard state, and a separate approval timeout. Review against current code and the project preference for high cohesion, low coupling, no over-design and no problem amplification rejected those parts for the first delivery. They touch unrelated Tools, Provider encodings, Reviewer history, Child ownership and configuration for no first-delivery benefit.
+The discussion draft bundled a universal `{ input, control }` envelope with
+cross-Turn `task` and Child continuation, retained originating-context and
+Reviewer state, per-Session capacity, persisted discard state and a separate
+approval timeout. G0 rejected that bundle. The later amendment adopted only
+the input envelope as a Host projection, leaving Tool author inputs and the
+other scope exclusions intact.
 
-A decision is needed on the durable boundary: who owns an execution that continues after its Turn, how the Model requests Yield and management operations without wrapping every Tool, how completions reach an idle Session, and what is deliberately excluded.
+A decision is needed on the durable boundary: who owns an execution that
+continues after its Turn, how the Model requests Yield and management without
+moving scheduling into Tool implementations, how completions reach an idle
+Session, and what is deliberately excluded.
 
 ## Decision drivers
 
@@ -38,6 +75,9 @@ A decision is needed on the durable boundary: who owns an execution that continu
 3. **Session-owned Host supervision with opt-in Yield on registered Tools.** Selected. Every admitted Tool still uses the single framework, but only Tools declaring Yield can surrender their Turn after the initial wait and continue across Turns. Completion is delivered through the existing Session FIFO as a second queued variant; one Host management Tool provides targeted abort and snapshot; `exec` converges onto this lifecycle and `process` is removed. `task`, Child continuation, per-Session capacity, new persisted states and a separate approval timer stay out.
 
 ## Decision
+
+The numbered decisions below record G0. Apply the accepted amendment above
+where it supersedes them.
 
 1. **Execution ownership moves from the initiating Turn to the owning Session.** The Host supervises every admitted execution on behalf of its Session from admission until settlement and completion handoff. The same execution record, `executionId` and total deadline remain in effect across Turns. Yield ends only the initiating Turn's initial wait; it is not a transfer or restart. Normal Turn completion does not terminate a yielded execution. An explicit Turn Abort requests cancellation only of live executions started by that Turn, including already yielded ones, never those started by earlier Turns. Runner consumes outcomes at existing boundaries and is not a separate owner.
 2. **Yield and Snapshot content are capabilities declared on the registered Tool.** Yield means the Host may return control while the execution continues under supervision, including across Turns. Snapshot content means the Tool can supply bounded in-memory point-in-time content through a synchronous callback; it is independent of Yield. A Tool without Yield always waits for a terminal result; the Model cannot opt in at call time. At registry snapshot construction, the Host uses the same declarations to generate the Model-facing schema and description once, without mutating the author's schema or description and without Provider-specific behavior. Model Tool definitions and descriptions for Tools without Yield are unchanged.
@@ -79,18 +119,29 @@ A decision is needed on the durable boundary: who owns an execution that continu
 
 ## Validation
 
-This ADR, the related Plan and Specification were accepted by the owner at G0 on 2026-12-27; the Specification's focused scenarios define the contract to validate. Acceptance makes no implementation or validation claim, and each delivery slice remains gated by the Plan's G1 approval. Delivery evidence must cover, at minimum: non-Yield Tool definitions and calls unchanged; generated description and optional `control` for Yield Tools only; business input isolated from Host control across validation, Hooks, authorization and current Reviewer operation facts, including author business `control` and any `additionalProperties` not governing the Host field and Hook-added `control` treated as business, while raw persisted/provider/event/history text may retain arguments and is never re-extracted or treated as authority; persisted Tool Call replay; Root-only generated guidance with terminal wait in a Child; Host admission cross-field validation of `tool_ctl` returning immediate paired `invalid_input` without execution or lookup; accepted pairing and completion during or after the initial wait; approval waits neither yielding while a decision is in flight nor losing their total-deadline bound, and Yield after an approved wait; batch abort with mixed live, terminal, unavailable and foreign IDs; read-only snapshots with status, live-only memory callback, captured-copy-only terminal reading, retirement, truncation and failure reporting; completion delivery in an active ordinary Turn and starting an idle Host-origin continuation Turn through the FIFO with no fabricated user message, no new user authorization and `approval_unavailable` for authorization-gated work; Host-origin Root starting a continuing Yield/continuation chain without implicit cap; Host-origin Turn claims no queued user steering, a user head blocks later Host items for it, and new user input remains for a later ordinary Turn; differing later consumption keeping the original accepting completion `turnId` with separate placement; Turn-local `afterToolCall` never detached/replayed into a receiving Turn; Root Abort clearing queued user messages without delivering them; handoff versus convergence ordering; live yielded execution retaining its admitting generation through terminal handling, later steering or continuation Turn using the then-current generation, and bounded generation-retirement/Host-shutdown convergence with cancellation-resistant work remaining residual or unknown; idle-gated Session deletion busy through live/approval-waiting executions and unfinished terminal handoff, race-free after idle; Root Abort scoping and dropped Host items; `turn_aborted` persisted on every active path and projected under Compaction; recovery per Runner attempt skipping live supervised executions including on Compaction retries, preserving that attempt's origin and tolerating a post-restart duplicate notification without starting a separate Turn; `exec` migration, removed `process` Tool and preserved process cleanup; Child non-Yield behavior; and read-time tolerance for legacy completion and authorization records. Focused, contract, integration and regression checks are defined in the Plan; lint and build require owner approval at the agreed Gate.
+Evidence must distinguish four boundaries: the common Model envelope versus
+business and authorization facts; the initiating Turn's wait versus Session
+execution ownership; cancellation requests versus confirmed outcomes and
+resource release; and Host input versus genuine user steering. Verify FIFO
+handoff and recovery without Tool replay, Session-scoped control and snapshot
+limits, and the `exec` cutover on ordinary and Sandbox runners. Validate flat
+authorization facts separately from legacy completion tolerance. Decision
+acceptance alone does not establish passing release validation.
 
 ## Migration and rollback
 
 - **ADR-018 amendment.** Accepted at G0 on 2026-12-27, this ADR amends ADR-018 decisions 3 and 8 (Session-owned Host supervision and removal of activity clocks), 12, 16, 18 and 40 (cross-Turn Yield, completion delivery and Turn-owned convergence), 22 (Session-owned live execution rather than exclusive Turn/quarantine membership), 34 and 39 (inactivity removal), 37 (Root Abort and dropped notifications) and 38 (`exec` background/yield handoff). It clarifies decision 1: every Tool still uses one framework path; declared Yield is a Host scheduling capability, not opt-in to a second execution path. ADR-018's Provider pairing, accepted receipt, unified framework, eight execution slots (32–33), total deadline, cancellation grace, quarantine mechanics (20–21), and unknown-outcome rules remain. Decisions 36 and 44 (Model-call reserve and `max_llm_calls` final-batch result) are removed independently by the companion Remove Model-Call Limit Change.
-- **Other contracts.** The accepted decision requires the active Tools and Hooks contract, Approval Lifecycle timeout wording, Built-in Tools `exec`/`process` behavior, Runner Turn Flow, Runtime Session scheduling and Channel Tool-label references to be amended for the contracts they own at G3 with delivery evidence; they do not yet describe delivered behavior. Historical documents are not rewritten for wording alone.
-- **Compatibility.** There is no compatibility alias for removed `exec` inputs or the removed `process` Tool; stale calls receive ordinary validation/unknown-Tool results. Old Transcript completions and old authorization requests are accepted on read and never rewritten. No feature flag or dual execution path is introduced.
+- **Other contracts.** Stable specifications own the lasting contracts; current
+  architecture owns verified implementation behavior. Historical decisions
+  are not rewritten for wording alone.
+- **Compatibility.** There is no alias for removed `exec` inputs or the removed
+  `process` Tool. Historical Tool Calls remain replayable and legacy completion
+  records retain read-time tolerance. Legacy `exec` authorization facts are not
+  accepted on read or migrated. There is no feature flag or dual execution path.
 - **Rollback.** Before release, reverting removes the Yield projection, `tool_ctl`, queue variant and Session-owned supervision together; non-Yield Tool behavior is the original path. After new-format records or removed inputs have been released, rollback cannot reinterpret `outcome_unknown` Host completions as `aborted` or restore removed inputs without a separate decision.
 
 ## Follow-up
 
-- [Plan](../changes/active/tool-yield-and-cancellation/plan.md) and [Specification](../changes/active/tool-yield-and-cancellation/specification.md) define sequencing, contracts and validation for owner acceptance.
 - The independent Model-call count limit Change owns removal of the setting and Runner reserve logic.
 - Cross-Turn `task`/Child continuation, Child Yield, per-Session capacity, separate approval timeout and persisted discard state are explicit non-goals here and would each require a new accepted change.
 

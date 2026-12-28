@@ -5,6 +5,7 @@ import {
   resolveMemoryConfig,
 } from '../../platform/config/index.js';
 import { DEFAULT_RUNNER_CONFIG } from '../../core/runner/config.js';
+import { SessionExecutions } from '../../core/runner/index.js';
 import type { AppConfig } from '../../platform/config/types.js';
 import {
   ConsoleAdapter,
@@ -153,8 +154,10 @@ export async function bootstrapRuntime(
       });
     }
 
+    const sessionExecutions = new SessionExecutions();
     const agentRunner = deps.createAgentRunner({
       sessionManager,
+      sessionExecutions,
       onEvent: options.onAgentEvent,
     });
 
@@ -184,6 +187,7 @@ export async function bootstrapRuntime(
         resolvedConfig,
         agentHome: options.agentHome,
         sessionManager,
+        sessionExecutions,
         memoryManager,
         systemPromptBuilder,
         userPromptBuilder,

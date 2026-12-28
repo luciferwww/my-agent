@@ -137,7 +137,6 @@ export function createTaskTool(deps: TaskToolDeps): Tool {
           },
           parentSignal: getToolTurnAuthority(ctx),
           signal: ctx.signal,
-          reportActivity: ctx.reportActivity,
         });
 
         return formatSubagentResult(result);

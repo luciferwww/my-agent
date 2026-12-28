@@ -2,12 +2,43 @@
 
 > Status: Accepted
 > Date: 2026-12-27 (accepted by owner at G0)
+> Amendment: Accepted by owner on 2026-12-28
 > Owner: Project owner
 > Type: Architecture slice
 > Decision: [ADR-040](../../../decisions/adr-040-tool-yield-and-cancellation.md) (Accepted)
 > Specification: [specification.md](specification.md) (Accepted)
 > Earlier discussion: [design.md](design.md) (Draft discussion record)
-> Authorization: The owner accepted ADR-040, this Plan and the Specification at G0 on 2026-12-27. Delivery is authorized only through the named slices and their G1 gate; implementation, lint, build and test execution are not yet released. G0 acceptance records no implementation or validation evidence.
+> Authorization: The owner accepted ADR-040, this Plan and the Specification at G0 on 2026-12-27. TYC-A, TYC-B and TYC-D implementation and focused validation were separately authorized. Other slices and G2 validation remain subject to their own gates. G0 acceptance records no implementation or validation evidence.
+
+## Accepted amendment
+
+The amendment in [Specification](specification.md#accepted-amendment) was
+accepted by the owner on 2026-12-28. It supersedes conflicting G0 slice text
+below, which is retained as the historical G0 record. It does not release any
+G1 slice. The affected slice work and exit criteria are:
+
+- TYC-A: project the common `{ input, control? }` envelope for every Tool;
+  extract business input before Hooks and validation. Verify unchanged
+  business inputs, a Tool's own `input.control`, optional/empty Host control,
+  rejection of unsupported controls and historical Tool Call replay. Until
+  supervision and cross-Turn delivery are implemented, report calls to
+  Yield-capable Tools as unavailable rather than accepting ineffective Yield
+  controls. Remove this temporary restriction when those capabilities work.
+  Reserve the `tool_ctl` name, define its input schema and exempt it from
+  execution slots; defer its actual registration to TYC-C.
+- TYC-C: include Session-scoped `tool_ctl.list` of nonterminal executions
+  with ID, Tool name and status, excluding all `tool_ctl` executions. Verify
+  Session isolation, that exclusion and that listing does not change execution
+  or delivery. Register `tool_ctl` when its operations are implemented.
+- TYC-D: allow real user steering in a Host-origin Turn under existing FIFO,
+  compatibility, steering and authorization rules. Verify Host input is not
+  user authority, actual steering is handled as user input, and existing
+  approval routing and stale-review handling are preserved.
+- TYC-B/E: correct the retirement wording for `outcome_unknown`; preserve
+  quarantine and existing process cleanup without assuming the process exited.
+
+The amendment alone does not authorize code changes or validation; TYC-A and
+TYC-B were separately authorized as recorded above.
 
 ## 1. Outcome
 
@@ -87,7 +118,7 @@ and new approval timers are deliberately absent from this delivery.
    paths and its minimal trusted history projection; recovery skips currently
    supervised work including on Compaction retries and reads legacy records.
 7. `exec` migration and removal of the `process` Tool/`processEnabled` option;
-   flat `exec` authorization facts with legacy read tolerance; update owning
+   flat `exec` authorization facts only, including in Transcript reads; update owning
    contracts and architecture documentation after approved delivery.
 8. Focused deterministic validation for every boundary above, with no real
    network or human waiting required.
@@ -118,7 +149,7 @@ and new approval timers are deliberately absent from this delivery.
 | Area | Existing owner / representative evidence | Change responsibility |
 |---|---|---|
 | Tool contract and registry projection | `src/core/tools/types.ts`, `src/core/registry/types.ts`, `src/core/tools/portable-schema.ts`, `src/runtime/composition/registry-builder.ts`, extension API exports | Add declarations and context callback; composite schema/description generation; reject reserved declaration conflicts; no author mutation. |
-| Portable validation and authorize operation facts | `src/core/tools/operation-authorization.ts`, `src/core/tools/portable-schema.ts`, `src/builtins/tools/environment/process/exec-tool.ts`, `smart-approval` normalization/equality | Flat `exec` facts with legacy read tolerance; Host control validated before hooks. |
+| Portable validation and authorize operation facts | `src/core/tools/operation-authorization.ts`, `src/core/tools/portable-schema.ts`, `src/builtins/tools/environment/process/exec-tool.ts`, `smart-approval` normalization/equality | Flat `exec` facts only on capture and Transcript read/write; Host control validated before hooks. |
 | Runner / execution framework | `src/core/runner/AgentRunner.ts`, `src/core/runner/async-tools/*`, `src/core/tools/execution.ts`, `src/core/tools/types.ts` | Session-owned supervision lifetime, initial wait eligibility, approve-in-flight deferral and post-Yield `approval_unavailable`, waiting_approval observation, stable completion status/reason, idle removal, recovery; no retained Turn context. |
 | Session scheduling / Runtime composition | `src/runtime/RuntimeApp.ts`, `src/runtime/composition/*`, `src/runtime/scheduling/queue-types.ts`, `session-message-scheduler.ts`, channel/approval capability lookup, approval manager | Host queue variant, atomic claim/enqueue/drop, explicit Host-origin input and Turn identity through existing Runner, background live count, Root Abort and turn_aborted persistence; live yielded executions in existing generation pin/retirement and shutdown convergence; one outstanding-work definition for idle-gated deletion; no old auth/steering/route binding or new lifecycle manager. |
 | Transcript and Model inputs | `src/core/session/{types,transcript,SessionManager}.ts`, `src/core/model-invocation/lifecycle-projection.ts`, `src/runtime/policy/{smart-approval,reviewer-context}.ts` | Read tolerance and new truthful status, render reason, shared head/tail projection, preserving Host origin and turn_aborted projection. No new record type. |
@@ -166,6 +197,33 @@ Its delivery does not authorize this Plan.
 
 ### TYC-B — Session-owned execution supervision
 
+The owner accepted the TYC-B and TYC-D focused G1 exit on 2026-12-28. The
+combined focused run passed 67 tests across 7 files, and `npx tsc --noEmit`
+passed. That acceptance recorded slice validation only, without authorizing
+later implementation or G2/G3.
+
+The inactivity timer and `reportActivity()` have been removed. Session-owned
+tracking covers admission, direct completion
+handoff, recovery suppression and the existing idle gate. Internal Yield,
+authorization boundaries, generation leases, and retirement/shutdown
+cancellation and convergence are implemented. The TYC-A Yield-unavailable
+guard was removed after the public Runner-to-Runtime continuation path was
+connected and verified; Root Yield remains unavailable to a Runner without a
+Session completion handoff. If shutdown times out with executions still
+unconverged, Session and managed-process resources are retained until process
+exit and reported as residuals. Focused tests and
+TypeScript checks pass; they cover terminal persistence and handoff ownership,
+including the old generation's lease while a new Turn uses the current
+generation. TYC-D connects completion handoff to the existing Session FIFO.
+
+Focused exit checks verify that approval waiting and Yield do not reset the
+60-minute deadline. A non-cooperative execution is quarantined only after the
+full 10-second grace period and retains its slot until actual settlement. The
+public delete path returns `SESSION_BUSY` with no active Turn and an empty
+FIFO while terminal persistence is blocked; deletion succeeds after delivery.
+The targeted framework and Runtime selection passed (28 tests), and the
+TypeScript check passed.
+
 - Move live execution ownership from Turn scope to Session execution registry;
   convert framework/agent recovery to consult it per attempt; keep slots,
   quarantine, total deadline/grace and cancellation reasons truthful.
@@ -204,6 +262,18 @@ Its delivery does not authorize this Plan.
 
 ### TYC-C — `tool_ctl` and bounded snapshot content
 
+The owner accepted the TYC-C focused G1 exit on 2026-12-28. The targeted
+framework, Runner, registry, Runtime composition, and interaction tests passed
+(127 tests across 6 files), as did `npx tsc --noEmit` and `git diff --check`.
+This acceptance does not authorize TYC-E implementation, G2 release validation,
+or G3 closeout.
+
+The Host registers `tool_ctl` without opening the reserved name to
+contributions. `list`, `abort`, and `snapshot` use the same Session execution
+registry and the common slot-exempt admission path. Approval status reflects
+an actual outstanding human decision. A terminal snapshot reuses the last
+successful bounded live read, if any, without calling the provider again.
+
 - Implement `tool_ctl` Host admission cross-field validation before framework
   submission/lookup: violation yields immediate paired `invalid_input`, no
   execution ID or per-ID result. Implement Session-scoped lookup, abort
@@ -227,6 +297,87 @@ Its delivery does not authorize this Plan.
   after delivery/claim/drop; fork cannot address parent executions.
 
 ### TYC-D — Completion delivery across Turns, Abort and recovery
+
+The owner accepted the TYC-D focused G1 exit on 2026-12-28 using the same
+combined validation recorded under TYC-B.
+
+Terminal status and reason are retained with legacy read compatibility; the
+Runner accepts explicit Host-origin input and permits
+actual user steering under the accepted amendment. Abort facts are persisted
+and projected into retained active history. Model and Reviewer completion
+content use the same configured head/tail projection while Transcript content
+remains complete. Runtime FIFO, completion handoff, continuation scheduling,
+authorization integration and in-memory drop/recovery are connected. Focused
+tests cover a public Yield chain through the real Runner and idle Host-origin
+Turns, default and explicit waits, Child non-Yield behavior, actual steering
+updating Host Turn authority without inheriting an approval route, both active
+completion-consumption boundaries with steering disabled and FIFO user-head
+blocking, Yield after a steering response, completion and handoff failure during
+a Model call, actual next-Turn recovery after failed continuation startup, and
+Root Abort dropping a queued Host completion without suppressing a later one.
+Root Turn-end presentation now emits the live nonterminal Session count through
+Channel fanout on completion, Abort, failure, and shutdown nonconvergence; CLI
+and WebSocket render transient observations. Focused tests cover active and
+approval-waiting work, terminal persistence pending, session isolation,
+continuation chains, Channel delivery, and those terminal paths. Runtime,
+framework, Runner, CLI, and WebSocket focused regression passed (311 tests);
+host and Client type checks and the WebSocket Client build/asset verification
+passed. A Runner test also checks that Compaction omits an old completion
+without suppressing recovery of an undelivered completion.
+
+Yielded execution handoff and persistence failures now reach the original
+Runner while it is active; failures after release are logged. At Root release,
+terminal events the Runner has not claimed are handed to the existing Session
+FIFO without replaying observers. If handoff fails or is unavailable, the
+durable terminal remains recoverable, registry delivery ownership is retired,
+and diagnostics preserve the original failure and any drain or handoff error.
+The targeted framework, Runner, and Runtime regression passed (242 tests);
+the TypeScript check passed.
+
+Runtime preparation interrupted by the Root signal now persists `turn_aborted`
+and sends the normal aborted Channel event pair without entering the Runner.
+The Runtime model-resolution regressions distinguish actual cancellation from
+an unrelated error that races Abort. The Runtime test file passed (102 tests),
+and the TypeScript check passed.
+
+Runtime now registers the Root Abort controller before publishing
+`turn_start`. The regression reproduces cancellation from a synchronous
+subscriber and verifies that it bypasses the Runner, persists one
+`turn_aborted`, and publishes the ordinary aborted Channel events. The
+focused Runtime selection passed (18 tests), and the TypeScript check passed.
+
+The Host continuation recovery test now also covers Abort during model
+resolution, after the queue item was claimed but before Runner entry. The
+terminal survives without suppression or idle redispatch; the next ordinary
+Turn recovers it once with the original accepting Turn ID and no Tool replay.
+
+The startup-failure case also closes and reopens the Runtime on the same
+Agent Home with a fresh SessionManager. Idle startup leaves the Transcript
+unchanged and starts no Turn. The next ordinary Turn receives the undelivered
+completion once, leaves the original terminal unchanged, and starts no extra
+Turn or Tool execution. The focused recovery selection passed (5 tests), and
+the TypeScript check passed.
+
+Focused verification also confirms that Abort cancels already-yielded work
+while its initiating Turn is still active, persists the aborted terminal,
+and hands it off once. After release, aborting that Turn's signal no longer
+cancels the work. The delivery/recovery selection passed (91 tests), the
+Reviewer projection file passed (5 tests), and the follow-up Yield/authority
+selection passed (3 tests). The TypeScript check passed.
+
+With steering disabled and the active Turn's only Model call in progress, a
+Host completion stays in the Session FIFO. The active Turn makes no extra
+Model call; the scheduler starts one Host continuation after release. Its
+first request receives the completion as Host input, and the Transcript
+records it once with the original accepting Turn ID. The focused FIFO and
+call-budget selection passed (6 tests), and the TypeScript check passed.
+
+The cross-generation Runtime test now also publishes a new default Model
+and Tool snapshot, then updates the Tool policy while the completion is
+queued. The Host continuation resolves the published Model and sees both
+the new Tool and the updated policy at startup. The old execution remains
+on its original generation until handoff. The focused selection passed
+(4 tests), and the TypeScript check passed.
 
 - Add `QueuedHostMessage` to the existing queue union carrying only owning
   Session and completion identity/status/content/reason. An ordinary active
@@ -303,10 +454,19 @@ Its delivery does not authorize this Plan.
 
 ### TYC-E — `exec` convergence, `process` removal, authority closeout
 
+The owner accepted the TYC-E focused G1 exit on 2026-12-28. The `exec`
+delivery passed 109 focused unit tests, two real-process integration tests
+(including Windows Sandbox), Host and WebSocket client type checks, and
+FT-10. After removing the two direct Core dependencies on the platform
+Logger, FT-01 and FT-03 passed without changing the fitness rules. The
+follow-up run passed 102 focused framework, Runner, and Runtime tests, the
+Host type check, and `git diff --check`. G2 and G3 remain separately gated.
+
 - Replace `exec` modes/timeout inputs with business-only input; single spawn
   lifecycle awaiting exit or host cancellation; ProcessRegistry remains sole
   OS process/output/cleanup owner and provides synchronous snapshot content;
-  new flat authorization facts and legacy read tolerance.
+  use flat authorization facts only, with no legacy `exec` fact compatibility
+  or data migration. Existing legacy completion tolerance is unchanged.
 - Remove Model `process` Tool, registration/description/exports/config option
   `processEnabled`; remove obsolete background-visibility and timeout code and
   update tests that only covered removed paths. Keep sandbox/process cleanup
@@ -314,7 +474,8 @@ Its delivery does not authorize this Plan.
 - Update owning Specifications/architecture/ADR amendments and docs README
   entries after validated delivery approval gate; link integrity.
 - Exit criteria: `exec` input rejection table; authorization normalization and
-  Smart approval equality; legacy authorization records read; spawn failure/
+  Smart approval equality; legacy `exec` authorization facts rejected on
+  capture, write, and read; spawn failure/
   nonzero exit/abort/total deadline/process exit after Yield exactly one
   completion; output in Transcript full vs main/Reviewer bounded; snapshot
   reads current output memory, truncates final bound; registry max active/
@@ -337,7 +498,23 @@ Remove Model-Call Limit companion sits outside this dependency graph.
 | G2 release validation | `npm run lint`, focused and full affected unit/integration/fitness suites, production build as approved | Project owner |
 | G3 authority closeout | Stable Specifications/architecture/Channel references corrected with implementation evidence; statuses changed through owner approval | Project owner |
 
-Planned validation commands (not run now): focused `npx vitest run --config
+**G2 release decision (2026-12-28):** The owner approved proceeding with one
+documented exception. Lint, the production build, and integration checks
+passed (50 integration tests passed, 5 skipped). The full fitness run passed
+15 of 16 checks; after correcting the stale architecture reference, both
+FT-12 checks passed on rerun, including after the authority documentation
+update. The final unit run passed 2,380 tests with no failures and 13 skips:
+12 existing skips and one explicitly excluded Windows volume test. The
+earlier Session history timeout did not recur in that run.
+
+The excluded [strict Windows volume test](../../../../src/builtins/tools/environment/common/filesystem-plan.test.ts)
+requires `D:\` and failed on this workstation because that volume is absent.
+The test and implementation were not changed. The owner will run the
+unfiltered unit suite on a Windows machine with `D:\`; that result remains
+outstanding. G2 is released with this exception, not as an unqualified
+full-suite pass. G3 closeout remains subject to separate owner approval.
+
+Validation commands: focused `npx vitest run --config
 vitest.unit.config.ts <test paths>`, `npx vitest run --config
 vitest.integration.config.ts <integration paths>`, then `npm run lint`, `npm
 run test:fitness`, relevant full test suites and `npm run build` at G2. Use

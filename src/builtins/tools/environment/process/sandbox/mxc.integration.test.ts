@@ -5,9 +5,9 @@ import { createConnection, createServer } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getPlatformSupport, probe } from '@microsoft/mxc-sdk/v1';
 import { TEST_TOOL_CONTEXT } from '../../../../../core/tools/test-utils.js';
+import type { ToolSnapshotProvider } from '../../../../../core/tools/types.js';
 import { createExecTool } from '../exec-tool.js';
 import type { CommandRunner } from '../exec-types.js';
-import { processTool } from '../process-tool.js';
 import { processRegistry } from '../process-registry.js';
 import { resolveSandboxConfig, type SandboxConfig } from './config.js';
 import { createMxcCommandRunner } from './mxc-runner.js';
@@ -208,13 +208,12 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     await expect(stat(escape)).rejects.toMatchObject({ code: 'ENOENT' });
   }, 10_000);
 
-  it.skipIf(process.platform !== 'linux')('does not hand off a bwrap launch that cannot reach the cwd', async () => {
+  it.skipIf(process.platform !== 'linux')('reports a bwrap launch that cannot reach the cwd', async () => {
     const result = await createExecTool(home, runner).execute({
-      command: 'echo MUST_NOT_RUN', cwd: join(work, 'missing'), background: true,
+      command: 'echo MUST_NOT_RUN', cwd: join(work, 'missing'),
     }, context());
     expect(result.outcome).toBe('failed');
     expect(result.content).not.toContain('runId:');
-    expect(processRegistry.listVisible(sessionId)).toEqual([]);
   }, 10_000);
 
   it.skipIf(process.platform !== 'linux')('runs an ordinary offline npm task with ready private HOME/cache', async () => {
@@ -250,49 +249,33 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     expect(observation).toEqual({ entry: join(work, 'check.cjs') });
   }, 10_000);
 
-  it('hands off background ownership and kills the native tree through Process Tool', async () => {
+  it('snapshots a live Sandbox command and retains output after confirmed cancellation', async () => {
     const parent = new AbortController();
-    const ctx = context(parent.signal);
-    const result = await createExecTool(home, runner).execute({
-      command: 'node wait.cjs', cwd: work, background: true,
-    }, ctx);
-    expect(result.outcome).toBe('success');
-    const id = /runId:\s*(\S+)/u.exec(result.content)?.[1];
-    if (!id) throw new Error('No managed sandbox runId');
-    parent.abort();
-    await expect.poll(async () => (await processTool.execute({ action: 'log', runId: id }, ctx)).content).toContain('READY');
-    const killed = await processTool.execute({ action: 'kill', runId: id }, ctx);
-    expect(killed.outcome).toBe('success');
-    expect(killed.content).toContain('status: aborted');
-  }, 10_000);
-
-  it('settles timeout without publishing a running foreground resource', async () => {
-    const result = await createExecTool(home, runner).execute({
-      command: 'node wait.cjs', cwd: work, timeout: 1,
-    }, context());
-    expect(result.outcome).toBe('failed');
-    expect(result.content).toContain('timed out after 1 seconds');
-  }, 10_000);
-
-  it('yields an owned sandbox and converges Session cleanup after handoff', async () => {
-    const parent = new AbortController();
-    const ctx = context(parent.signal);
-    const result = await createExecTool(home, runner).execute({
-      command: 'node wait.cjs', cwd: work, yieldMs: 25,
-    }, ctx);
-    expect(result.outcome).toBe('success');
-    const id = /runId:\s*(\S+)/u.exec(result.content)?.[1];
-    if (!id) throw new Error('No yielded sandbox runId');
-    const record = processRegistry.get(id, sessionId);
-    if (!record?.pid) throw new Error('No owned Shell PID');
-    if (process.platform === 'linux') {
-      const command = await readFile(`/proc/${record.pid}/comm`, 'utf8');
-      expect(command.trim()).toBe('bwrap');
+    let snapshot: ToolSnapshotProvider | undefined;
+    let pid: number | undefined;
+    const observe: CommandRunner = options => runner({
+      ...options, onSpawn: id => { pid = id; options.onSpawn?.(id); },
+    });
+    const result = createExecTool(home, observe).execute({ command: 'node wait.cjs', cwd: work }, {
+      ...context(parent.signal), registerSnapshot: provider => { snapshot = provider; },
+    });
+    const settled = result.catch((error: unknown) => error);
+    try {
+      await expect.poll(() => snapshot?.()).toContain('READY');
+      if (pid === undefined) throw new Error('Expected owned Sandbox process.');
+      if (process.platform === 'linux') {
+        expect((await readFile(`/proc/${pid}/comm`, 'utf8')).trim()).toBe('bwrap');
+      }
+    } finally {
+      parent.abort();
     }
-    parent.abort();
+    await expect(settled).resolves.toMatchObject({
+      name: 'ConfirmedToolCancellation', content: expect.stringContaining('READY'),
+    });
     await processRegistry.cleanupSession(sessionId);
-    expect(processRegistry.get(id, sessionId)).toBeUndefined();
-    expect(() => process.kill(record.pid!, 0)).toThrow();
+    const ownedPid = pid;
+    if (ownedPid === undefined) throw new Error('Expected owned Sandbox process.');
+    expect(() => process.kill(ownedPid, 0)).toThrow();
   }, 10_000);
 
   it.each(['none', 'outbound', 'outbound-and-loopback'] as const)('enforces %s host-loopback access with a reachable outside-sandbox control', async network => {
@@ -356,7 +339,7 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
         'request.once("error",error=>{console.error(error.message);process.exitCode=1});',
       ].join('\n'));
       const result = await createExecTool(home, networkRunner).execute({
-        command: 'node outbound.cjs && npm config get offline', cwd: work, timeout: 15,
+        command: 'node outbound.cjs && npm config get offline', cwd: work,
       }, context());
       expect(result.outcome).toBe('success');
       expect(result.content).toContain('OUTBOUND_HTTPS_OK');

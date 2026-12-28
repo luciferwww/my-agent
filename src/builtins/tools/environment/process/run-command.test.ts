@@ -37,9 +37,10 @@ afterEach(() => {
 });
 
 describe('runCommand', () => {
-  it('captures stdout on success', async () => {
+  it('forwards stdout on success', async () => {
+    const onStdout = vi.fn();
     const running = runCommand({
-      command: 'test-command', cwd: process.cwd(), env: {},
+      command: 'test-command', cwd: process.cwd(), env: {}, onStdout,
     });
     child.emit('spawn');
     child.stdout?.emit('data', Buffer.from('hello\n'));
@@ -48,7 +49,7 @@ describe('runCommand', () => {
     await expect(running.started).resolves.toBe(123);
     const outcome = await running.completion;
     expect(outcome.status).toBe('completed');
-    expect(outcome.output).toContain('hello');
+    expect(onStdout).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: 'hello\n' }));
     expect(killProcessTree).not.toHaveBeenCalled();
   });
 
@@ -63,17 +64,16 @@ describe('runCommand', () => {
     expect(outcome.exitCode).toBe(2);
   });
 
-  it('maps timeout to timed_out', async () => {
+  it('does not cancel an already observed exit while stdout drains', async () => {
+    const controller = new AbortController();
     const running = runCommand({
-      command: 'test-command', cwd: process.cwd(), env: {}, timeoutMs: 50,
+      command: 'test-command', cwd: process.cwd(), env: {}, signal: controller.signal,
     });
-    await vi.advanceTimersByTimeAsync(50);
-
-    const outcome = await running.completion;
-    expect(outcome.status).toBe('timed_out');
-    expect(killProcessTree).toHaveBeenCalledExactlyOnceWith({
-      pid: 123, child, reason: 'timeout',
-    });
+    child.emit('exit', 7, null);
+    controller.abort();
+    child.emit('close', 7, null);
+    await expect(running.completion).resolves.toMatchObject({ status: 'failed', exitCode: 7 });
+    expect(killProcessTree).not.toHaveBeenCalled();
   });
 
   it('maps AbortSignal cancellation to aborted', async () => {

@@ -6,6 +6,8 @@ import type {
 import { readProviderModelCatalog } from '../../core/model-resolution/index.js';
 import type { RuntimeContributionUnit } from '../../core/registry/index.js';
 import type { ApplicationToolPolicy, Tool } from '../../core/tools/types.js';
+import { compilePortableToolSchema } from '../../core/tools/portable-schema.js';
+import { validateModelToolEnvelope } from '../../core/tools/model-tool-input.js';
 import {
   finalizeRegistrySnapshot,
   resolveStagedRegistryCandidate,
@@ -69,6 +71,56 @@ function buildTestSnapshot(units: readonly RuntimeContributionUnit[]) {
 }
 
 describe('Registry staging and finalization', () => {
+  it('projects an immutable envelope without changing the Tool business schema', () => {
+    const sourceSchema = {
+      type: 'object',
+      properties: { control: { type: 'string' } },
+      required: ['control'],
+      additionalProperties: false,
+    };
+    const capabilities = { yield: true, snapshot: { represents: 'recent output' } };
+    const snapshot = buildTestSnapshot([unit('unit', 'builtin', (api) => {
+      api.registerTool({ ...tool('example'), inputSchema: sourceSchema, capabilities });
+    })]);
+    const resolved = snapshot.tools.resolve('example')!;
+    const modelValidator = compilePortableToolSchema(resolved.definition.inputSchema);
+    const wrapped = { input: { control: 'business' }, control: { yieldAfterMs: 0 } };
+
+    expect(modelValidator.validate(wrapped).valid).toBe(true);
+    expect(resolved.validator.validate(wrapped.input).valid).toBe(true);
+    expect(resolved.definition.description).toContain('Root Turns');
+    expect(resolved.definition.description).toContain('delegated Child Session');
+    expect(resolved.definition.description).toContain('recent output');
+    expect(Object.isFrozen(resolved.definition.inputSchema)).toBe(true);
+    sourceSchema.properties.control.type = 'number';
+    capabilities.snapshot.represents = 'changed';
+    expect(modelValidator.validate(wrapped).valid).toBe(true);
+    expect(resolved.capabilities?.snapshot?.represents).toBe('recent output');
+  });
+
+  it.each([
+    [{ input: {} }, false, true],
+    [{ input: {}, control: {} }, false, true],
+    [{ input: {}, control: { yieldAfterMs: 0 } }, false, false],
+    [{ input: {}, control: { yieldAfterMs: 0 } }, true, true],
+    [{ input: {}, control: { yieldAfterMs: 3_600_000 } }, true, true],
+    [{ input: {}, control: { yieldAfterMs: 3_600_001 } }, true, false],
+    [{ input: {}, control: { yieldAfterMs: -1 } }, true, false],
+    [{ input: {}, control: { yieldAfterMs: 0.5 } }, true, false],
+    [{ input: {}, control: { unknown: true } }, true, false],
+  ])('validates Host control independently of business input', (input, yieldEnabled, valid) => {
+    expect(validateModelToolEnvelope(input, { yield: yieldEnabled }).valid).toBe(valid);
+  });
+
+  it('reserves tool_ctl and rejects invalid capability declarations', () => {
+    expect(() => stageRegistryUnit(unit('reserved', 'external', (api) => {
+      api.registerTool(tool('tool_ctl'));
+    }))).toThrow('reserved');
+    expect(() => stageRegistryUnit(unit('invalid', 'external', (api) => {
+      api.registerTool({ ...tool('invalid'), capabilities: { snapshot: { represents: ' ' } } });
+    }))).toThrow('non-empty');
+  });
+
   it('reuses staged bindings without rerunning unchanged Unit registration', () => {
     const register = vi.fn((api: Parameters<RuntimeContributionUnit['register']>[0]) => {
       api.registerTool(tool('stable_tool'));

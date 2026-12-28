@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RegistrySnapshot } from '../../core/registry/index.js';
-import { CompositionCoordinator } from './composition-coordinator.js';
+import { CompositionCoordinator, shareRuntimeGenerationPin } from './composition-coordinator.js';
 import { RuntimeLifecycleLedger } from './runtime-lifecycle.js';
 
 function snapshot(generation: number): RegistrySnapshot {
@@ -60,6 +60,20 @@ describe('CompositionCoordinator', () => {
     expect(coordinator.pinCount(1)).toBe(1);
     pin.release();
     pin.release();
+    expect(coordinator.pinCount(1)).toBe(0);
+  });
+
+  it('retains the captured generation until its execution leases release', () => {
+    const coordinator = new CompositionCoordinator();
+    coordinator.commitPublish(snapshot(1));
+    const pin = shareRuntimeGenerationPin(coordinator.captureRootGeneration());
+    const execution = pin.retain();
+
+    pin.release();
+    expect(coordinator.pinCount(1)).toBe(1);
+    expect(() => pin.retain()).toThrow('released Root');
+    execution.release();
+    execution.release();
     expect(coordinator.pinCount(1)).toBe(0);
   });
 

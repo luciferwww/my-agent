@@ -2,14 +2,91 @@
 
 > Status: Accepted
 > Date: 2026-12-27 (accepted by owner at G0)
+> Amendment: Accepted by owner on 2026-12-28
 > Owner: Project owner
 > Related Plan/Decision: [Tool Yield and Cancellation Plan](plan.md), [ADR-040](../../../decisions/adr-040-tool-yield-and-cancellation.md)
 > Discussion record: [design.md](design.md)
 
 Change-local contract accepted by the owner at G0 on 2026-12-27 together with
-ADR-040 and the Plan. It is not implemented or validated yet. Implementation
-remains subject to the Plan's G1 slice gates; durable contracts are routed to
+ADR-040 and the Plan. The overall Change is not yet implemented or validated.
+Implementation remains subject to the Plan's G1 slice gates; durable contracts are routed to
 the owning stable Specifications at G3 with delivery evidence.
+
+## Accepted amendment
+
+The owner accepted the following amendment on 2026-12-28. It supersedes any
+conflicting G0 baseline text below and in ADR-040; that text is retained as the
+historical G0 record. This amendment is not delivered behavior and does not
+release a G1 implementation slice.
+
+### Unified Model-facing Tool input
+
+- Every named Tool Call uses `{ input, control? }` in its Model-facing schema.
+  `input` is the Tool author's existing business schema; the Host-owned
+  `control` is a sibling and is never part of that schema. The author's
+  definition is not mutated.
+- The Host validates the envelope, passes only `input` to before-Hooks,
+  business validation, policy, authorization and Tool execution, and handles
+  `control` separately. A business `input.control` is ordinary Tool input and
+  is independent of the sibling Host `control`.
+- `control` may be omitted or empty for every Tool. Yield-capable Tools may
+  additionally use `control.yieldAfterMs` under the existing range and
+  default in section 5.3. A non-Yield Tool rejects unsupported nonempty
+  control rather than silently ignoring it. The envelope is not a new
+  model-facing `invoke` Tool.
+- Persist and replay the Model's actual Tool Call arguments in existing
+  history; do not rewrite historical flat calls or revalidate them as new
+  calls. Generated schemas, current calls and their validation change; Tool
+  authors' business schemas and `execute` inputs do not change because of the
+  envelope.
+
+### Execution list
+
+Add `tool_ctl({ input: { op: "list" } })`. It reads the caller's Session registry and
+returns nonterminal executions' `executionId`, `toolName` and Host status
+(`active` or `waiting_approval`), excluding all `tool_ctl` executions. It is a
+point-in-time read, not a history query, and does not change execution or
+delivery. `list` accepts neither `executionId` nor `executionIds`; no pagination
+or additional retention is introduced.
+
+### Terminal snapshot copy
+
+A terminal `tool_ctl.snapshot` returns the most recent successful live snapshot
+content, already bounded according to section 5.6, if one was read. A live read
+with no content or with a provider error does not replace that copy. Without a
+successful live read, the terminal response contains status alone. The Host
+does not invoke the provider at or after settlement to create or refresh a
+terminal copy. The copy is not persisted and is discarded on record retirement.
+
+### Host-origin steering and authorization
+
+- A Host-origin Turn starts with the internal completion as its input, using the
+  existing Session scheduler and Runner. Like the Agent-authored initial task
+  of a Child Turn, this input is not a user-authored message or user authority,
+  regardless of message encoding. The new Turn does not inherit old user
+  authorization or an old approval route.
+- The Turn may claim actual Channel user steering at the existing boundaries,
+  subject to FIFO, compatibility and the existing user-steering setting.
+  Claimed user input updates the current authorization context under the
+  existing policy; it is not itself an approval and does not automatically
+  cancel an already-started operation. Pending authorization follows the
+  existing rules for changes in user context.
+- Use the existing approval and origin-routing rules rather than introducing a
+  special Host-origin denial or a new steering-based route. In particular,
+  where there is no Origin Channel, the existing approval contract permits
+  delivery to eligible candidate Channels. Smart review must not treat a Host
+  completion or Agent-authored task as a user request; when required trusted
+  user facts are unavailable, apply the existing authorization and human
+  fallback rules. A new user message invalidates stale authorization
+  evaluations as in an ordinary Turn.
+
+### Unknown outcome and retirement
+
+Retiring a queryable execution record after `outcome_unknown` does not establish
+that an `exec` process has exited. Quarantine and the existing process/resource
+owners retain their respective responsibilities for work that has not actually
+settled. This corrects the contrary parenthetical in section 7; it introduces
+no new process management mechanism.
 
 ## 1. Purpose and observable outcome
 
@@ -273,7 +350,7 @@ Portable input schema (flat because portable schemas have no `oneOf`):
 {
   "type": "object",
   "properties": {
-    "op": { "type": "string", "enum": ["abort", "snapshot"] },
+    "op": { "type": "string", "enum": ["abort", "snapshot", "list"] },
     "executionIds": {
       "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true,
       "items": { "type": "string", "minLength": 1, "maxLength": 256 }
@@ -290,6 +367,7 @@ submitting it to the common execution framework and before any lookup:
 
 - `op: "abort"` requires `executionIds` and forbids `executionId`.
 - `op: "snapshot"` requires `executionId` and forbids `executionIds`.
+- `op: "list"` forbids both ID fields.
 - Violations (including duplicates, empty list or wrong field) are returned
   immediately as a paired `invalid_input` result. They create no execution ID,
   start no `tool_ctl` execution or lookup and return no per-ID error. This
@@ -312,6 +390,14 @@ interface SnapshotResult {
   readonly content?: string;
   readonly contentTruncated?: true;
   readonly contentError?: string;
+}
+
+interface ListResult {
+  readonly executions: ReadonlyArray<{
+    readonly executionId: string;
+    readonly toolName: string;
+    readonly status: 'active' | 'waiting_approval';
+  }>;
 }
 ```
 
@@ -350,7 +436,8 @@ interface SnapshotResult {
   or queued. It matches `success | failed | aborted | outcome_unknown`. Once
   the completion is delivered/claimed into Model input or dropped and the
   record retires, the ID is unavailable; no separate terminal-query retention
-  is added.
+  is added. Unavailable IDs produce a failed Tool result with JSON content
+  `{ executionId, reason: "unavailable" }`, regardless of why the ID is unavailable.
 - While the execution is nonterminal, content is obtained by invoking the
   registered provider synchronously in memory. No provider registration or
   `undefined` return: omit `content`; omitting error fields means no content
@@ -412,9 +499,11 @@ interface ExecAuthorizationOperation {
   `mode`, `yieldMs` and `timeoutMs` no longer exist on new facts. The Tool
   submits the same facts derived from its captured business input; Smart
   approval validates exact equality against actual captured input as today.
-- Transcript validation continues to accept historical authorization request
-  records containing the former `foreground`/`background`/`yield` variants;
-  no rewrite or migration. New captures emit only the flat shape.
+- Live authorization capture, new Transcript writes, and Transcript reads
+  accept only the flat `exec` authorization fact. A record using the former
+  `foreground`/`background`/`yield` variants fails Transcript validation.
+  This owner decision supersedes ADR-040's read tolerance for these facts
+  only. The implementation does not delete or migrate existing data.
 - Approval/Reviewer invocation input is the Host-control-free effective
   business input. The Smart Reviewer environment fields (shell, cwd, resource
   constraints) and operation facts otherwise remain unchanged.
@@ -571,6 +660,12 @@ interface ExecAuthorizationOperation {
   implementation already settled is not reported as running to force this
   ordering; pending handoff is represented as delivery work, not as a live
   execution.
+- If a Root Runner releases with unclaimed terminal events still in its
+  Turn-local framework queue, it hands them to the same Session FIFO before
+  release, without invoking or replaying `afterToolCall`. A failed or
+  unavailable handoff retires registry delivery ownership for later recovery
+  and is reported along with any existing Turn or drain failure. Child
+  execution delivery is unchanged.
 - **Session outstanding work and deletion:** a Session is not idle while it
   has an active Turn, queued user or Host items, or any accepted execution whose
   terminal handling has not finished. Outstanding work includes a nonterminal
@@ -682,6 +777,13 @@ Session Turn lock and FIFO; it adds only a distinct Turn origin and input path.
   extended; persistence is attempted on all paths before the aborted Turn
   result is published. Failure is surfaced through existing error reporting/log
   while Abort stays non-throwing.
+- If a Root Turn's own signal interrupts Runtime preparation before the Runner
+  starts, Runtime persists the same abort fact and publishes the normal
+  `run_start` / aborted `run_end` pair through Channel fanout without invoking
+  the Runner. The Root Abort controller is registered before `turn_start`,
+  so a synchronous subscriber can cancel before preparation begins.
+  Unrelated preparation failures remain failures, and a late cancellation
+  cannot replace an already sealed public outcome.
 - `turn_aborted` is projected into history for subsequent Model calls as a
   trusted Host indication that the named earlier Turn was aborted. It states
   only the interruption: no cause, no claim that Tools stopped, no side-effect
@@ -755,6 +857,26 @@ Session Turn lock and FIFO; it adds only a distinct Turn origin and input path.
   settles on exit/error/cancel. Old `timeout` seconds and default 30-second
   foreground deadline are removed; only Host 60-minute total and cancellation
   grace apply. The command is not killed/aborted by inactivity.
+- Both the ordinary and Sandbox command runners forward stdout/stderr as it
+  arrives and return process exit information, without accumulating a
+  separate output buffer. `ProcessRegistry` is the sole owner of captured
+  output. `exec` reads from the same bounded buffer for live snapshots and
+  takes the final output from it at process settlement, before terminal
+  retention can evict the record. Process-tree termination and Sandbox
+  resource cleanup keep their existing ownership and behavior.
+- If the Host has requested cancellation and the command runner confirms
+  cancellation, `exec` uses an internal cancellation result to preserve the
+  captured output in the Host's `aborted` terminal fact. This adds no public
+  Tool output variant and does not change how other Tools report
+  cancellation. A cancellation request is not confirmation. The runner must
+  confirm that startup stopped before launching a command or that the
+  command exited following cancellation. A failure to observe process exit
+  is not itself a confirmed command failure. An already-observed normal
+  exit or an independent confirmed process failure keeps its original
+  outcome. If no terminal outcome is confirmed by the Host's grace deadline,
+  the existing `outcome_unknown` behavior applies and a late result does not
+  replace it. Independently of the Host outcome, `ProcessRegistry` retains
+  any resources whose release has not been confirmed for existing cleanup.
 - `ProcessRegistry` invariants preserved: `MAX_ACTIVE_MANAGED_PROCESSES = 8`
   active managed process bound, newest 1 MiB combined output with existing
   truncation marker, 32 retained terminal records, Session ownership checks,
@@ -824,6 +946,12 @@ Session Turn lock and FIFO; it adds only a distinct Turn origin and input path.
   resume mechanism. Terminal executions whose handoff is pending do not count
   as running. Re-presenting later follows ordinary live state, not a stored
   snapshot.
+- Runtime emits a Root-only `background_executions` presentation event with
+  `sessionId`, `turnId`, `requestId`, and a positive `count` after the Root
+  terminal gate is sealed. This applies to completion, Abort, failure, and
+  shutdown nonconvergence; no event is emitted for a zero count. The event uses
+  the Root's existing Channel fanout and terminal-delivery accounting. CLI and
+  WebSocket present the count as a transient observation at Turn end.
 
 ## 7. Lifecycle and resource ownership
 
@@ -875,7 +1003,10 @@ Session Turn lock and FIFO; it adds only a distinct Turn origin and input path.
   holders before closing the stores and process resources needed for their
   terminal persistence and handoff. Timeout follows existing residual,
   quarantine and `outcome_unknown` rules; an uncooperative execution is not
-  reported as safely released. This resource dependency retains no user
+  reported as safely released. If execution convergence times out, Session and
+  managed-process resources remain retained until Host exit and are reported
+  as residuals. Cancellation is still requested, but an uncooperative external
+  process is not guaranteed to exit. This resource dependency retains no user
   authorization, steering or approval route and adds no second supervisor.
 - **No retained Turn context:** completion delivery, handoff and registry
   retirement transfer no authorization, steering or approval route. Ordinary
@@ -957,8 +1088,9 @@ Session Turn lock and FIFO; it adds only a distinct Turn origin and input path.
   updated. No config.json key for it existed; no silent migration.
 - **Transcript compatibility:** existing accepted/terminal/Host completion/
   `turn_aborted` records remain same types. Read tolerance old outcome mapping
-  and old authorization request Exec variants; no schema version bump or data
-  rewrite. Old `exec` Tool Call envelopes in history replay as stored;
+  is unchanged. Old `exec` authorization facts are rejected as specified in
+  section 5.7; no schema version bump or data rewrite.
+  Old `exec` Tool Call envelopes in history replay as stored;
   historical Tool Calls never revalidated under new schema.
 - **Process cleanup:** process records that were background-visible from prior
   versions are process-local and never restored after restart; no
@@ -994,8 +1126,9 @@ Plan slices, at minimum:
   truncation boundary incl surrogate pairs and marker budget; live
   error/undefined providers and terminal captured-copy-only reads; completion
   renderer all statuses/reasons and original accepted `turnId`; Transcript
-  validation legacy tolerance; exec input normalization rejects
-  removed/unknown fields; authorization facts shape/equality and legacy read.
+  validation preserves legacy outcome tolerance; `exec` input normalization
+  rejects removed/unknown fields; flat authorization facts match captured
+  input and legacy `exec` facts are rejected on capture, write, and read.
 - **Behavior/Integration (controlled runner/framework harness with fake
   clock):** accepted pairing unchanged; completion before initial wait direct;
   default/zero/custom waits; Yield after approved wait for zero-wait command;

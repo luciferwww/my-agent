@@ -6,6 +6,7 @@ export type {
 } from './contracts.js';
 export { ToolExecutionUnavailableError } from './contracts.js';
 export { DefaultAsyncToolExecutionFramework } from './framework.js';
+export { SessionExecutions } from './session-executions.js';
 export {
   ToolExecutionRuntimeState,
   processToolExecutionRuntimeState,

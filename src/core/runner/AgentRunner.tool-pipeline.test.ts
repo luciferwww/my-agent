@@ -11,19 +11,24 @@ import { SessionManager } from '../session/index.js';
 import type {
   ApplicationToolPolicy,
   CanonicalToolResult,
+  HostTaskCompletion,
   ToolCall,
   ToolExecutionOutput,
   ToolAuthorizationPort,
   ToolExecutionContext,
+  ToolCapabilities,
 } from '../tools/index.js';
 import { createToolAuthorizationPort } from '../../runtime/policy/tool-authorization.js';
+import { renderReviewerHistory } from '../../runtime/policy/reviewer-context.js';
 import {
   finalizeRegistrySnapshot,
   resolveStagedRegistryCandidate,
   stageRegistryUnit,
 } from '../../runtime/composition/registry-builder.js';
 import { AgentRunner } from './AgentRunner.js';
-import type { AgentEvent } from './types.js';
+import { DEFAULT_COMPACTION_CONFIG } from './compaction-config.js';
+import { DefaultAsyncToolExecutionFramework, SessionExecutions } from './async-tools/index.js';
+import type { AgentEvent, SessionInput } from './types.js';
 
 const MAIN_SESSION_ID = '00000000-0000-4000-8000-000000000201';
 
@@ -37,7 +42,11 @@ async function createEmptyTestSession(
   });
 }
 
-function invocationPort(call: ToolCall, requests: ModelInvocationRequest[]): ModelInvocationPort {
+function invocationPort(
+  call: ToolCall,
+  requests: ModelInvocationRequest[],
+  rawEnvelope = false,
+): ModelInvocationPort {
   let round = 0;
   return {
     async *chatStream(request) {
@@ -45,7 +54,12 @@ function invocationPort(call: ToolCall, requests: ModelInvocationRequest[]): Mod
       round++;
       yield { type: 'message_start' as const };
       if (round === 1) {
-        yield { type: 'tool_call' as const, call };
+        yield {
+          type: 'tool_call' as const,
+          call: call.input.state === 'ready' && !rawEnvelope
+            ? { ...call, input: { state: 'ready' as const, value: { input: call.input.value } } }
+            : call,
+        };
         yield {
           type: 'message_end' as const,
           stopReason: 'tool_use',
@@ -108,6 +122,489 @@ describe('AgentRunner canonical Tool pipeline', () => {
 
   afterEach(async () => {
     await rm(agentHome, { recursive: true, force: true });
+  });
+
+  it('passes business input to Hooks, authorization and execution while replaying the raw envelope', async () => {
+    const businessInput = { count: 2, control: 'business' };
+    const rawInput = { input: businessInput, control: {} };
+    const effectiveInput = { count: 2, control: 'hook' };
+    const before = vi.fn(({ input }: { input: Record<string, unknown> }) => ({
+      action: 'allow' as const,
+      input: { ...input, control: 'hook' },
+    }));
+    const authorize = vi.fn<ToolAuthorizationPort['authorize']>(async () => {});
+    const execute = vi.fn(async (input: Record<string, unknown>, context: ToolExecutionContext) => {
+      await context.authorize({ operations: [{ action: 'tool_call', input }] });
+      return { outcome: 'success' as const, content: 'done' };
+    });
+    const snapshot = snapshotWithTool({
+      before, execute, afterResults: [],
+      inputSchema: {
+        type: 'object',
+        properties: { count: { type: 'integer' }, control: { type: 'string' } },
+        required: ['count', 'control'],
+        additionalProperties: false,
+      },
+    });
+    const requests: ModelInvocationRequest[] = [];
+    const events: AgentEvent[] = [];
+    const port = invocationPort({
+      callId: 'wrapped-call', name: 'demo', input: { state: 'ready', value: rawInput },
+    }, requests, true);
+
+    await new AgentRunner({ sessionManager, onEvent: event => events.push(event) }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+      toolAuthorization: authorizationPort(authorize),
+    });
+
+    expect(before).toHaveBeenCalledWith(expect.objectContaining({ input: businessInput }));
+    expect(authorize).toHaveBeenCalledWith(
+      expect.objectContaining({ input: effectiveInput }), expect.anything(), expect.anything(),
+    );
+    expect(execute).toHaveBeenCalledWith(effectiveInput, expect.any(Object));
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'tool_call_requested', callId: 'wrapped-call', input: rawInput,
+    }));
+    expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
+      role: 'assistant',
+      content: expect.arrayContaining([expect.objectContaining({ type: 'tool_use', input: rawInput })]),
+    }));
+    expect(sessionManager.getMessages(MAIN_SESSION_ID)).toContainEqual(expect.objectContaining({
+      message: expect.objectContaining({
+        role: 'assistant',
+        content: expect.arrayContaining([expect.objectContaining({ type: 'tool_use', input: rawInput })]),
+      }),
+    }));
+  });
+
+  it('replays historical flat Tool calls without rewriting or revalidating them', async () => {
+    const legacyCall = { type: 'tool_use' as const, id: 'legacy', name: 'demo', input: { count: 7 } };
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'old-turn', role: 'user', content: 'old request',
+    });
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'old-turn', role: 'assistant', content: [legacyCall],
+    });
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'old-turn', role: 'toolResult',
+      content: [{ type: 'tool_result', tool_use_id: 'legacy', content: 'old result', status: 'success' }],
+    });
+    const execute = vi.fn(async () => ({ outcome: 'success' as const, content: 'done' }));
+    const snapshot = snapshotWithTool({ before: () => ({ action: 'allow' }), execute, afterResults: [] });
+    const requests: ModelInvocationRequest[] = [];
+
+    await new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'new request', systemPrompt: '', turnId: 'new-turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'new', name: 'demo', input: { state: 'ready', value: { count: 1 } },
+      }, requests)),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    expect(requests[0]?.messages).toContainEqual(expect.objectContaining({
+      role: 'assistant', content: [legacyCall],
+    }));
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith({ count: 1 }, expect.any(Object));
+  });
+
+  it('does not recover an execution still owned by the Session', async () => {
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'old-turn', role: 'user', content: 'start work',
+    });
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'old-turn', role: 'assistant',
+      content: [{ type: 'tool_use', id: 'live-call', name: 'demo', input: { input: { count: 1 } } }],
+    });
+    const sessionExecutions = new SessionExecutions();
+    let finish!: (output: ToolExecutionOutput) => void;
+    const pending = new Promise<ToolExecutionOutput>(resolve => { finish = resolve; });
+    const framework = new DefaultAsyncToolExecutionFramework({
+      sessionManager, sessionExecutions, createExecutionId: () => 'live-execution',
+      reportDetachedFailure: vi.fn(),
+    });
+    await framework.submit({
+      callId: 'live-call', toolName: 'demo', unitId: 'test-demo', input: { count: 1 },
+      execute: () => pending,
+    }, {
+      sessionId: MAIN_SESSION_ID, turnId: 'old-turn', subagentDepth: 0,
+      signal: new AbortController().signal,
+    });
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults: [],
+      execute: async () => ({ outcome: 'success', content: 'done' }),
+    });
+    await new AgentRunner({ sessionManager, sessionExecutions }).run({
+      sessionId: MAIN_SESSION_ID, message: 'continue', systemPrompt: '', turnId: 'new-turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'new-call', name: 'demo', input: { state: 'ready', value: { count: 1 } },
+      }, [])),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).filter(
+      record => record.type === 'tool_execution_terminal' && record.executionId === 'live-execution',
+    )).toHaveLength(0);
+    finish({ outcome: 'success', content: 'done' });
+    await framework.waitForNextEvent(new AbortController().signal);
+    sessionExecutions.retire('live-execution');
+  });
+
+  it('does not recover a dropped completion until a new Runtime owns the Session', async () => {
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'original', role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call', name: 'demo', input: { input: {} } }],
+    });
+    await sessionManager.appendToolExecutionAccepted(MAIN_SESSION_ID, {
+      turnId: 'original', callId: 'call', executionId: 'execution', toolName: 'demo',
+    });
+    await sessionManager.appendToolExecutionTerminal(MAIN_SESSION_ID, {
+      executionId: 'execution', outcome: 'success', content: 'finished',
+    });
+    const registry = new SessionExecutions();
+    registry.suppressCompletion(MAIN_SESSION_ID, 'execution');
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults: [],
+      execute: async () => ({ outcome: 'success', content: 'done' }),
+    });
+    const port: ModelInvocationPort = {
+      async *chatStream() {
+        yield { type: 'message_start' };
+        yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0 } };
+      },
+      async chat() { throw new Error('not used'); },
+    };
+    const params = {
+      sessionId: MAIN_SESSION_ID, message: 'continue', systemPrompt: '',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    };
+    await new AgentRunner({ sessionManager, sessionExecutions: registry }).run({ ...params, turnId: 'same-runtime' });
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).filter(
+      record => record.type === 'host_task_completion',
+    )).toHaveLength(0);
+    await new AgentRunner({ sessionManager, sessionExecutions: new SessionExecutions() }).run({
+      ...params, turnId: 'new-runtime',
+    });
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID)).toContainEqual(expect.objectContaining({
+      type: 'host_task_completion', completion: expect.objectContaining({ executionId: 'execution' }),
+    }));
+  });
+
+  it('omits compacted completions while recovering undelivered work into retained history', async () => {
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'original', role: 'user', content: 'start',
+    });
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'original', role: 'assistant',
+      content: [
+        { type: 'tool_use', id: 'old-call', name: 'demo', input: {} },
+        { type: 'tool_use', id: 'pending-call', name: 'demo', input: {} },
+      ],
+    });
+    for (const id of ['old', 'pending']) {
+      await sessionManager.appendToolExecutionAccepted(MAIN_SESSION_ID, {
+        turnId: 'original', callId: `${id}-call`, executionId: id, toolName: 'demo',
+      });
+      await sessionManager.appendToolExecutionTerminal(MAIN_SESSION_ID, {
+        executionId: id, outcome: 'success', content: `${id}-result`,
+      });
+    }
+    await sessionManager.appendHostTaskCompletion(MAIN_SESSION_ID, {
+      turnId: 'original',
+      completion: { executionId: 'old', toolName: 'demo', status: 'success', content: 'old-result' },
+    });
+    const retained = await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'retained', role: 'user', content: 'retained request',
+    });
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'retained', role: 'assistant', content: 'retained answer',
+    });
+    await sessionManager.appendCompactionRecord(MAIN_SESSION_ID, {
+      type: 'compaction', id: 'compaction-test', timestamp: new Date().toISOString(),
+      summary: 'Earlier history.', tokensBefore: 100, tokensAfter: 10,
+      trigger: 'manual', droppedMessages: 2,
+    }, retained.id);
+
+    const requests: ModelInvocationRequest[] = [];
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults: [],
+      execute: async () => ({ outcome: 'success', content: 'must not run' }),
+    });
+    await new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'continue', systemPrompt: '', turnId: 'next',
+      resolvedModel: resolvedModel({
+        async *chatStream(request) {
+          requests.push(request);
+          yield { type: 'message_start' };
+          yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 0 } };
+        },
+        async chat() { throw new Error('not used'); },
+      }),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    const history = JSON.stringify(requests[0]?.messages);
+    expect(history).not.toContain('old-result');
+    expect(history).toContain('pending-result');
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).filter(
+      record => record.type === 'host_task_completion',
+    )).toEqual([
+      expect.objectContaining({ turnId: 'original', completion: expect.objectContaining({ executionId: 'old' }) }),
+      expect.objectContaining({ turnId: 'original', completion: expect.objectContaining({ executionId: 'pending' }) }),
+    ]);
+  });
+
+  it('keeps Host-origin input separate from actual user steering', async () => {
+    const content = 'HEAD--untrusted middle--TAIL';
+    const compaction = { ...DEFAULT_COMPACTION_CONFIG, toolResultHeadChars: 4, toolResultTailChars: 4 };
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'original', role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call', name: 'demo', input: { input: {} } }],
+    });
+    await sessionManager.appendToolExecutionAccepted(MAIN_SESSION_ID, {
+      turnId: 'original', callId: 'call', executionId: 'execution', toolName: 'demo',
+    });
+    await sessionManager.appendToolExecutionTerminal(MAIN_SESSION_ID, {
+      executionId: 'execution', outcome: 'outcome_unknown', reason: 'host_recovery', content,
+    });
+    const requests: ModelInvocationRequest[] = [];
+    const port: ModelInvocationPort = {
+      async *chatStream(request) {
+        requests.push(request);
+        yield { type: 'message_start' as const };
+        yield { type: 'text_delta' as const, text: 'continued' };
+        yield { type: 'message_end' as const, stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+      async chat() { throw new Error('not used'); },
+    };
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults: [],
+      execute: async () => ({ outcome: 'success', content: 'done' }),
+    });
+
+    const runner = new AgentRunner({ sessionManager });
+    const params = {
+      sessionId: MAIN_SESSION_ID, turnId: 'continuation', systemPrompt: '',
+      hostCompletion: {
+        executionId: 'execution', toolName: 'demo', status: 'outcome_unknown' as const,
+        reason: 'host_recovery' as const, content,
+      },
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks, toolPolicy: allowPolicy, compaction,
+    };
+    await expect(runner.run({ ...params, userPrompt: 'not a Host input' }))
+      .rejects.toThrow('cannot carry an initial user prompt or message ID');
+    let firstClaim = true;
+    await runner.run({
+      ...params,
+      toolAuthorization: authorizationPort(vi.fn()),
+      steeringSource: {
+        claimReady: () => {
+          if (!firstClaim) return [];
+          firstClaim = false;
+          return [{ role: 'user', content: 'new user instruction', messageId: 'steering-id' }];
+        },
+        waitUntilPotentiallyReady: async () => {},
+      },
+    });
+
+    expect(sessionManager.getMessages(MAIN_SESSION_ID).filter(record => record.message.role === 'user'))
+      .toEqual([expect.objectContaining({
+        messageId: 'steering-id',
+        message: expect.objectContaining({ content: 'new user instruction' }),
+      })]);
+    const lifecycle = sessionManager.getAsyncToolRecords(MAIN_SESSION_ID);
+    expect(lifecycle).toContainEqual(expect.objectContaining({
+      type: 'host_task_completion', turnId: 'original', completion: expect.objectContaining({ content }),
+    }));
+    const host = requests[0]?.messages.find(message => message.origin === 'host');
+    if (typeof host?.content !== 'string') throw new Error('Expected Host completion text.');
+    const projected = JSON.parse(host.content.split('\n')[1]!) as {
+      status: string; reason: string; toolContent: { text: string };
+    };
+    expect(projected).toMatchObject({ status: 'outcome_unknown', reason: 'host_recovery' });
+    expect(projected.toolContent.text).toContain('HEAD');
+    expect(projected.toolContent.text).toContain('TAIL');
+    expect(projected.toolContent.text).not.toContain('untrusted middle');
+    const review = renderReviewerHistory({
+      messages: sessionManager.getMessages(MAIN_SESSION_ID), lifecycle,
+      currentTurnId: 'continuation', child: false, compaction,
+    });
+    expect(review).toContain(JSON.stringify(projected.toolContent.text));
+    expect(review).toContain('"reason":"host_recovery"');
+    expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
+      role: 'user', content: 'new user instruction',
+    }));
+  });
+
+  it.each([
+    { count: 1 },
+    { input: { count: 1 }, control: { yieldAfterMs: 1 } },
+    { input: null },
+  ])('rejects invalid envelopes before Hooks and execution: %j', async (rawInput) => {
+    const before = vi.fn(() => ({ action: 'allow' as const }));
+    const execute = vi.fn(async () => ({ outcome: 'success' as const, content: 'unexpected' }));
+    const afterResults: CanonicalToolResult[] = [];
+    const snapshot = snapshotWithTool({ before, execute, afterResults });
+    const port = invocationPort({
+      callId: 'invalid-envelope', name: 'demo', input: { state: 'ready', value: rawInput },
+    }, [], true);
+
+    await new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    expect(before).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(afterResults).toEqual([expect.objectContaining({ outcome: 'invalid_input' })]);
+  });
+
+  it('passes only business input to observers for an unknown Tool', async () => {
+    const afterInput = vi.fn();
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults: [], afterInput,
+      execute: async () => ({ outcome: 'success', content: 'unexpected' }),
+    });
+    const port = invocationPort({
+      callId: 'unknown', name: 'missing',
+      input: { state: 'ready', value: { input: { count: 1 }, control: {} } },
+    }, [], true);
+
+    await new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    expect(afterInput).toHaveBeenCalledWith({ count: 1 });
+  });
+
+  it('yields a Root Tool and hands off its later completion without replaying observers', async () => {
+    const before = vi.fn(() => ({ action: 'allow' as const }));
+    let settle!: (value: ToolExecutionOutput) => void;
+    const work = new Promise<ToolExecutionOutput>(resolve => { settle = resolve; });
+    const execute = vi.fn(() => work);
+    const afterResults: CanonicalToolResult[] = [];
+    const delivered: string[] = [];
+    const registry = new SessionExecutions();
+    registry.setCompletionHandoff((_sessionId, completion) => delivered.push(completion.executionId));
+    const snapshot = snapshotWithTool({ before, execute, afterResults, capabilities: { yield: true } });
+    const requests: ModelInvocationRequest[] = [];
+    const port = invocationPort({
+      callId: 'yield-call', name: 'demo',
+      input: { state: 'ready', value: { input: { count: 1 }, control: { yieldAfterMs: 0 } } },
+    }, requests, true);
+
+    try {
+      await new AgentRunner({ sessionManager, sessionExecutions: registry }).run({
+        sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+        resolvedModel: resolvedModel(port), toolProjection: snapshot.tools,
+        hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+      });
+      expect(before).toHaveBeenCalledWith(expect.objectContaining({ input: { count: 1 } }));
+      expect(execute).toHaveBeenCalledWith({ count: 1 }, expect.anything());
+      expect(afterResults).toEqual([]);
+      expect(requests[1]?.messages).toContainEqual(expect.objectContaining({
+        content: [expect.objectContaining({ type: 'execution_accepted', tool_use_id: 'yield-call' })],
+      }));
+      settle({ outcome: 'success', content: 'done' });
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      registry.retire(delivered[0]!);
+    } finally {
+      settle({ outcome: 'success', content: 'cleanup' });
+    }
+  });
+
+  it.each([
+    { control: undefined, expectedWait: 300_000 },
+    { control: { yieldAfterMs: 1_234 }, expectedWait: 1_234 },
+  ])('passes the configured or default Yield wait to the framework', async ({ control, expectedWait }) => {
+    const submit = vi.spyOn(DefaultAsyncToolExecutionFramework.prototype, 'submit');
+    const afterResults: CanonicalToolResult[] = [];
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults,
+      capabilities: { yield: true },
+      execute: async () => ({ outcome: 'success', content: 'done' }),
+    });
+    const registry = new SessionExecutions();
+    registry.setCompletionHandoff(() => {});
+    try {
+      await new AgentRunner({ sessionManager, sessionExecutions: registry }).run({
+        sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+        resolvedModel: resolvedModel(invocationPort({
+          callId: 'yield-wait', name: 'demo',
+          input: { state: 'ready', value: { input: { count: 1 }, ...(control ? { control } : {}) } },
+        }, [], true)),
+        toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+      });
+      expect(submit).toHaveBeenCalledWith(
+        expect.objectContaining({ input: { count: 1 }, yieldAfterMs: expectedWait }),
+        expect.anything(),
+      );
+      expect(afterResults).toEqual([expect.objectContaining({ outcome: 'success' })]);
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
+  it('rejects Root Yield when Session completion delivery is unavailable', async () => {
+    const execute = vi.fn(async () => ({ outcome: 'success' as const, content: 'unexpected' }));
+    const afterResults: CanonicalToolResult[] = [];
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults, execute, capabilities: { yield: true },
+    });
+    await new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'no-delivery', name: 'demo',
+        input: { state: 'ready', value: { input: { count: 1 }, control: { yieldAfterMs: 0 } } },
+      }, [], true)),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(afterResults).toEqual([expect.objectContaining({ outcome: 'unavailable' })]);
+  });
+
+  it('keeps a Yield-capable Child Tool bound to its Turn', async () => {
+    vi.useFakeTimers();
+    let settle!: (value: ToolExecutionOutput) => void;
+    const work = new Promise<ToolExecutionOutput>(resolve => { settle = resolve; });
+    let started!: () => void;
+    const toolStarted = new Promise<void>(resolve => { started = resolve; });
+    const afterResults: CanonicalToolResult[] = [];
+    const registry = new SessionExecutions();
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults,
+      capabilities: { yield: true },
+      execute: () => { started(); return work; },
+    });
+    const requests: ModelInvocationRequest[] = [];
+    const run = new AgentRunner({ sessionManager, sessionExecutions: registry }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'child', subagentDepth: 1,
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'child-call', name: 'demo',
+        input: { state: 'ready', value: { input: { count: 1 }, control: { yieldAfterMs: 0 } } },
+      }, requests, true)),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+    try {
+      await toolStarted;
+      await vi.advanceTimersByTimeAsync(1);
+      expect(registry.entries()[0]?.yielded).toBe(false);
+      expect(requests).toHaveLength(1);
+      settle({ outcome: 'success', content: 'child done' });
+      await run;
+      expect(afterResults).toEqual([expect.objectContaining({ outcome: 'success' })]);
+      expect(requests).toHaveLength(2);
+    } finally {
+      settle({ outcome: 'success', content: 'cleanup' });
+      vi.useRealTimers();
+    }
   });
 
   it('pairs malformed input without invoking Hook, policy, approval, or Tool', async () => {
@@ -177,6 +674,74 @@ describe('AgentRunner canonical Tool pipeline', () => {
       callId: 'transformed-call',
       outcome: 'invalid_input',
     }));
+  });
+
+  it.each([
+    { op: 'list', executionId: 'x' },
+    { op: 'snapshot', executionIds: ['x'] },
+    { op: 'abort', executionIds: ['x', 'x'] },
+    { op: 'abort', executionId: 'x', executionIds: ['y'] },
+  ])('rejects malformed tool_ctl input before admission: %j', async (input) => {
+    const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'executed' }));
+    const observeResult = vi.fn();
+    const unit = stageRegistryUnit({
+      id: 'test-observer', source: 'builtin',
+      register(api) {
+        api.registerHook({
+          id: 'observe', hookName: 'after_tool_call', handler: ({ result }) => { observeResult(result); },
+        });
+      },
+    });
+    const snapshot = finalizeRegistrySnapshot({
+      toolControl: execute,
+      candidate: resolveStagedRegistryCandidate({ providers: [], units: [unit] }),
+      acceptedUnits: [unit], channelBindings: [], generation: 1,
+    });
+    const events: AgentEvent[] = [];
+    await new AgentRunner({ sessionManager, onEvent: event => events.push(event) }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'bad-control', name: 'tool_ctl', input: { state: 'ready', value: input },
+      }, [])),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID)).toEqual([]);
+    expect(observeResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      callId: 'bad-control', outcome: 'invalid_input',
+    }));
+    const result = events.find(event => event.type === 'tool_result' && event.callId === 'bad-control');
+    expect(result).toMatchObject({
+      result: { status: 'error', content: expect.stringContaining('Invalid input for tool "tool_ctl"') },
+    });
+    expect(result).not.toHaveProperty('executionId');
+  });
+
+  it('applies ordinary deny-only visibility and admission to tool_ctl', async () => {
+    const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'executed' }));
+    const snapshot = finalizeRegistrySnapshot({
+      toolControl: execute,
+      candidate: resolveStagedRegistryCandidate({ providers: [], units: [] }),
+      acceptedUnits: [], channelBindings: [], generation: 1,
+    });
+    const requests: ModelInvocationRequest[] = [];
+    const events: AgentEvent[] = [];
+    await new AgentRunner({ sessionManager, onEvent: event => events.push(event) }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'denied-control', name: 'tool_ctl', input: { state: 'ready', value: { op: 'list' } },
+      }, requests)),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks,
+      toolPolicy: { isDenied: name => name === 'tool_ctl' },
+    });
+
+    expect(requests[0]?.tools ?? []).not.toContainEqual(expect.objectContaining({ name: 'tool_ctl' }));
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'tool_result', callId: 'denied-control', result: { status: 'denied', content: expect.any(String) },
+    }));
+    expect(execute).not.toHaveBeenCalled();
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID)).toEqual([]);
   });
 
   it('executes final schema-valid input without manufacturing an authorization request', async () => {
@@ -370,7 +935,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
               call: {
                 callId: `call-${index}`,
                 name: 'demo',
-                input: { state: 'ready' as const, value: { count: index } },
+                input: { state: 'ready' as const, value: { input: { count: index } } },
               },
             };
           }
@@ -528,7 +1093,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
     const paths = [join(agentHome, 'environment.png'), join(agentHome, 'detail.png')];
     await Promise.all(paths.map((path, index) => writeFile(path, images[index]!)));
     const unit = createEnvironmentContribution({
-      agentHome, webFetchEnabled: false, execEnabled: false, processEnabled: false,
+      agentHome, webFetchEnabled: false, execEnabled: false,
     });
     const candidate = resolveStagedRegistryCandidate({ providers: [], units: [stageRegistryUnit(unit)] });
     const snapshot = finalizeRegistrySnapshot({
@@ -550,7 +1115,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
                 type: 'response.output_item.done',
                 item: {
                   type: 'function_call', call_id: `call-${index + 1}`,
-                  name: 'read_image', arguments: JSON.stringify({ path }),
+                  name: 'read_image', arguments: JSON.stringify({ input: { path } }),
                 },
               }))
             : [{ type: 'response.output_text.delta', delta: 'done' }]),
@@ -659,7 +1224,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
               call: {
                 callId: `call-${index}`,
                 name: 'demo',
-                input: { state: 'ready' as const, value: { count: index } },
+                input: { state: 'ready' as const, value: { input: { count: index } } },
               },
             };
           }
@@ -693,6 +1258,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
       toolPolicy: allowPolicy,
       maxLlmCalls: 2,
       steeringSource: {
+        includesHostCompletions: true,
         claimReady,
         waitUntilPotentiallyReady,
       },
@@ -730,6 +1296,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
 
   it('runs observers before reporting Host-completion persistence failure', async () => {
     const observerEntered = vi.fn();
+    const sessionExecutions = new SessionExecutions();
     const snapshot = snapshotWithTool({
       before: () => ({ action: 'allow' }),
       afterResults: [],
@@ -745,7 +1312,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
       input: { state: 'ready', value: { count: 1 } },
     }, []);
 
-    const runPromise = new AgentRunner({ sessionManager }).run({
+    const runPromise = new AgentRunner({ sessionManager, sessionExecutions }).run({
       sessionId: MAIN_SESSION_ID,
       message: 'go',
       systemPrompt: '',
@@ -757,6 +1324,354 @@ describe('AgentRunner canonical Tool pipeline', () => {
     });
     await expect(runPromise).rejects.toThrow('persistence failed');
     expect(observerEntered).toHaveBeenCalledTimes(1);
+    expect(sessionExecutions.isBusy(MAIN_SESSION_ID)).toBe(false);
+  });
+
+  it.each([
+    { handoff: 'available', releaseFailure: undefined },
+    { handoff: 'throws', releaseFailure: 'queue failure' },
+    { handoff: 'unavailable', releaseFailure: 'Completion handoff is unavailable.' },
+  ] as const)('resolves queued terminal ownership on a failing Turn release when handoff is $handoff', async ({
+    handoff, releaseFailure,
+  }) => {
+    const pending = Array.from({ length: 3 }, () => {
+      let resolve!: (value: ToolExecutionOutput) => void;
+      const promise = new Promise<ToolExecutionOutput>(done => { resolve = done; });
+      return { promise, resolve };
+    });
+    let rejectFirst!: (reason: Error) => void;
+    const firstPersistence = new Promise<void>((_resolve, reject) => { rejectFirst = reject; });
+    let persistenceCalls = 0;
+    vi.spyOn(sessionManager, 'appendHostTaskCompletion').mockImplementation(async () => {
+      persistenceCalls++;
+      if (persistenceCalls === 1) await firstPersistence;
+      throw new Error('drain persistence failed');
+    });
+    const registry = new SessionExecutions();
+    const delivered = vi.fn((_sessionId: string, _completion: HostTaskCompletion) => {
+      expect(registry.isBusy(MAIN_SESSION_ID)).toBe(true);
+      if (handoff === 'throws') throw new Error('queue failure');
+    });
+    if (handoff !== 'unavailable') registry.setCompletionHandoff(delivered);
+    const afterResults: CanonicalToolResult[] = [];
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults,
+      execute: input => pending[Number(input.count) - 1]!.promise,
+    });
+    const run = new AgentRunner({ sessionManager, sessionExecutions: registry }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel({
+        async *chatStream() {
+          yield { type: 'message_start' };
+          for (let count = 1; count <= 3; count++) {
+            yield {
+              type: 'tool_call',
+              call: {
+                callId: `call-${count}`, name: 'demo',
+                input: { state: 'ready', value: { input: { count } } },
+              },
+            };
+          }
+          yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+        },
+        async chat() { throw new Error('not used'); },
+      }),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+    const settled = run.then(() => undefined, error => error);
+    try {
+      await vi.waitFor(() => expect(registry.entries()).toHaveLength(3));
+      pending[0]!.resolve({ outcome: 'success', content: 'first' });
+      await vi.waitFor(() => expect(persistenceCalls).toBe(1));
+      pending[1]!.resolve({ outcome: 'success', content: 'second' });
+      await vi.waitFor(() => expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).filter(
+        record => record.type === 'tool_execution_terminal',
+      )).toHaveLength(2));
+      pending[2]!.resolve({ outcome: 'success', content: 'third' });
+      await vi.waitFor(() => expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).filter(
+        record => record.type === 'tool_execution_terminal',
+      )).toHaveLength(3));
+      rejectFirst(new Error('original persistence failed'));
+      const failure = await settled;
+      const turnFailure = {
+        errors: [
+          expect.objectContaining({ message: 'original persistence failed' }),
+          expect.objectContaining({ message: 'drain persistence failed' }),
+        ],
+      };
+      expect(failure).toMatchObject(releaseFailure ? {
+        errors: [
+          expect.objectContaining(turnFailure),
+          expect.objectContaining({ message: expect.stringContaining(releaseFailure) }),
+        ],
+      } : turnFailure);
+      if (handoff === 'unavailable') {
+        expect(delivered).not.toHaveBeenCalled();
+      } else {
+        expect(delivered).toHaveBeenCalledExactlyOnceWith(MAIN_SESSION_ID, expect.objectContaining({
+          toolName: 'demo', status: 'success', content: 'third',
+        }));
+      }
+      expect(registry.entries()).toHaveLength(handoff === 'available' ? 1 : 0);
+      expect(registry.isBusy(MAIN_SESSION_ID)).toBe(false);
+      expect(afterResults.map(result => result.content)).toEqual(['first', 'second']);
+    } finally {
+      rejectFirst(new Error('cleanup'));
+      for (const work of pending) work.resolve({ outcome: 'success', content: 'cleanup' });
+      await settled;
+      for (const entry of registry.entries()) registry.retire(entry.executionId);
+    }
+  });
+
+  it('keeps the Session busy until the observed completion is persisted', async () => {
+    const sessionExecutions = new SessionExecutions();
+    let release!: () => void;
+    const persistenceGate = new Promise<void>(resolve => { release = resolve; });
+    const append = sessionManager.appendHostTaskCompletion.bind(sessionManager);
+    const persistence = vi.spyOn(sessionManager, 'appendHostTaskCompletion')
+      .mockImplementation(async (...args) => {
+        await persistenceGate;
+        return append(...args);
+      });
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults: [],
+      execute: async () => ({ outcome: 'success', content: 'done' }),
+    });
+    const run = new AgentRunner({ sessionManager, sessionExecutions }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'handoff', name: 'demo', input: { state: 'ready', value: { count: 1 } },
+      }, [])),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    await vi.waitFor(() => expect(persistence).toHaveBeenCalledOnce());
+    expect(sessionExecutions.isBusy(MAIN_SESSION_ID)).toBe(true);
+    release();
+    await run;
+    expect(sessionExecutions.isBusy(MAIN_SESSION_ID)).toBe(false);
+  });
+
+  it('does not lose an observed completion when steering wakes during terminal persistence', async () => {
+    let settleTool!: (value: ToolExecutionOutput) => void;
+    const pendingTool = new Promise<ToolExecutionOutput>(resolve => { settleTool = resolve; });
+    let wakeSteering!: () => void;
+    const appendTerminal = sessionManager.appendToolExecutionTerminal.bind(sessionManager);
+    vi.spyOn(sessionManager, 'appendToolExecutionTerminal').mockImplementation(async (...args) => {
+      const result = await appendTerminal(...args);
+      wakeSteering();
+      return result;
+    });
+    const afterResults: CanonicalToolResult[] = [];
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults, execute: () => pendingTool,
+    });
+    let claimed = false;
+    const requests: ModelInvocationRequest[] = [];
+    const run = new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'race', name: 'demo', input: { state: 'ready', value: { count: 1 } },
+      }, requests)),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+      steeringSource: {
+        claimReady: () => {
+          if (claimed) return [];
+          claimed = true;
+          return [{ role: 'user', content: 'new instruction' }];
+        },
+        waitUntilPotentiallyReady: signal => new Promise<void>((resolve, reject) => {
+          wakeSteering = resolve;
+          signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+        }),
+      },
+    });
+    await vi.waitFor(() => expect(wakeSteering).toBeTypeOf('function'));
+    settleTool({ outcome: 'success', content: 'finished' });
+    await run;
+    expect(afterResults).toEqual([expect.objectContaining({ outcome: 'success' })]);
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID).filter(
+      record => record.type === 'host_task_completion',
+    )).toHaveLength(1);
+    expect(requests.some(request => request.messages.some(
+      message => message.role === 'user' && message.content === 'new instruction',
+    ))).toBe(true);
+  });
+
+  it('does not make another Model call when Yield follows a steering response', async () => {
+    let settleTool!: (value: ToolExecutionOutput) => void;
+    const pendingTool = new Promise<ToolExecutionOutput>(resolve => { settleTool = resolve; });
+    let resumeModel!: () => void;
+    const modelGate = new Promise<void>(resolve => { resumeModel = resolve; });
+    const delivered: string[] = [];
+    const registry = new SessionExecutions();
+    registry.setCompletionHandoff((_sessionId, completion) => delivered.push(completion.executionId));
+    const afterResults: CanonicalToolResult[] = [];
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults, execute: () => pendingTool,
+      capabilities: { yield: true },
+    });
+    const requests: ModelInvocationRequest[] = [];
+    const port: ModelInvocationPort = {
+      async *chatStream(request) {
+        requests.push(request);
+        yield { type: 'message_start' };
+        if (requests.length === 1) {
+          yield {
+            type: 'tool_call',
+            call: {
+              callId: 'running', name: 'demo',
+              input: { state: 'ready', value: { input: { count: 1 }, control: { yieldAfterMs: 0 } } },
+            },
+          };
+          yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+          return;
+        }
+        await modelGate;
+        yield { type: 'text_delta', text: 'still working' };
+        yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+      async chat() { throw new Error('not used'); },
+    };
+    let claimed = false;
+    const run = new AgentRunner({ sessionManager, sessionExecutions: registry }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+      steeringSource: {
+        claimReady: () => {
+          if (claimed) return [];
+          claimed = true;
+          return [{ role: 'user', content: 'status?' }];
+        },
+        waitUntilPotentiallyReady: async () => {},
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      await vi.waitFor(() => expect(registry.entries()[0]?.yielded).toBe(true));
+      resumeModel();
+      await run;
+      expect(requests).toHaveLength(2);
+      expect(afterResults).toEqual([]);
+      settleTool({ outcome: 'success', content: 'finished' });
+      await vi.waitFor(() => expect(delivered).toHaveLength(1));
+      registry.retire(delivered[0]!);
+    } finally {
+      settleTool({ outcome: 'success', content: 'cleanup' });
+      resumeModel();
+    }
+  });
+
+  it.each([
+    { scenario: 'delivers', failure: undefined, yielded: false },
+    { scenario: 'reports handoff failure for', failure: 'handoff', yielded: false },
+    { scenario: 'reports handoff failure for yielded', failure: 'handoff', yielded: true },
+    { scenario: 'reports terminal persistence failure for yielded', failure: 'persistence', yielded: true },
+  ] as const)('$scenario a completion during a steering Model call', async ({ failure, yielded }) => {
+    let settleTool!: (value: ToolExecutionOutput) => void;
+    const pendingTool = new Promise<ToolExecutionOutput>(resolve => { settleTool = resolve; });
+    let resumeModel!: () => void;
+    const modelGate = new Promise<void>(resolve => { resumeModel = resolve; });
+    const queued: SessionInput[] = [];
+    let wake: (() => void) | undefined;
+    const enqueue = (item: SessionInput) => {
+      queued.push(item);
+      wake?.();
+    };
+    const registry = new SessionExecutions();
+    registry.setCompletionHandoff((_sessionId, completion) => {
+      if (failure === 'handoff') throw new Error('queue failure');
+      enqueue({ kind: 'hostCompletion', completion });
+    });
+    if (failure === 'persistence') {
+      vi.spyOn(sessionManager, 'appendToolExecutionTerminal')
+        .mockRejectedValueOnce(new Error('terminal persistence failure'));
+    }
+    const afterResults: CanonicalToolResult[] = [];
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults, execute: () => pendingTool,
+      ...(yielded ? { capabilities: { yield: true } } : {}),
+    });
+    const requests: ModelInvocationRequest[] = [];
+    const port: ModelInvocationPort = {
+      async *chatStream(request) {
+        requests.push(request);
+        yield { type: 'message_start' };
+        if (requests.length === 1) {
+          yield {
+            type: 'tool_call',
+            call: {
+              callId: 'running', name: 'demo',
+              input: {
+                state: 'ready',
+                value: { input: { count: 1 }, ...(yielded ? { control: { yieldAfterMs: 0 } } : {}) },
+              },
+            },
+          };
+          yield { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 1, outputTokens: 1 } };
+          return;
+        }
+        if (requests.length === 2) await modelGate;
+        yield { type: 'text_delta', text: 'done' };
+        yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+      async chat() { throw new Error('not used'); },
+    };
+    const run = new AgentRunner({ sessionManager, sessionExecutions: registry }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(port), toolProjection: snapshot.tools,
+      hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+      steeringSource: {
+        includesHostCompletions: true,
+        claimReady: () => queued.splice(0),
+        waitUntilPotentiallyReady: signal => {
+          if (queued.length) return Promise.resolve();
+          return new Promise<void>((resolve, reject) => {
+            const abort = () => reject(new DOMException('Aborted', 'AbortError'));
+            wake = () => {
+              wake = undefined;
+              signal.removeEventListener('abort', abort);
+              resolve();
+            };
+            signal.addEventListener('abort', abort, { once: true });
+          });
+        },
+      },
+    });
+    try {
+      await vi.waitFor(() => expect(wake).toBeTypeOf('function'));
+      enqueue({ role: 'user', content: 'status?' });
+      await vi.waitFor(() => expect(requests).toHaveLength(2));
+      if (yielded) await vi.waitFor(() => expect(registry.entries()[0]?.yielded).toBe(true));
+      settleTool({ outcome: 'success', content: 'finished while model ran' });
+      if (!failure) {
+        await vi.waitFor(() => expect(queued).toHaveLength(1));
+      } else if (failure === 'handoff') {
+        await vi.waitFor(() => expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID)).toContainEqual(
+          expect.objectContaining({ type: 'tool_execution_terminal', content: 'finished while model ran' }),
+        ));
+      } else {
+        await vi.waitFor(() => expect(registry.entries()).toHaveLength(0));
+      }
+      resumeModel();
+      if (!failure) {
+        await run;
+        expect(requests).toHaveLength(3);
+        expect(requests[2]?.messages).toContainEqual(expect.objectContaining({
+          origin: 'host', content: expect.stringContaining('finished while model ran'),
+        }));
+      } else {
+        await expect(run).rejects.toThrow(
+          failure === 'handoff' ? 'queue failure' : 'terminal persistence failure',
+        );
+        expect(requests).toHaveLength(2);
+      }
+      expect(afterResults).toEqual([]);
+    } finally {
+      settleTool({ outcome: 'success', content: 'cleanup' });
+      resumeModel();
+    }
   });
 
   it('converges active execution before surfacing a steering Model failure', async () => {
@@ -782,7 +1697,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
           call: {
             callId: 'failure-call',
             name: 'demo',
-            input: { state: 'ready' as const, value: { count: 1 } },
+            input: { state: 'ready' as const, value: { input: { count: 1 } } },
           },
         };
         yield {
@@ -856,6 +1771,9 @@ function snapshotWithTool(options: {
   afterResults: CanonicalToolResult[];
   execute: (input: Record<string, unknown>, context: ToolExecutionContext) => Promise<ToolExecutionOutput>;
   after?: () => void | Promise<void>;
+  afterInput?: (input: Record<string, unknown>) => void;
+  inputSchema?: Readonly<Record<string, unknown>>;
+  capabilities?: ToolCapabilities;
 }) {
   const unit: RuntimeContributionUnit = {
     id: 'builtin-test-tool',
@@ -864,12 +1782,13 @@ function snapshotWithTool(options: {
       api.registerTool({
         name: 'demo',
         description: 'Demo tool',
-        inputSchema: {
+        inputSchema: options.inputSchema ?? {
           type: 'object',
           properties: { count: { type: 'integer' } },
           required: ['count'],
           additionalProperties: false,
         },
+        ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
         execute: options.execute,
       });
       api.registerHook({
@@ -880,7 +1799,8 @@ function snapshotWithTool(options: {
       api.registerHook({
         id: 'after-demo',
         hookName: 'after_tool_call',
-        handler: async ({ result }) => {
+        handler: async ({ input, result }) => {
+          options.afterInput?.(input);
           options.afterResults.push(result);
           await options.after?.();
         },

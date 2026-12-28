@@ -26,6 +26,7 @@ import type {
   RunParams,
   RunResult,
   AgentEvent,
+  SessionInput,
   SteeringMessage,
   ToolResult,
   TurnContext,
@@ -37,8 +38,11 @@ import type {
   ToolResultOutcome,
 } from '../tools/types.js';
 import type { ResolvedTool } from '../registry/index.js';
+import type { HostTaskCompletion } from '../tools/execution.js';
 import { ToolAuthorizationError } from '../tools/operation-authorization.js';
-import { renderHostTaskCompletion } from '../model-invocation/index.js';
+import { validateModelToolEnvelope } from '../tools/model-tool-input.js';
+import { TOOL_CTL_NAME, parseToolControlOperation } from '../tools/tool-control.js';
+import { renderHostTaskCompletion, renderTurnAborted } from '../model-invocation/index.js';
 import {
   DEFAULT_COMPACTION_CONFIG,
   type CompactionConfig,
@@ -65,6 +69,7 @@ import { compactMessages } from './context/compaction.js';
 import { Logger } from '../../platform/logger/index.js';
 import {
   DefaultAsyncToolExecutionFramework,
+  SessionExecutions,
   ToolExecutionUnavailableError,
   processToolExecutionRuntimeState,
   type AsyncToolExecutionFramework,
@@ -80,6 +85,19 @@ function supportsModelReadImage(params: RunParams): boolean {
     && (facts.mediaKinds?.includes('image') ?? true);
 }
 
+function businessInputForObserver(input: ToolCall['input']): Record<string, unknown> {
+  if (input.state !== 'ready') return {};
+  const businessInput = input.value.input;
+  return businessInput !== null && typeof businessInput === 'object' && !Array.isArray(businessInput)
+    ? { ...businessInput }
+    : {};
+}
+
+function combineTurnFailures(label: string, first: unknown, second: unknown): AggregateError {
+  const describe = (error: unknown) => error instanceof Error ? error.message : String(error);
+  return new AggregateError([first, second], `${label}: ${describe(first)}; ${describe(second)}`);
+}
+
 interface InternalRunResult extends Omit<RunResult, 'content'> {
   content: ChatContentBlock[];
 }
@@ -89,6 +107,7 @@ interface InternalRunResult extends Omit<RunResult, 'content'> {
  * compactHistory call and retry before the error is returned to the caller.
  */
 const MAX_COMPACTION_RETRIES = 3;
+const DEFAULT_YIELD_AFTER_MS = 300_000;
 
 /**
  * Continuation threshold, checked only before another Model call at a settled
@@ -112,6 +131,7 @@ interface PreparedToolAdmission {
   };
   readonly resolvedTool: ResolvedTool;
   readonly effectiveInput: Record<string, unknown>;
+  readonly yieldAfterMs?: number;
 }
 
 interface AcceptedToolAdmission {
@@ -158,12 +178,14 @@ function isEmptyAbortedAssistant(record: MessageRecord): boolean {
 export class AgentRunner {
   private sessionManager: SessionManager;
   private readonly toolExecutionRuntimeState: ToolExecutionRuntimeState;
+  private readonly sessionExecutions: SessionExecutions;
   private onEvent?: (event: AgentEvent) => void;
 
   constructor(config: AgentRunnerConfig) {
     this.sessionManager = config.sessionManager;
     this.toolExecutionRuntimeState = config.toolExecutionRuntimeState
       ?? processToolExecutionRuntimeState;
+    this.sessionExecutions = config.sessionExecutions ?? new SessionExecutions();
     this.onEvent = config.onEvent;
   }
 
@@ -414,7 +436,15 @@ export class AgentRunner {
   // ── Public entry point ────────────────────────────────────
 
   async run(input: RunParams): Promise<RunResult> {
-    const params = { ...input, originMessageId: input.originMessageId ?? randomUUID() };
+    if ((input.message === undefined) === (input.hostCompletion === undefined)) {
+      throw new TypeError('A Turn requires exactly one user or Host-origin input.');
+    }
+    if (input.hostCompletion && (input.userPrompt !== undefined || input.originMessageId !== undefined)) {
+      throw new TypeError('A Host-origin Turn cannot carry an initial user prompt or message ID.');
+    }
+    const params = input.hostCompletion
+      ? input
+      : { ...input, originMessageId: input.originMessageId ?? randomUUID() };
     const compaction = params.compaction ?? DEFAULT_COMPACTION_CONFIG;
     const inputBudgetTokens = resolveInputTokenBudget(
       params.resolvedModel.facts,
@@ -429,11 +459,15 @@ export class AgentRunner {
       requestId: params.requestId ?? params.turnId,
     };
 
-    this.emit(turnCtx, { type: 'run_start', originMessageId: params.originMessageId });
+    this.emit(turnCtx, {
+      type: 'run_start',
+      ...(params.originMessageId === undefined ? {} : { originMessageId: params.originMessageId }),
+    });
 
     // Fast-path an already-aborted signal without making an LLM call. run_start
     // has already fired, so emit run_end to preserve event pairing.
     if (params.signal?.aborted) {
+      await this.persistTurnAbort(params);
       const finalResult = this.toPublicRunResult(this.buildAbortedResult([]), false);
       this.emit(turnCtx, { type: 'run_end', result: finalResult });
       return finalResult;
@@ -451,6 +485,7 @@ export class AgentRunner {
     while (true) {
       try {
         const result = await this.runAttempt(turnCtx, params, inputBudgetTokens, compaction, pendingSteering);
+        if (result.stopReason === 'aborted') await this.persistTurnAbort(params);
         const finalResult = this.withReviewerUsage(this.toPublicRunResult(result, compacted), params);
         this.emit(turnCtx, { type: 'run_end', result: finalResult });
         return finalResult;
@@ -459,6 +494,7 @@ export class AgentRunner {
         // This catches cancellation concurrent with overflow and compaction.
         if (this.isAbortError(err, params.signal)) {
           this.logIfSwallowedByAbortFallback(err, params.sessionId);
+          await this.persistTurnAbort(params);
           const finalResult = this.withReviewerUsage(this.toPublicRunResult(this.buildAbortedResult([]), compacted), params);
           this.emit(turnCtx, { type: 'run_end', result: finalResult });
           return finalResult;
@@ -480,6 +516,7 @@ export class AgentRunner {
             // An abort during compaction returns cleanly under the section 4 contract.
             if (this.isAbortError(compactErr, params.signal)) {
               this.logIfSwallowedByAbortFallback(compactErr, params.sessionId);
+              await this.persistTurnAbort(params);
               const finalResult = this.withReviewerUsage(this.toPublicRunResult(this.buildAbortedResult([]), compacted), params);
               this.emit(turnCtx, { type: 'run_end', result: finalResult });
               return finalResult;
@@ -531,6 +568,10 @@ export class AgentRunner {
 
     this.sanitizeSessionTail(turnCtx, pendingSteering);
 
+    if (params.hostCompletion) {
+      await this.persistHostCompletion(params.sessionId, params.hostCompletion);
+      this.sessionExecutions.retire(params.hostCompletion.executionId);
+    }
     await this.recoverPersistedToolLifecycle(params.sessionId);
 
     // Repair missing tool results from persisted state before loading history.
@@ -545,6 +586,7 @@ export class AgentRunner {
     let messages = filterIncompatibleThinking(
       await this.loadHistory(
         params.sessionId,
+        compaction,
         pendingSteering,
         resumingSteering ? params.turnId : undefined,
         historyImages,
@@ -552,7 +594,7 @@ export class AgentRunner {
       ),
       params.resolvedModel,
     );
-    const currentPrompt = resumingSteering
+    const currentPrompt = resumingSteering || params.message === undefined
       ? undefined
       : await this.projectRequiredImages(params.userPrompt ?? params.message, turnSignal);
 
@@ -635,7 +677,7 @@ export class AgentRunner {
       );
     }
 
-    if (currentPrompt !== undefined) {
+    if (currentPrompt !== undefined && params.message !== undefined) {
       await this.sessionManager.appendMessage(params.sessionId, {
         turnId: params.turnId,
         role: 'user',
@@ -664,7 +706,12 @@ export class AgentRunner {
     const toolFramework = new DefaultAsyncToolExecutionFramework({
       sessionManager: this.sessionManager,
       runtimeState: this.toolExecutionRuntimeState,
+      sessionExecutions: this.sessionExecutions,
+      reportDetachedFailure: ({ executionId, type, error }) => {
+        logger.error('Detached Tool execution failed', { executionId, failureType: type, error: error.message });
+      },
     });
+    let attemptFailure: Error | undefined;
 
     try {
       while (hasMoreToolCalls) {
@@ -685,6 +732,7 @@ export class AgentRunner {
           };
         }
 
+        toolFramework.setObserving(false);
         const tools = visibleTools();
         const imageUsage = assertModelImageBudget(messages, params.resolvedModel.protocol);
         if (compaction.enabled && llmCallCount > 0 && !toolFramework.hasUnsettledWork()) {
@@ -806,6 +854,7 @@ export class AgentRunner {
           throw new DOMException('Aborted', 'AbortError');
         }
 
+        toolFramework.setObserving(true);
         const toolUseBlocks = llmResult.toolCalls;
         const lacksCompletionReserve = toolUseBlocks.length > 0
           && params.maxLlmCalls !== undefined
@@ -1005,7 +1054,7 @@ export class AgentRunner {
             || (completionReserveHeld
               ? llmCallCount + 1 < params.maxLlmCalls
               : llmCallCount < params.maxLlmCalls);
-          steeringClaimedWhileWaiting = await this.waitForToolProgress(
+          const progress = await this.waitForToolProgress(
             toolFramework,
             params,
             turnSignal,
@@ -1014,8 +1063,9 @@ export class AgentRunner {
             steeringMayUseBudget,
             pendingSteering,
           );
-          if (!steeringClaimedWhileWaiting) nextCallConsumesReserve = true;
-          hasMoreToolCalls = true;
+          steeringClaimedWhileWaiting = progress.steering;
+          hasMoreToolCalls = progress.steering || progress.completion || toolUseBlocks.length > 0;
+          if (!progress.steering && hasMoreToolCalls) nextCallConsumesReserve = true;
         } else if (toolUseBlocks.length > 0 && !lacksCompletionReserve) {
           nextCallConsumesReserve = true;
         }
@@ -1032,20 +1082,15 @@ export class AgentRunner {
         if (!steeringClaimedWhileWaiting && steeringOpen && steeringMayUseBudget) {
           const claimedMessages = params.steeringSource?.claimReady() ?? [];
           if (turnSignal.aborted) {
+            for (const item of claimedMessages) {
+              if ('kind' in item) this.sessionExecutions.retire(item.completion.executionId);
+            }
             throw new DOMException('Aborted', 'AbortError');
           }
           if (claimedMessages.length === 0) {
-            steeringOpen = false;
+            if (!params.steeringSource?.includesHostCompletions) steeringOpen = false;
           } else {
-            const preparedMessages = params.prepareSteeringMessages
-              ? await params.prepareSteeringMessages(claimedMessages)
-              : claimedMessages;
-            await this.appendInjectedMessages(
-              params,
-              messages,
-              preparedMessages,
-              pendingSteering,
-            );
+            await this.prepareAndAppendInjectedMessages(params, messages, claimedMessages, pendingSteering);
             hasMoreToolCalls = true;
           }
         }
@@ -1054,31 +1099,47 @@ export class AgentRunner {
       const text = this.extractText(lastContent);
       return { text, content: lastContent, stopReason: lastStopReason, usage: totalUsage, toolRounds: totalToolRounds };
     } catch (err) {
-      // Abort exit leaves orphan repair to the next Turn and returns gracefully.
-      if (this.isAbortError(err, params.signal)) {
-        // Preserve diagnostics when only the signal fallback classified the error.
-        this.logIfSwallowedByAbortFallback(err, params.sessionId);
-        await this.drainToolFrameworkAfterAbort(toolFramework, params, turnCtx, turnSignal);
-        return this.buildAbortedResult(lastContent, {
-          usage: totalUsage,
-          toolRounds: totalToolRounds,
-        });
-      }
-      if (toolFramework.hasUnsettledWork()) {
-        await this.waitForToolProgress(
-          toolFramework,
-          params,
-          turnSignal,
-          messages,
-          turnCtx,
-          false,
-        );
+      const error = err instanceof Error ? err : new Error(String(err));
+      attemptFailure = error;
+      try {
+        // Abort exit leaves orphan repair to the next Turn and returns gracefully.
+        if (this.isAbortError(err, params.signal)) {
+          // Preserve diagnostics when only the signal fallback classified the error.
+          this.logIfSwallowedByAbortFallback(err, params.sessionId);
+          await this.drainToolFrameworkAfterAbort(toolFramework, params, turnCtx, turnSignal);
+          return this.buildAbortedResult(lastContent, {
+            usage: totalUsage,
+            toolRounds: totalToolRounds,
+          });
+        }
+        if (toolFramework.hasUnsettledWork()) {
+          await this.waitForToolProgress(
+            toolFramework,
+            params,
+            turnSignal,
+            messages,
+            turnCtx,
+            false,
+          );
+        }
+      } catch (drainError) {
+        attemptFailure = combineTurnFailures('Turn and Tool drain failed', error, drainError);
+        throw attemptFailure;
       }
       if (err instanceof ContextOverflowError || err instanceof AgentExecutionFailure) {
         throw err;
       }
-      const error = err instanceof Error ? err : new Error(String(err));
-      throw new AgentExecutionFailure(error.message, totalUsage, { cause: error });
+      attemptFailure = new AgentExecutionFailure(error.message, totalUsage, { cause: error });
+      throw attemptFailure;
+    } finally {
+      try {
+        toolFramework.releaseTurn();
+      } catch (releaseError) {
+        if (attemptFailure) {
+          throw combineTurnFailures('Turn and Tool handoff failed', attemptFailure, releaseError);
+        }
+        throw releaseError;
+      }
     }
   }
 
@@ -1103,7 +1164,7 @@ export class AgentRunner {
   ): Promise<void> {
     this.sanitizeSessionTail(turnCtx, pendingSteering);
 
-    const messages = await this.loadHistory(params.sessionId, pendingSteering);
+    const messages = await this.loadHistory(params.sessionId, compaction, pendingSteering);
     const estimatedTokens = estimatePromptTokens({ messages });
     const turnSignal = params.signal ?? new AbortController().signal;
 
@@ -1194,6 +1255,7 @@ export class AgentRunner {
    */
   private async loadHistory(
     sessionKey: string,
+    compaction: CompactionConfig,
     pendingSteering?: ReadonlyMap<string, ChatMessage>,
     requiredTurnId?: string,
     historyImages?: { currentTurnId: string; candidates: Map<ChatContentBlock, ModelImageReference> },
@@ -1222,7 +1284,7 @@ export class AgentRunner {
       if (record.type === 'tool_execution_accepted' && record.parentId) {
         const current = acceptedByParent.get(record.parentId) ?? [];
         acceptedByParent.set(record.parentId, [...current, record]);
-      } else if (record.type === 'host_task_completion' && record.parentId) {
+      } else if ((record.type === 'host_task_completion' || record.type === 'turn_aborted') && record.parentId) {
         const current = completionsByParent.get(record.parentId) ?? [];
         completionsByParent.set(record.parentId, [...current, record]);
       }
@@ -1239,13 +1301,21 @@ export class AgentRunner {
     }
 
     const messages: ChatMessage[] = [];
+    if (!compactionRecord) {
+      // Facts written before the first message are anchored to the Session root.
+      const rootParent = effectiveRecords[0]?.parentId ?? this.sessionManager.getLeafId(sessionKey);
+      if (rootParent) this.appendPersistedHostCompletions(messages, completionsByParent.get(rootParent), compaction);
+    }
     for (let index = 0; index < effectiveRecords.length; index++) {
       const record = effectiveRecords[index]!;
-      if (isEmptyAbortedAssistant(record)) continue;
+      if (isEmptyAbortedAssistant(record)) {
+        this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction);
+        continue;
+      }
       if (record.message.role === 'toolResult') {
         const content = this.projectHistoryBaseline(record.message.content);
         if (content.length > 0) messages.push({ role: 'user', content });
-        this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id));
+        this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction);
         continue;
       }
 
@@ -1311,10 +1381,10 @@ export class AgentRunner {
         if (paired.length > 0) messages.push({ role: 'user', content: paired });
         if (immediateBlocks.length > 0) {
           index++;
-          this.appendPersistedHostCompletions(messages, completionsByParent.get(next!.id));
+          this.appendPersistedHostCompletions(messages, completionsByParent.get(next!.id), compaction);
         }
       }
-      this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id));
+      this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction);
     }
 
     // Prepend the summary so the LLM retains compacted context.
@@ -1331,9 +1401,10 @@ export class AgentRunner {
   private appendPersistedHostCompletions(
     messages: ChatMessage[],
     records: ReturnType<SessionManager['getAsyncToolRecords']> | undefined,
+    compaction: CompactionConfig,
   ): void {
     const completions = records?.filter(
-      (record) => record.type === 'host_task_completion',
+      (record) => record.type === 'host_task_completion' || record.type === 'turn_aborted',
     ) ?? [];
     if (completions.length === 0) return;
     messages.push({
@@ -1341,8 +1412,8 @@ export class AgentRunner {
       origin: 'host',
       content: completions
         .map((record) => record.type === 'host_task_completion'
-          ? renderHostTaskCompletion(record.completion)
-          : '')
+          ? renderHostTaskCompletion(record.completion, compaction)
+          : record.type === 'turn_aborted' ? renderTurnAborted(record.turnId) : '')
         .join('\n\n'),
     });
   }
@@ -1567,7 +1638,7 @@ export class AgentRunner {
           'not_executed',
           `Tool "${toolUse.name}" was not executed because the Turn was aborted.`,
         ),
-        effectiveInput: toolUse.input.state === 'ready' ? { ...toolUse.input.value } : {},
+        effectiveInput: businessInputForObserver(toolUse.input),
         implementationStarted: false,
       };
     }
@@ -1596,12 +1667,47 @@ export class AgentRunner {
           'unknown_tool',
           `Unknown tool: "${toolUse.name}".`,
         ),
-        effectiveInput: { ...toolUse.input.value },
+        effectiveInput: businessInputForObserver(toolUse.input),
         implementationStarted: false,
       };
     }
 
-    let effectiveInput = { ...toolUse.input.value };
+    const rawInput = { ...toolUse.input.value };
+    const envelopeValidation = validateModelToolEnvelope(rawInput, resolvedTool.capabilities);
+    if (!envelopeValidation.valid) {
+      const details = envelopeValidation.errors
+        .map((error) => `${error.instancePath || '/'} ${error.message}`)
+        .join('; ');
+      return {
+        kind: 'immediate',
+        toolUse,
+        result: this.canonicalToolResult(
+          toolUse.callId,
+          'invalid_input',
+          `Invalid input for tool "${toolUse.name}": ${details}`,
+        ),
+        effectiveInput: {},
+        implementationStarted: false,
+      };
+    }
+
+    const businessInput = rawInput.input;
+    if (businessInput === null || typeof businessInput !== 'object' || Array.isArray(businessInput)) {
+      throw new Error('Validated Tool envelope must contain an input object.');
+    }
+    let yieldAfterMs: number | undefined;
+    if (resolvedTool.capabilities?.yield === true) {
+      const control = rawInput.control;
+      if (control !== undefined && (control === null || typeof control !== 'object' || Array.isArray(control))) {
+        throw new Error('Validated Tool control must be an object.');
+      }
+      const wait = control && 'yieldAfterMs' in control ? control.yieldAfterMs : undefined;
+      if (wait !== undefined && typeof wait !== 'number') {
+        throw new Error('Validated Tool yieldAfterMs must be a number.');
+      }
+      yieldAfterMs = wait ?? DEFAULT_YIELD_AFTER_MS;
+    }
+    let effectiveInput = { ...businessInput };
     try {
       const beforeResult = await runBeforeToolCall(params.hookProjection.beforeToolCall, {
         toolName: toolUse.name,
@@ -1646,6 +1752,7 @@ export class AgentRunner {
       toolUse: { ...toolUse, input: toolUse.input },
       resolvedTool,
       effectiveInput,
+      ...(yieldAfterMs === undefined ? {} : { yieldAfterMs }),
     };
   }
 
@@ -1657,17 +1764,22 @@ export class AgentRunner {
   ): Promise<ToolAdmission> {
     const { toolUse, resolvedTool } = prepared;
     const validation = resolvedTool.validator.validate(prepared.effectiveInput);
-    if (!validation.valid) {
-      const details = validation.errors
+    const control = validation.valid && toolUse.name === TOOL_CTL_NAME
+      ? parseToolControlOperation(prepared.effectiveInput)
+      : undefined;
+    const invalidInput = !validation.valid
+      ? validation.errors
         .map((error) => `${error.instancePath || '/'} ${error.message}`)
-        .join('; ');
+        .join('; ')
+      : control?.op === 'invalid' ? control.message : undefined;
+    if (invalidInput !== undefined) {
       return {
         kind: 'immediate',
         toolUse,
         result: this.canonicalToolResult(
           toolUse.callId,
           'invalid_input',
-          `Invalid input for tool "${toolUse.name}": ${details}`,
+          `Invalid input for tool "${toolUse.name}": ${invalidInput}`,
         ),
         effectiveInput: prepared.effectiveInput,
         implementationStarted: false,
@@ -1696,7 +1808,10 @@ export class AgentRunner {
     if (toolUse.name === 'read_image' && !supportsModelReadImage(params)) {
       return rejected('unavailable', 'This model route does not support receiving images from tools.');
     }
-
+    if (prepared.yieldAfterMs !== undefined && (params.subagentDepth ?? 0) === 0
+      && !this.sessionExecutions.hasCompletionHandoff()) {
+      return rejected('unavailable', 'Yield requires Session completion delivery.');
+    }
     if (turnSignal.aborted) {
       return {
         kind: 'immediate',
@@ -1718,11 +1833,13 @@ export class AgentRunner {
         unitId: resolvedTool.unitId,
         input: effectiveInput,
         execute: resolvedTool.execute,
+        ...(prepared.yieldAfterMs === undefined ? {} : { yieldAfterMs: prepared.yieldAfterMs }),
       }, {
         sessionId: params.sessionId,
         turnId: params.turnId,
         subagentDepth: params.subagentDepth ?? 0,
         signal: turnSignal,
+        retainGeneration: params.retainExecutionGeneration,
         authorize: (request, executionId, signal) => {
           if (!params.toolAuthorization) {
             return Promise.reject(new ToolAuthorizationError(
@@ -1765,10 +1882,10 @@ export class AgentRunner {
     turnCtx: TurnContext,
     allowSteering: boolean,
     pendingSteering?: Map<string, ChatMessage>,
-  ): Promise<boolean> {
+  ): Promise<{ steering: boolean; completion: boolean }> {
     const hostCompletions: Array<string | [text: string, image: ModelImageBlock]> = [];
     while (framework.hasUnsettledWork()) {
-      const event = allowSteering && params.steeringSource
+      const event = params.steeringSource && allowSteering
         ? await this.waitForFrameworkOrSteering(framework, params.steeringSource, turnSignal)
         : {
             type: 'framework' as const,
@@ -1778,19 +1895,14 @@ export class AgentRunner {
       if (event.type === 'steering') {
         const claimed = params.steeringSource?.claimReady() ?? [];
         if (claimed.length === 0) continue;
+        framework.setObserving(false);
+        const completion = hostCompletions.length > 0;
         this.appendHostCompletionBatch(messages, hostCompletions);
-        const prepared = params.prepareSteeringMessages
-          ? await params.prepareSteeringMessages(claimed)
-          : claimed;
-        await this.appendInjectedMessages(
-          params,
-          messages,
-          prepared,
-          pendingSteering,
-        );
-        return true;
+        await this.prepareAndAppendInjectedMessages(params, messages, claimed, pendingSteering);
+        return { steering: true, completion };
       }
 
+      if (event.event.type === 'execution_yielded') continue;
       hostCompletions.push(await this.handleFrameworkEvent(
         event.event,
         params,
@@ -1799,8 +1911,9 @@ export class AgentRunner {
       ));
     }
 
+    const completion = hostCompletions.length > 0;
     this.appendHostCompletionBatch(messages, hostCompletions);
-    return false;
+    return { steering: false, completion };
   }
 
   private async recoverPersistedToolLifecycle(sessionId: string): Promise<void> {
@@ -1817,6 +1930,8 @@ export class AgentRunner {
     );
 
     for (const acceptance of accepted) {
+      if (this.sessionExecutions.has(sessionId, acceptance.executionId)
+        || this.sessionExecutions.isCompletionSuppressed(sessionId, acceptance.executionId)) continue;
       let terminal = records.find(
         (record) => record.type === 'tool_execution_terminal'
           && record.executionId === acceptance.executionId,
@@ -1833,6 +1948,7 @@ export class AgentRunner {
             && record.executionId === acceptance.executionId,
         );
       }
+
       if (!terminal || terminal.type !== 'tool_execution_terminal') {
         throw new Error(
           `Tool execution "${acceptance.executionId}" recovery did not persist a terminal fact.`,
@@ -1849,15 +1965,25 @@ export class AgentRunner {
         completion: {
           executionId: acceptance.executionId,
           toolName: acceptance.toolName,
-          status: terminal.outcome === 'success'
-            ? 'success'
-            : terminal.outcome === 'failed'
-              ? 'failed'
-              : 'aborted',
+          status: terminal.outcome,
           content: terminal.content,
+          ...(terminal.reason === undefined ? {} : { reason: terminal.reason }),
         },
       });
     }
+  }
+
+  private async persistHostCompletion(sessionId: string, completion: HostTaskCompletion): Promise<void> {
+    const accepted = this.sessionManager.getAsyncToolRecords(sessionId).find(
+      (record): record is ToolExecutionAcceptedRecord => (
+        record.type === 'tool_execution_accepted' && record.executionId === completion.executionId
+      ),
+    );
+    if (!accepted) throw new Error(`Host completion "${completion.executionId}" has no accepted execution.`);
+    await this.sessionManager.appendHostTaskCompletion(sessionId, {
+      turnId: accepted.turnId,
+      completion,
+    });
   }
 
   private async waitForFrameworkOrSteering(
@@ -1877,17 +2003,29 @@ export class AgentRunner {
     };
     turnSignal.addEventListener('abort', onTurnAbort, { once: true });
     try {
+      const frameworkWait = framework.waitForNextEvent(frameworkController.signal).then((event) => ({
+        type: 'framework' as const,
+        event,
+      }));
       const winner = await Promise.race([
-        framework.waitForNextEvent(frameworkController.signal).then((event) => ({
-          type: 'framework' as const,
-          event,
-        })),
+        frameworkWait,
         steeringSource.waitUntilPotentiallyReady(steeringController.signal).then(() => ({
           type: 'steering' as const,
         })),
       ]);
       if (winner.type === 'framework') steeringController.abort();
-      else frameworkController.abort();
+      else {
+        frameworkController.abort();
+        try {
+          // A terminal event already claimed by the wait cannot be discarded
+          // merely because steering won the Promise race.
+          return await frameworkWait;
+        } catch (error) {
+          if (!frameworkController.signal.aborted
+            || !(error instanceof Error) || error.name !== 'AbortError') throw error;
+          if (turnSignal.aborted) throw error;
+        }
+      }
       return winner;
     } finally {
       turnSignal.removeEventListener('abort', onTurnAbort);
@@ -1904,49 +2042,53 @@ export class AgentRunner {
       || event.type === 'execution_invariant_failed') {
       throw event.error;
     }
+    if (event.type === 'execution_yielded') {
+      throw new Error('Yield events do not carry a terminal completion.');
+    }
 
-    const result = this.canonicalToolResult(event.callId, event.outcome, event.content);
-    this.emit(turnCtx, {
-      type: 'tool_result',
-      callId: event.callId,
-      executionId: event.executionId,
-      name: event.toolName,
-      result: this.toPublicToolResult(result, true),
-    });
-    if (params.hookProjection.afterToolCall.length > 0) {
-      await runAfterToolCall(params.hookProjection.afterToolCall, {
+    try {
+      const result = this.canonicalToolResult(event.callId, event.outcome, event.content);
+      this.emit(turnCtx, {
+        type: 'tool_result',
+        callId: event.callId,
+        executionId: event.executionId,
+        name: event.toolName,
+        result: this.toPublicToolResult(result, true),
+      });
+      if (params.hookProjection.afterToolCall.length > 0) {
+        await runAfterToolCall(params.hookProjection.afterToolCall, {
+          toolName: event.toolName,
+          input: { ...event.input },
+          result,
+          durationMs: event.durationMs,
+          implementationStarted: event.implementationStarted,
+          turnId: params.turnId,
+          sessionId: params.sessionId,
+        }, turnSignal);
+      }
+
+      const completion = {
+        executionId: event.executionId,
         toolName: event.toolName,
-        input: { ...event.input },
-        result,
-        durationMs: event.durationMs,
-        implementationStarted: event.implementationStarted,
+        status: event.outcome,
+        content: event.content,
+        ...(event.reason === undefined ? {} : { reason: event.reason }),
+      };
+      await this.sessionManager.appendHostTaskCompletion(params.sessionId, {
         turnId: params.turnId,
-        sessionId: params.sessionId,
-      }, turnSignal);
+        completion,
+      });
+      const text = renderHostTaskCompletion(completion, params.compaction ?? DEFAULT_COMPACTION_CONFIG);
+      if (event.modelImage && event.toolName === 'read_image' && supportsModelReadImage(params)) {
+        return [
+          `${text}\nThe next image is the result of tool call ${JSON.stringify(event.callId)}.`,
+          event.modelImage,
+        ];
+      }
+      return text;
+    } finally {
+      this.sessionExecutions.retire(event.executionId);
     }
-
-    const completion = {
-      executionId: event.executionId,
-      toolName: event.toolName,
-      status: event.outcome === 'success'
-        ? 'success' as const
-        : event.outcome === 'failed'
-          ? 'failed' as const
-          : 'aborted' as const,
-      content: event.content,
-    };
-    await this.sessionManager.appendHostTaskCompletion(params.sessionId, {
-      turnId: params.turnId,
-      completion,
-    });
-    const text = renderHostTaskCompletion(completion);
-    if (event.modelImage && event.toolName === 'read_image' && supportsModelReadImage(params)) {
-      return [
-        `${text}\nThe next image is the result of tool call ${JSON.stringify(event.callId)}.`,
-        event.modelImage,
-      ];
-    }
-    return text;
   }
 
   private appendHostCompletionBatch(
@@ -1985,12 +2127,12 @@ export class AgentRunner {
     turnSignal: AbortSignal,
   ): Promise<void> {
     const drainSignal = new AbortController().signal;
-    await this.sessionManager.appendTurnAborted(params.sessionId, params.turnId);
+    await this.persistTurnAbort(params);
     while (framework.hasUnsettledWork()) {
       const event = await framework.waitForNextEvent(drainSignal);
       if (event.type === 'execution_terminal') {
         await this.handleFrameworkEvent(event, params, turnSignal, turnCtx);
-      } else {
+      } else if (event.type !== 'execution_yielded') {
         logger.error('Tool Framework failed while draining an aborted Turn', {
           sessionId: params.sessionId,
           executionId: event.executionId,
@@ -1999,6 +2141,19 @@ export class AgentRunner {
         });
         return;
       }
+
+    }
+  }
+
+  private async persistTurnAbort(params: RunParams): Promise<void> {
+    try {
+      await this.sessionManager.appendTurnAborted(params.sessionId, params.turnId);
+    } catch (error) {
+      logger.error('Turn abort could not be persisted', {
+        sessionId: params.sessionId,
+        turnId: params.turnId,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -2155,17 +2310,56 @@ export class AgentRunner {
       .join('');
   }
 
+  private async prepareAndAppendInjectedMessages(
+    params: RunParams,
+    targetMessages: ChatMessage[],
+    claimed: SessionInput[],
+    pendingSteering?: Map<string, ChatMessage>,
+  ): Promise<void> {
+    try {
+      const users = claimed.filter((item): item is SteeringMessage => !('kind' in item));
+      const preparedUsers = params.prepareSteeringMessages && users.length > 0
+        ? await params.prepareSteeringMessages(users)
+        : users;
+      const hasHost = claimed.some(item => 'kind' in item);
+      if (hasHost && preparedUsers.length !== users.length) {
+        throw new Error('Steering preparation must preserve the number of claimed user messages.');
+      }
+      let nextUser = 0;
+      const prepared = hasHost
+        ? claimed.map(item => 'kind' in item ? item : preparedUsers[nextUser++]!)
+        : preparedUsers;
+      await this.appendInjectedMessages(params, targetMessages, prepared, pendingSteering);
+    } catch (error) {
+      // Claimed but unpersisted completions must remain eligible for recovery.
+      for (const item of claimed) {
+        if ('kind' in item) this.sessionExecutions.retire(item.completion.executionId);
+      }
+      throw error;
+    }
+  }
+
   private async appendInjectedMessages(
     params: RunParams,
     targetMessages: ChatMessage[],
-    injectedMessages: SteeringMessage[],
+    injectedMessages: SessionInput[],
     pendingSteering?: Map<string, ChatMessage>,
   ): Promise<void> {
-    const batch: Array<{
-      persisted: Omit<SteeringMessage, 'userPrompt'>;
-      modelMessage: ChatMessage;
-    }> = [];
+    const batch: Array<
+      | { kind: 'user'; persisted: Omit<SteeringMessage, 'userPrompt'>; modelMessage: ChatMessage }
+      | { kind: 'host'; completion: HostTaskCompletion; modelMessage: ChatMessage }
+    > = [];
     for (const injected of injectedMessages) {
+      if ('kind' in injected) {
+        batch.push({
+          kind: 'host', completion: injected.completion,
+          modelMessage: {
+            role: 'user', origin: 'host',
+            content: renderHostTaskCompletion(injected.completion, params.compaction ?? DEFAULT_COMPACTION_CONFIG),
+          },
+        });
+        continue;
+      }
       const { reasoning, messageId, userPrompt, ...message } = injected;
       if (message.origin === 'host') {
         throw new TypeError('Trusted Host messages cannot enter through steering injection.');
@@ -2174,12 +2368,19 @@ export class AgentRunner {
         userPrompt ?? message.content,
         params.signal ?? new AbortController().signal,
       );
-      batch.push({ persisted: { ...message, reasoning, messageId }, modelMessage: { ...message, content } });
+      batch.push({ kind: 'user', persisted: { ...message, reasoning, messageId }, modelMessage: { ...message, content } });
       assertModelImageBudget([...targetMessages, ...batch.map(entry => entry.modelMessage)], params.resolvedModel.protocol);
     }
     if (params.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-    for (const { persisted, modelMessage } of batch) {
+    for (const item of batch) {
+      if (item.kind === 'host') {
+        await this.persistHostCompletion(params.sessionId, item.completion);
+        this.sessionExecutions.retire(item.completion.executionId);
+        targetMessages.push(item.modelMessage);
+        continue;
+      }
+      const { persisted, modelMessage } = item;
       const { reasoning, messageId, role, content } = persisted;
       const record = await this.sessionManager.appendMessage(params.sessionId, {
         turnId: params.turnId,

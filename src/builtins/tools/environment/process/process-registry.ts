@@ -3,24 +3,12 @@ import type { OutputChunk, ProcessRecord, ProcessStatus } from './exec-types.js'
 export interface ProcessRegistry {
   create(record: ProcessRecord): void;
   get(runId: string, sessionId: string): ProcessRecord | undefined;
-  listVisible(sessionId: string): ProcessRecord[];
   delete(runId: string): void;
   setControl(runId: string, control: NonNullable<ProcessRecord['control']>): void;
   markRunning(runId: string, update: { pid: number; startedAt: number }): void;
-  terminate(runId: string, sessionId: string, reason: 'manual' | 'timeout' | 'abort'): Promise<void>;
-  exposeToBackground(runId: string, update: { exposedAt: number; yielded: boolean }): void;
+  terminate(runId: string, sessionId: string, reason: 'abort'): Promise<void>;
   appendOutput(runId: string, chunk: OutputChunk): void;
   complete(
-    runId: string,
-    update: {
-      status: Exclude<ProcessStatus, 'starting' | 'running'>;
-      endedAt: number;
-      exitCode?: number | null;
-      signal?: string | null;
-      errorMessage?: string;
-    },
-  ): void;
-  forceComplete(
     runId: string,
     update: {
       status: Exclude<ProcessStatus, 'starting' | 'running'>;
@@ -35,7 +23,7 @@ export interface ProcessRegistry {
   reset(): void;
 }
 
-const TERMINAL_STATUSES = new Set<ProcessStatus>(['completed', 'failed', 'timed_out', 'aborted']);
+const TERMINAL_STATUSES = new Set<ProcessStatus>(['completed', 'failed', 'aborted']);
 export const MAX_ACTIVE_MANAGED_PROCESSES = 8;
 export const MAX_PROCESS_OUTPUT_BYTES = 1024 * 1024;
 export const MAX_RETAINED_TERMINAL_PROCESSES = 32;
@@ -53,37 +41,17 @@ export class InMemoryProcessRegistry implements ProcessRegistry {
 
   create(record: ProcessRecord): void {
     const activeCount = [...this.records.values()].filter(
-      (candidate) => candidate.kind !== 'foreground'
-        && (!TERMINAL_STATUSES.has(candidate.status) || candidate.control?.released === false),
+      (candidate) => !TERMINAL_STATUSES.has(candidate.status) || candidate.control?.released === false,
     ).length;
-    if (record.kind !== 'foreground' && activeCount >= MAX_ACTIVE_MANAGED_PROCESSES) {
+    if (activeCount >= MAX_ACTIVE_MANAGED_PROCESSES) {
       throw new ProcessRegistryCapacityError();
     }
-    this.records.set(record.runId, { ...record, chunks: [...record.chunks] });
+    this.records.set(record.runId, { ...record });
   }
 
   get(runId: string, sessionId: string): ProcessRecord | undefined {
     const record = this.records.get(runId);
-    if (!record || record.sessionId !== sessionId || record.kind === 'foreground') {
-      return undefined;
-    }
-
-    return {
-      ...record,
-      chunks: [...record.chunks],
-    };
-  }
-
-  listVisible(sessionId: string): ProcessRecord[] {
-    return Array.from(this.records.values())
-      .filter((record) => (
-        record.kind !== 'foreground' && record.sessionId === sessionId && record.visibility === 'background'
-      ))
-      .sort((left, right) => left.createdAt - right.createdAt)
-      .map((record) => ({
-        ...record,
-        chunks: [...record.chunks],
-      }));
+    return record?.sessionId === sessionId ? { ...record } : undefined;
   }
 
   delete(runId: string): void {
@@ -112,28 +80,13 @@ export class InMemoryProcessRegistry implements ProcessRegistry {
     record.startedAt = update.startedAt;
   }
 
-  exposeToBackground(runId: string, update: { exposedAt: number; yielded: boolean }): void {
-    const record = this.records.get(runId);
-    if (!record) {
-      return;
-    }
-
-    if (TERMINAL_STATUSES.has(record.status) && update.yielded) {
-      return;
-    }
-
-    record.visibility = 'background';
-    record.exposedAt = update.exposedAt;
-    record.yielded = update.yielded;
-  }
-
   appendOutput(runId: string, chunk: OutputChunk): void {
     const record = this.records.get(runId);
     if (!record) {
       return;
     }
 
-    record.chunks.push(chunk);
+    if (TERMINAL_STATUSES.has(record.status)) return;
     record.output += chunk.text;
     if (Buffer.byteLength(record.output, 'utf8') > MAX_PROCESS_OUTPUT_BYTES) {
       const markerBytes = Buffer.byteLength(OUTPUT_TRUNCATION_MARKER, 'utf8');
@@ -142,11 +95,6 @@ export class InMemoryProcessRegistry implements ProcessRegistry {
         .toString('utf8')
         .replace(/^\uFFFD+/, '');
       record.output = OUTPUT_TRUNCATION_MARKER + retained;
-      record.outputTruncated = true;
-      record.chunks = [{
-        ...chunk,
-        text: record.output,
-      }];
     }
   }
 
@@ -178,31 +126,6 @@ export class InMemoryProcessRegistry implements ProcessRegistry {
     this.evictOldTerminalRecords();
   }
 
-  forceComplete(
-    runId: string,
-    update: {
-      status: Exclude<ProcessStatus, 'starting' | 'running'>;
-      endedAt: number;
-      exitCode?: number | null;
-      signal?: string | null;
-      errorMessage?: string;
-    },
-  ): void {
-    const record = this.records.get(runId);
-    if (!record) {
-      return;
-    }
-
-    // Manual kill may race with the child closing on its own, so this path intentionally overwrites an earlier terminal state.
-    record.status = update.status;
-    record.endedAt = update.endedAt;
-    record.exitCode = update.exitCode;
-    record.signal = update.signal;
-    record.errorMessage = update.errorMessage;
-    if (record.control?.released) record.control = undefined;
-    this.evictOldTerminalRecords();
-  }
-
   reset(): void {
     for (const [id, record] of this.records) {
       if (record.control?.released === false) {
@@ -215,7 +138,7 @@ export class InMemoryProcessRegistry implements ProcessRegistry {
     }
   }
 
-  async terminate(runId: string, sessionId: string, reason: 'manual' | 'timeout' | 'abort'): Promise<void> {
+  async terminate(runId: string, sessionId: string, reason: 'abort'): Promise<void> {
     const record = this.records.get(runId);
     if (!record || record.sessionId !== sessionId) throw new Error(`Unknown process owner: ${runId}`);
     if (!record.control) {
@@ -270,7 +193,7 @@ export class InMemoryProcessRegistry implements ProcessRegistry {
 
   private evictOldTerminalRecords(): void {
     const terminal = [...this.records.values()]
-      .filter((record) => record.kind !== 'foreground' && TERMINAL_STATUSES.has(record.status)
+      .filter((record) => TERMINAL_STATUSES.has(record.status)
         && record.control?.released !== false)
       .sort((left, right) => (
         (left.endedAt ?? left.createdAt) - (right.endedAt ?? right.createdAt)

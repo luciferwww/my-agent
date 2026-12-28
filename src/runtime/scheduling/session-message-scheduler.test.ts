@@ -1,6 +1,6 @@
 import { getEventListeners } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import type { QueuedUserMessage } from './queue-types.js';
+import type { QueuedSessionMessage, QueuedUserMessage } from './queue-types.js';
 import { SessionMessageScheduler } from './session-message-scheduler.js';
 
 function message(requestId: string, sessionId = 'main'): QueuedUserMessage {
@@ -74,6 +74,28 @@ describe('SessionMessageScheduler', () => {
     expect(scheduler.claimReady('main', () => true)).toEqual([]);
     expect(scheduler.isRunning('main')).toBe(true);
     expect(scheduler.pendingSessionIds()).toEqual([]);
+  });
+
+  it('keeps Host completions behind an incompatible user and wakes only when the head is claimable', async () => {
+    const scheduler = new SessionMessageScheduler<QueuedSessionMessage>();
+    const user = message('blocked');
+    const host: QueuedSessionMessage = {
+      kind: 'host', sessionId: 'main',
+      completion: { executionId: 'execution', toolName: 'demo', status: 'success', content: 'done' },
+    };
+    scheduler.reserve('main');
+    scheduler.enqueue(user);
+    const signal = new AbortController();
+    let woke = false;
+    const ready = scheduler.waitUntilReady('main', signal.signal, item => 'kind' in item)
+      .then(() => { woke = true; });
+    scheduler.enqueue(host);
+    await Promise.resolve();
+    expect(woke).toBe(false);
+    expect(scheduler.claimReady('main', item => 'kind' in item)).toEqual([]);
+    expect(scheduler.claimReady('main', item => !('kind' in item))).toEqual([user]);
+    await ready;
+    expect(scheduler.claimReady('main', item => 'kind' in item)).toEqual([host]);
   });
 
   it('leaves the FIFO untouched when compatibility evaluation fails', () => {

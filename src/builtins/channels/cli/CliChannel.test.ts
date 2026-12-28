@@ -162,6 +162,16 @@ describe('CliChannel Thinking rendering', () => {
 });
 
 describe('CliChannel run completion rendering', () => {
+  it('shows a Root Turn-end observation without displaying descendant events', () => {
+    const { channel, captured } = makeChannel();
+    const event: AgentEvent = {
+      type: 'background_executions', sessionId: 'main', turnId: 'turn', requestId: 'request', count: 2,
+    };
+    channel.send(event);
+    channel.send(event, { rootTurnId: 'root', ancestorSessionIds: ['root-session'] });
+    expect(captured()).toBe('[at Turn end: 2 background executions still running]\n');
+  });
+
   it('renders a generic notice when the configured Model-call limit is reached', () => {
     const { channel, captured } = makeChannel();
 

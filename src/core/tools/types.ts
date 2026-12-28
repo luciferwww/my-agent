@@ -29,8 +29,8 @@ export interface ToolExecutionContext {
   readonly callId: string;
   /** Host execution identity allocated after admission. */
   readonly executionId: string;
-  /** Reports real implementation activity to refresh the idle deadline. */
-  readonly reportActivity: () => void;
+  /** Registers a synchronous in-memory snapshot provider while execution is active. */
+  registerSnapshot(provider: ToolSnapshotProvider): void;
   /**
    * User abort / turn timeout / shutdown interrupt signal.
    *
@@ -93,14 +93,22 @@ export interface CanonicalToolResult {
   readonly content: string;
 }
 
+export type ToolSnapshotProvider = () => string | undefined;
+
+export interface ToolCapabilities {
+  readonly yield?: boolean;
+  readonly snapshot?: { readonly represents: string };
+}
+
 /** Tool definition. */
 export interface Tool {
   /** Tool name, used as the unique identifier exposed to the LLM. */
   readonly name: string;
   /** Tool description, used to help the LLM decide when to call it. */
   readonly description: string;
-  /** JSON Schema for the tool input, exposed to the LLM. */
+  /** Business input schema, validated and projected by the Host. */
   readonly inputSchema: Readonly<Record<string, unknown>>;
+  readonly capabilities?: ToolCapabilities;
   /** Tool implementation. */
   execute: (
     params: Readonly<Record<string, unknown>>,

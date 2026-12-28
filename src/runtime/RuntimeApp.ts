@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import type { AgentEvent, SteeringMessage } from '../core/runner/index.js';
+import type { AgentEvent, SessionInput, SteeringMessage } from '../core/runner/index.js';
+import type { SessionExecution } from '../core/runner/async-tools/session-executions.js';
 import {
   normalizeReasoningPreference,
   ReasoningPreferenceValidationError,
@@ -46,6 +47,7 @@ import { loadContextFiles } from '../core/agent-context/index.js';
 import type { ContextFile } from '../core/agent-context/types.js';
 import { storeInboundMessage } from '../core/media/attachment-pipeline.js';
 import type { ContentBlock } from '../core/session/types.js';
+import type { HostTaskCompletion } from '../core/tools/execution.js';
 import { classifyRuntimeError, createRuntimeError } from './errors.js';
 import {
   buildRuntimeHandle,
@@ -54,9 +56,10 @@ import {
 } from './composition/runtime-builder.js';
 import type { ModelCatalogSnapshot, RuntimeHandle } from './composition/runtime-composition.js';
 import type {
-  RuntimeGenerationPin,
   RuntimeSnapshotAccess,
+  SharedRuntimeGenerationPin,
 } from './composition/composition-coordinator.js';
+import { shareRuntimeGenerationPin } from './composition/composition-coordinator.js';
 import { buildSystemPromptParams } from './prompt-factory.js';
 import { summarizeAssembled } from './summarize-assembled.js';
 import {
@@ -89,6 +92,7 @@ import {
 import type { AvailableSubagentEntry } from '../core/subagent/index.js';
 import type {
   MessageRouteContext,
+  QueuedSessionMessage,
   QueuedUserMessage,
 } from './scheduling/queue-types.js';
 import type {
@@ -160,17 +164,28 @@ interface ActiveRootTree {
   readonly generation: number;
   readonly sessionId: string;
   readonly channels: readonly ChannelRuntimeBinding[];
-  readonly pin: RuntimeGenerationPin;
+  readonly pin: SharedRuntimeGenerationPin;
+  readonly gate: RequestCompletionGate<RunTurnResult>;
+  readonly channelRequest: boolean;
   members: number;
   released: boolean;
+  controller?: AbortController;
 }
+
+type HostRunTurnParams = Omit<RunTurnParams, 'message' | 'originMessageId'> & {
+  readonly message?: never;
+  readonly originMessageId?: never;
+  readonly hostCompletion: HostTaskCompletion;
+};
+
+type InternalRunTurnParams = RunTurnParams | HostRunTurnParams;
 
 export class RuntimeApp {
   private readonly onEvent?: RuntimeAppOptions['onEvent'];
   private readonly sessionCoordinator: SessionCoordinator;
   private readonly sessionPermissions = new SessionPermissionRegistry();
   private readonly inFlightRuns = new Set<Promise<unknown>>();
-  private readonly messageScheduler = new SessionMessageScheduler();
+  private readonly messageScheduler = new SessionMessageScheduler<QueuedSessionMessage>();
 
   /**
   * AbortController for each active Session Turn, used by abortTurn and shutdown.
@@ -239,7 +254,8 @@ export class RuntimeApp {
       pendingSessions: new PendingSessionRegistry({
         onExpire: (sessionId) => this.sessionPermissions.delete(sessionId),
       }),
-      isBusy: (sessionId) => this.messageScheduler.isBusy(sessionId),
+      isBusy: (sessionId) => this.messageScheduler.isBusy(sessionId)
+        || this.resources.sessionExecutions.isBusy(sessionId),
     });
   }
 
@@ -261,6 +277,9 @@ export class RuntimeApp {
       input.onEvent,
     );
     app.fanoutAgentEvent = input.fanoutAgentEvent;
+    app.resources.sessionExecutions.setCompletionHandoff((sessionId, completion) => {
+      app.enqueueHostCompletion(sessionId, completion);
+    });
     app.wireApprovalRouting();
 
     return {
@@ -269,6 +288,8 @@ export class RuntimeApp {
         app.handleInboundChannelMessage(binding, request),
       onInteractionResponse: (binding, response) => app.handleInteractionResponse(binding, response),
       getPendingApprovals: (sessionId) => app.turnInteractionManager.getPending(sessionId),
+      isExecutionAwaitingDecision: (sessionId, executionId) =>
+        app.turnInteractionManager.isExecutionAwaitingDecision(sessionId, executionId),
       querySessionsNeedingAbort: () => {
         const sessions = new Set<string>(app.activeAborts.keys());
         for (const sessionKey of app.messageScheduler.pendingSessionIds()) sessions.add(sessionKey);
@@ -280,7 +301,7 @@ export class RuntimeApp {
         for (const tree of app.activeRootGenerations.values()) {
           if (tree.sessionId === sessionId) return true;
         }
-        return false;
+        return app.resources.sessionExecutions.entries().some(entry => entry.sessionId === sessionId);
       },
       abortGeneration: (generation) => app.abortGeneration(generation),
       onSandboxRuntimePublished: (sandboxEnabled) => app.onSandboxRuntimePublished(sandboxEnabled),
@@ -510,20 +531,43 @@ export class RuntimeApp {
   }
 
   private blockingTurnIds(generation: number): readonly string[] {
-    return Object.freeze([...this.activeRootGenerations]
+    const turnIds = new Set([...this.activeRootGenerations]
       .filter(([, root]) => root.generation === generation)
-      .map(([turnId]) => turnId)
-      .sort());
+      .map(([turnId]) => turnId));
+    for (const entry of this.resources.sessionExecutions.entries()) {
+      if (entry.generationLease?.generation === generation) turnIds.add(entry.turnId);
+    }
+    return Object.freeze([...turnIds].sort());
   }
 
   private abortGeneration(generation: number): readonly string[] {
-    const aborted: string[] = [];
+    const aborted = new Set<string>();
     for (const [turnId, root] of this.activeRootGenerations) {
       if (root.generation !== generation) continue;
-      this.activeAborts.get(root.sessionId)?.abort('generation-retirement');
-      aborted.push(turnId);
+      if (root.controller && this.activeAborts.get(root.sessionId) === root.controller) {
+        root.controller.abort('generation-retirement');
+      }
+      aborted.add(turnId);
     }
-    return Object.freeze(aborted.sort());
+    for (const entry of this.resources.sessionExecutions.entries()) {
+      if (entry.generationLease?.generation !== generation) continue;
+      this.requestExecutionCancellation(entry, 'generation_retirement');
+      aborted.add(entry.turnId);
+    }
+    return Object.freeze([...aborted].sort());
+  }
+
+  private requestExecutionCancellation(
+    entry: SessionExecution,
+    reason: 'generation_retirement' | 'shutdown',
+  ): void {
+    void entry.cancel(reason).catch((error: unknown) => {
+      log.error('Tool execution cancellation failed', {
+        executionId: entry.executionId,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
   }
 
   private channelBindingsForTurn(
@@ -534,8 +578,29 @@ export class RuntimeApp {
 
   private shouldDeliverAgentEvent(event: AgentEvent): boolean {
     if (event.type !== 'run_end' && event.type !== 'error') return true;
-    const outcome = this.requestGates.get(event.requestId)?.terminalOutcome;
+    const outcome = (this.requestGates.get(event.requestId)
+      ?? this.activeRootGenerations.get(event.turnId)?.gate)?.terminalOutcome;
     return outcome !== 'shutdown_nonconverged';
+  }
+
+  private presentBackgroundExecutions(sessionId: string, turnId: string, requestId: string): void {
+    const count = this.resources.sessionExecutions.countNonterminal(sessionId);
+    if (count === 0) return;
+    const logFailure = (error: unknown): void => {
+      log.warn('background execution presentation Fanout failed', {
+        sessionKey: sessionId,
+        turnId,
+        requestId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    };
+    try {
+      void Promise.resolve(this.fanoutAgentEvent({
+        type: 'background_executions', sessionId, turnId, requestId, count,
+      })).catch(logFailure);
+    } catch (error) {
+      logFailure(error);
+    }
   }
 
   private registerChild(turnId: string, tree: ActiveRootTree): () => void {
@@ -595,7 +660,8 @@ export class RuntimeApp {
     if (controller) controller.abort();
     if (dropped > 0) {
       for (const item of this.messageScheduler.dropPending(sessionId)) {
-        void this.settleQueuedRequest(item, 'abort_queue_drop');
+        if ('kind' in item) this.resources.sessionExecutions.suppressCompletion(sessionId, item.completion.executionId);
+        else void this.settleQueuedRequest(item, 'abort_queue_drop');
       }
       this.safeEmit({
         type: 'messages_dropped',
@@ -968,12 +1034,45 @@ export class RuntimeApp {
     return next ? this.startQueuedTurn(next) : undefined;
   }
 
+  private enqueueHostCompletion(sessionId: string, completion: HostTaskCompletion): void {
+    this.messageScheduler.enqueue({ kind: 'host', sessionId, completion });
+    queueMicrotask(() => {
+      if (!this.acceptsNewTurns()) {
+        for (const item of this.messageScheduler.dropPending(sessionId)) {
+          if ('kind' in item) this.resources.sessionExecutions.suppressCompletion(sessionId, item.completion.executionId);
+          else void this.settleQueuedRequest(item, 'shutdown');
+        }
+        return;
+      }
+      const next = this.scheduleNextQueuedTurn(sessionId);
+      if (next) {
+        void next.catch((error: unknown) => {
+          log.error('Host continuation scheduling failed', {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
+    });
+  }
+
   /**
   * Allocate turnId and origin routing only when a queued item starts, avoiding
   * Turn resources while queued while preserving approval and interaction routing.
    */
-  private async startQueuedTurn(item: QueuedUserMessage): Promise<RunTurnResult> {
+  private async startQueuedTurn(item: QueuedSessionMessage): Promise<RunTurnResult> {
     const turnId = randomUUID();
+    if ('kind' in item) {
+      try {
+        return await this.startRootTurn({
+          requestId: randomUUID(), sessionId: item.sessionId, turnId,
+          promptMode: 'full', hostCompletion: item.completion,
+        });
+      } finally {
+        // Leave an unpersisted completion recoverable after startup failure or Abort.
+        this.resources.sessionExecutions.retire(item.completion.executionId);
+      }
+    }
     if (item.routeContext) {
       this.routeContextByTurn.set(turnId, item.routeContext);
     }
@@ -999,7 +1098,7 @@ export class RuntimeApp {
     }
   }
 
-  private startRootTurn(params: RunTurnParams): Promise<RunTurnResult> {
+  private startRootTurn(params: InternalRunTurnParams): Promise<RunTurnResult> {
     try {
       this.assertCanStartTurn();
     } catch (error) {
@@ -1011,10 +1110,11 @@ export class RuntimeApp {
       params.requestId,
       params.originMessageId,
     );
-    this.requestGates.set(params.requestId, gate);
+    const channelRequest = params.message !== undefined;
+    if (channelRequest) this.requestGates.set(params.requestId, gate);
 
     if (!gate.start(params.turnId)) {
-      this.requestGates.delete(params.requestId);
+      if (channelRequest) this.requestGates.delete(params.requestId);
       this.releaseScheduledSession(params.sessionId);
       return Promise.reject(new Error(`Runtime request "${params.requestId}" is already started or terminal.`));
     }
@@ -1034,7 +1134,7 @@ export class RuntimeApp {
         this.inFlightRuns.delete(worker);
         const runtimeError = error instanceof Error ? error : new Error(String(error));
         gate.seal({ outcome: 'failed', error: runtimeError });
-        this.requestGates.delete(params.requestId);
+        if (channelRequest) this.requestGates.delete(params.requestId);
         this.releaseScheduledSession(params.sessionId);
       },
     );
@@ -1056,20 +1156,29 @@ export class RuntimeApp {
   }
 
   private async executeRootRequest(
-    params: RunTurnParams & { requestId: string; turnId: string },
+    params: InternalRunTurnParams,
     gate: RequestCompletionGate<RunTurnResult>,
   ): Promise<void> {
-    const generationPin = this.snapshotAccess.captureRootGeneration();
+    const generationPin = shareRuntimeGenerationPin(this.snapshotAccess.captureRootGeneration());
+    const controller = new AbortController();
     const tree: ActiveRootTree = {
       requestId: params.requestId,
       generation: generationPin.generation,
       sessionId: params.sessionId,
       channels: generationPin.snapshot.channels.bindings,
       pin: generationPin,
+      gate,
+      channelRequest: params.message !== undefined,
+      controller,
       members: 1,
       released: false,
     };
     this.activeRootGenerations.set(params.turnId, tree);
+    if (this.activeAborts.has(params.sessionId)) {
+      log.warn('stale abort controller cleared (defensive)', { sessionKey: params.sessionId });
+    }
+    // A synchronous turn_start subscriber can Abort before preparation begins.
+    this.activeAborts.set(params.sessionId, controller);
     this.state.activeRunCount += 1;
     this.state.lastRunStartedAt = Date.now();
     this.safeEmit({
@@ -1093,7 +1202,7 @@ export class RuntimeApp {
     });
 
     try {
-      const result = await this.runTurnInternal(params, generationPin, tree);
+      const result = await this.runTurnInternal(params, generationPin, tree, controller);
       const outcome = result.stopReason === 'aborted' ? 'aborted' : 'completed';
       if (gate.seal({ outcome, value: result })) {
         this.safeEmit({
@@ -1105,6 +1214,7 @@ export class RuntimeApp {
           outcome,
           result,
         });
+        this.presentBackgroundExecutions(params.sessionId, params.turnId, params.requestId);
       } else {
         log.info('late Root completion ignored by public gate', {
           requestId: params.requestId,
@@ -1143,6 +1253,7 @@ export class RuntimeApp {
           outcome: 'failed',
           failure: Object.freeze({ code: info.code, message: info.message }),
         });
+        this.presentBackgroundExecutions(params.sessionId, params.turnId, params.requestId);
       } else {
         log.info('late Root failure ignored by public gate', {
           requestId: params.requestId,
@@ -1182,7 +1293,7 @@ export class RuntimeApp {
       this.state.activeRunCount = Math.max(0, this.state.activeRunCount - 1);
       this.state.lastRunEndedAt = Date.now();
       this.releaseTreeMember(params.turnId, tree);
-      this.requestGates.delete(params.requestId);
+      if (params.message !== undefined) this.requestGates.delete(params.requestId);
     }
   }
 
@@ -1262,13 +1373,17 @@ export class RuntimeApp {
         .sort(([left], [right]) => left.localeCompare(right));
       const terminals = new Map(activeAtAdmission.map(([, tree]) => [
         tree.requestId,
-        this.requestGates.get(tree.requestId)?.terminal,
+        tree.gate.terminal,
       ]));
 
       try {
         for (const sessionKey of this.messageScheduler.pendingSessionIds()
           .sort((left, right) => left.localeCompare(right))) {
           for (const item of this.messageScheduler.dropPending(sessionKey)) {
+            if ('kind' in item) {
+              this.resources.sessionExecutions.suppressCompletion(sessionKey, item.completion.executionId);
+              continue;
+            }
             queuedCancelledRequestIds.push(item.requestId);
             const delivery = this.settleQueuedRequest(item, 'shutdown');
             if (delivery) terminalFanout.push(delivery);
@@ -1277,7 +1392,10 @@ export class RuntimeApp {
         this.turnInteractionManager.close();
         completed.push('turnInteractionManager');
 
-        const convergence = () => Promise.allSettled([...this.inFlightRuns]);
+        const convergence = async () => {
+          await Promise.allSettled([...this.inFlightRuns]);
+          await this.resources.sessionExecutions.waitForConvergence();
+        };
         const graceful = await budget.race(
           convergence(),
           budget.policy.shutdownGracefulDrainMs,
@@ -1289,7 +1407,12 @@ export class RuntimeApp {
         if (graceful.outcome === 'deadline-exhausted') {
           for (const [turnId, tree] of activeAtAdmission) {
             if (this.activeRootGenerations.get(turnId) !== tree) continue;
-            this.activeAborts.get(tree.sessionId)?.abort('shutdown');
+            if (tree.controller && this.activeAborts.get(tree.sessionId) === tree.controller) {
+              tree.controller.abort('shutdown');
+            }
+          }
+          for (const entry of this.resources.sessionExecutions.entries()) {
+            this.requestExecutionCancellation(entry, 'shutdown');
           }
         }
 
@@ -1304,10 +1427,10 @@ export class RuntimeApp {
         if (abortConvergence.outcome === 'deadline-exhausted') {
           for (const [turnId, tree] of [...this.activeRootGenerations.entries()]
             .sort(([left], [right]) => left.localeCompare(right))) {
-            const gate = this.requestGates.get(tree.requestId);
+            const gate = tree.gate;
             const error = new Error(`Runtime request "${tree.requestId}" did not converge during shutdown.`);
             if (gate?.seal({ outcome: 'shutdown_nonconverged', error })) {
-              nonconvergedRequestIds.push(tree.requestId);
+              if (tree.channelRequest) nonconvergedRequestIds.push(tree.requestId);
               this.safeEmit({
                 type: 'turn_end',
                 requestId: tree.requestId,
@@ -1320,6 +1443,7 @@ export class RuntimeApp {
                   message: error.message,
                 }),
               });
+              this.presentBackgroundExecutions(tree.sessionId, turnId, tree.requestId);
             }
             residuals.push({
               owner: 'runtime',
@@ -1329,6 +1453,16 @@ export class RuntimeApp {
               turnId,
               blockingTurnIds: Object.freeze([turnId]),
               message: error.message,
+            });
+          }
+          for (const entry of this.resources.sessionExecutions.entries()) {
+            residuals.push({
+              owner: 'runtime',
+              phase: 'shutdown-abort-convergence',
+              ...(entry.generationLease ? { generation: entry.generationLease.generation } : {}),
+              turnId: entry.turnId,
+              blockingTurnIds: Object.freeze([entry.turnId]),
+              message: `Tool execution "${entry.executionId}" did not converge during shutdown.`,
             });
           }
         }
@@ -1360,9 +1494,11 @@ export class RuntimeApp {
         actualAbortedRequestIds.sort();
         nonconvergedRequestIds.sort();
         queuedCancelledRequestIds.sort();
-        const protectedGenerations = [...new Set(
-          [...this.activeRootGenerations.values()].map((tree) => tree.generation),
-        )].sort((left, right) => left - right);
+        const protectedGenerations = [...new Set([
+          ...[...this.activeRootGenerations.values()].map((tree) => tree.generation),
+          ...this.resources.sessionExecutions.entries()
+            .flatMap(entry => entry.generationLease ? [entry.generationLease.generation] : []),
+        ])].sort((left, right) => left - right);
 
         this.resources.contextFiles = [];
         this.state.closedAt = Date.now();
@@ -1422,32 +1558,24 @@ export class RuntimeApp {
   * the Turn to AgentRunner.
    */
   private async runTurnInternal(
-    params: RunTurnParams & { requestId: string; turnId: string },
-    generationPin: RuntimeGenerationPin,
+    params: InternalRunTurnParams,
+    generationPin: SharedRuntimeGenerationPin,
     tree: ActiveRootTree,
+    controller: AbortController,
   ): Promise<RunTurnResult> {
-    const agentState = this.captureAgentState();
-    const snapshot = generationPin.snapshot;
-    const capturedSandboxRuntime = this.captureSandboxRuntime();
-    const sandboxEnabled = isSandboxModeEnabled(capturedSandboxRuntime.config.mode);
-    const supportsSessionFiles = process.platform === 'win32' || process.platform === 'linux';
-    // Defensive stale cleanup for unexpected paths that bypassed normal finally cleanup.
-    const stale = this.activeAborts.get(params.sessionId);
-    if (stale) {
-      log.warn('stale abort controller cleared (defensive)', { sessionKey: params.sessionId });
-      this.activeAborts.delete(params.sessionId);
-    }
-
-    // Register this Turn's controller for abortTurn and shutdown.
-    const controller = new AbortController();
-    this.activeAborts.set(params.sessionId, controller);
     let parentRecord: ActiveParentTurn | undefined;
+    let runnerStarted = false;
 
     try {
-      await this.sessionCoordinator.admitMessage(
-        params.sessionId,
-        params.message,
-      );
+      const agentState = this.captureAgentState();
+      const snapshot = generationPin.snapshot;
+      const capturedSandboxRuntime = this.captureSandboxRuntime();
+      const sandboxEnabled = isSandboxModeEnabled(capturedSandboxRuntime.config.mode);
+      const supportsSessionFiles = process.platform === 'win32' || process.platform === 'linux';
+
+      if (params.message === undefined) this.sessionCoordinator.assertLiveSession(params.sessionId);
+      else await this.sessionCoordinator.admitMessage(params.sessionId, params.message);
+      controller.signal.throwIfAborted();
 
       if (params.reloadContextFiles) {
         await this.reloadContextFiles();
@@ -1532,7 +1660,7 @@ export class RuntimeApp {
         }),
       );
 
-      const userPrompt = await this.buildUserPrompt(params.message);
+      const userPrompt = params.message === undefined ? undefined : await this.buildUserPrompt(params.message);
 
       const effectiveReference: ModelReference = Object.freeze({
         providerId: resolvedModel.identity.providerId,
@@ -1561,6 +1689,7 @@ export class RuntimeApp {
         turnId: params.turnId,
         rootTurnId: params.turnId,
         signal: controller.signal,
+        retainExecutionGeneration: generationPin.retain,
         sandboxRuntime,
         skills: agentState.rootSkills,
         resolveFilesystemPlan,
@@ -1581,19 +1710,22 @@ export class RuntimeApp {
         model: resolvedModel, policy: agentState.rootToolPolicy, agentHome: this.resources.agentHome,
         sandboxEnabled,
         resourceConstraints: sandboxRuntime.config,
-        sessionManager: this.resources.sessionManager, currentTask: params.message, child: false,
+        sessionManager: this.resources.sessionManager, currentTask: params.message ?? '', child: false,
         getMode: getPermissionState, getUserAuthorization: userAuthorization.get,
+        compaction: this.resources.resolvedConfig.compaction,
       });
       const toolAuthorization = createToolAuthorizationPort({
         evaluator, approval: approvalCapability, canRequestApproval: canRequestToolApproval,
         sessionManager: this.resources.sessionManager, resolveFilesystemPlan,
       });
 
+      runnerStarted = true;
       const result = await this.resources.agentRunner.run({
         requestId: params.requestId,
         sessionId: params.sessionId,
-        message: params.message,
-        userPrompt,
+        ...(params.message === undefined
+          ? { hostCompletion: params.hostCompletion }
+          : { message: params.message, userPrompt }),
         resolvedModel,
         ...(normalizedReasoning.preference === undefined
           ? {}
@@ -1610,26 +1742,27 @@ export class RuntimeApp {
           this.sessionPermissions.get(params.sessionId, sandboxEnabled).mode,
         approvalCapability,
         maxLlmCalls: effectiveMaxLlmCalls,
-        ...(agentState.agents.steeringEnabled
-          ? {
-              steeringSource: {
-                claimReady: () => this.claimSteeringMessages(
-                  params.sessionId,
-                  params.turnId,
-                  resolvedModel,
-                ),
-                waitUntilPotentiallyReady: (signal: AbortSignal) =>
-                  this.messageScheduler.waitUntilReady(params.sessionId, signal),
-              },
-              prepareSteeringMessages: async (messages: SteeringMessage[]) =>
-                Promise.all(messages.map(async (message) => ({
-                  ...message,
-                  userPrompt: await this.buildUserPrompt(message.content),
-                }))),
-            }
-          : {}),
+        steeringSource: {
+          includesHostCompletions: true,
+          claimReady: () => this.claimSteeringMessages(
+            params.sessionId, params.turnId, resolvedModel,
+            agentState.agents.steeringEnabled,
+          ),
+          waitUntilPotentiallyReady: (signal: AbortSignal) =>
+            this.messageScheduler.waitUntilReady(
+              params.sessionId, signal,
+              item => 'kind' in item || (agentState.agents.steeringEnabled
+                && this.isSteeringCompatible(item, resolvedModel)),
+            ),
+        },
+        prepareSteeringMessages: async (messages: SteeringMessage[]) =>
+          Promise.all(messages.map(async (message) => ({
+            ...message,
+            userPrompt: await this.buildUserPrompt(message.content),
+          }))),
         compaction: this.resources.resolvedConfig.compaction,
-        originMessageId: params.originMessageId,
+        ...(params.originMessageId === undefined ? {} : { originMessageId: params.originMessageId }),
+        retainExecutionGeneration: generationPin.retain,
         signal: controller.signal, // core-abort-spec.md §8.2
       });
 
@@ -1642,6 +1775,12 @@ export class RuntimeApp {
         toolRounds: result.toolRounds,
         ...(result.reviewer === undefined ? {} : { reviewer: result.reviewer }),
       };
+    } catch (error) {
+      if (runnerStarted || !controller.signal.aborted
+        || (error !== controller.signal.reason && !(error instanceof Error && error.name === 'AbortError'))) {
+        throw error;
+      }
+      return await this.finishPreparationAbort(params, tree);
     } finally {
       if (parentRecord && this.activeParentTurns.get(params.turnId) === parentRecord) {
         this.activeParentTurns.delete(params.turnId);
@@ -1650,7 +1789,43 @@ export class RuntimeApp {
       if (this.activeAborts.get(params.sessionId) === controller) {
         this.activeAborts.delete(params.sessionId);
       }
+      if (tree.controller === controller) tree.controller = undefined;
     }
+  }
+
+  private async finishPreparationAbort(
+    params: InternalRunTurnParams,
+    tree: ActiveRootTree,
+  ): Promise<RunTurnResult> {
+    const { sessionId, turnId, requestId, originMessageId } = params;
+    try {
+      await this.resources.sessionManager.appendTurnAborted(sessionId, turnId);
+    } catch (error) {
+      log.error('Turn abort could not be persisted', { sessionId, turnId, error });
+    }
+
+    const result = {
+      text: '', content: [], stopReason: 'aborted',
+      usage: { inputTokens: 0, outputTokens: 0 }, toolRounds: 0,
+    };
+    if (!tree.gate.isTerminal) {
+      const identity = { sessionId, turnId, requestId };
+      const events: AgentEvent[] = [
+        { type: 'run_start', ...identity, ...(originMessageId ? { originMessageId } : {}) },
+        { type: 'run_end', ...identity, result },
+      ];
+      for (const event of events) {
+        const logFailure = (error: unknown): void => {
+          log.warn('preparation Abort Fanout failed', { ...identity, eventType: event.type, error });
+        };
+        try {
+          void Promise.resolve(this.fanoutAgentEvent(event)).catch(logFailure);
+        } catch (error) {
+          logFailure(error);
+        }
+      }
+    }
+    return { sessionId, ...result };
   }
 
   private async buildUserPrompt<T extends import('../core/session/types.js').ContentBlock>(
@@ -1678,13 +1853,15 @@ export class RuntimeApp {
     sessionKey: string,
     turnId: string,
     resolvedModel: ResolvedModel,
-  ): SteeringMessage[] {
+    allowUser: boolean,
+  ): SessionInput[] {
     const claimed = this.messageScheduler.claimReady(
       sessionKey,
-      (item) => this.isSteeringCompatible(item, resolvedModel),
+      item => 'kind' in item || (allowUser && this.isSteeringCompatible(item, resolvedModel)),
     );
 
     for (const item of claimed) {
+      if ('kind' in item) continue;
       this.activeParentTurns.get(turnId)?.appendUserAuthorization?.(item.message);
       const event: AgentEvent = {
         type: 'user_message_bound',
@@ -1703,14 +1880,12 @@ export class RuntimeApp {
       });
     }
 
-    return claimed.map((item) => ({
-      role: 'user',
-      content: item.message,
-      messageId: item.originMessageId,
-      ...(item.reasoningPreference === undefined
-        ? {}
-        : { reasoning: item.reasoningPreference }),
-    }));
+    return claimed.map((item) => 'kind' in item
+      ? { kind: 'hostCompletion', completion: item.completion }
+      : {
+          role: 'user', content: item.message, messageId: item.originMessageId,
+          ...(item.reasoningPreference === undefined ? {} : { reasoning: item.reasoningPreference }),
+        });
   }
 
   private isSteeringCompatible(
