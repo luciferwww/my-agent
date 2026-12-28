@@ -35,12 +35,8 @@ function readSnapshot(entry: SessionExecution) {
   if (raw === undefined) return undefined;
   if (typeof raw !== 'string') return { contentError: 'Snapshot provider returned a non-string value.' };
   const copy = boundSnapshot(raw);
-  if (!entry.retired) entry.snapshotCopy = copy;
+  entry.cacheSnapshot(copy);
   return copy;
-}
-
-function isAddressable(entry: SessionExecution, sessionId: string): boolean {
-  return entry.sessionId === sessionId && !entry.admissionPending && !entry.retired;
 }
 
 export function createToolControl(
@@ -50,11 +46,12 @@ export function createToolControl(
 ): Tool['execute'] {
   function lookup(sessionId: string, executionId: string): SessionExecution | undefined {
     const entry = executions.get(executionId);
-    return entry && isAddressable(entry, sessionId) ? entry : undefined;
+    return entry?.isAddressableBy(sessionId) ? entry : undefined;
   }
 
-  function liveStatus({ sessionId, executionId, cancellationReason }: SessionExecution) {
-    return !cancellationReason && isAwaitingDecision(sessionId, executionId) ? 'waiting_approval' : 'active';
+  function liveStatus(entry: SessionExecution) {
+    return entry.cancellationReason === undefined
+      && isAwaitingDecision(entry.sessionId, entry.executionId) ? 'waiting_approval' : 'active';
   }
 
   return async (input, { sessionId }) => {
@@ -64,8 +61,8 @@ export function createToolControl(
         throw new Error(`Invalid tool_ctl admission: ${operation.message}`);
       case 'list': {
         const entries = executions.entries()
-          .filter(entry => isAddressable(entry, sessionId) && entry.call.toolName !== TOOL_CTL_NAME
-            && !entry.terminalCandidate && !entry.promiseSettled)
+          .filter(entry => entry.isAddressableBy(sessionId) && entry.call.toolName !== TOOL_CTL_NAME
+            && entry.isNonterminalForControl())
           .map(entry => ({
             executionId: entry.executionId,
             toolName: entry.call.toolName,
@@ -77,7 +74,7 @@ export function createToolControl(
         const results = await Promise.all(operation.executionIds.map(async executionId => {
           const entry = lookup(sessionId, executionId);
           if (!entry) return { executionId, reason: 'unavailable' };
-          if (entry.terminalCandidate || entry.promiseSettled || entry.cancellationReason) return undefined;
+          if (!entry.canRequestCancellation()) return undefined;
           try {
             await entry.cancel('tool_ctl');
             return undefined;

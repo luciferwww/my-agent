@@ -40,10 +40,13 @@ export type {
 export type {
   AdmittedToolCall,
   AsyncToolExecutionFramework,
+  ExecutionCancellationFailure,
+  SessionExecutionSnapshot,
   TurnExecutionContext,
   TurnExecutionEvent,
 } from './async-tools/index.js';
 export {
+  createToolControl,
   DefaultAsyncToolExecutionFramework,
   SessionExecutions,
   ToolExecutionRuntimeState,

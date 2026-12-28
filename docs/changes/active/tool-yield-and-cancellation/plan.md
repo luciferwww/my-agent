@@ -514,6 +514,17 @@ unfiltered unit suite on a Windows machine with `D:\`; that result remains
 outstanding. G2 is released with this exception, not as an unqualified
 full-suite pass. G3 closeout remains subject to separate owner approval.
 
+**G2 unit exception follow-up (2026-12-28 evening):** With `D:\` available on
+the workstation, the previously excluded test was rerun without exclusion. The
+focused `filesystem-plan.test.ts` file passed 8 of 8 tests, including
+`expands explicit strict Windows volume roots without adding implicit reads`.
+The unfiltered `npm test` command also passed on this Windows machine: 2,380
+tests passed, 0 failed, 14 skipped, 2,394 total. The remaining skips are
+platform- or policy-conditioned cases (POSIX/Linux-only and unavailable link
+cases), not the Windows volume test. This follow-up discharges the earlier
+unit-layer G2 exception; it does not change G2's other release evidence or
+imply G3 closeout.
+
 Validation commands: focused `npx vitest run --config
 vitest.unit.config.ts <test paths>`, `npx vitest run --config
 vitest.integration.config.ts <integration paths>`, then `npm run lint`, `npm

@@ -5,40 +5,203 @@ import type {
   SupervisedToolExecute,
 } from '../../tools/execution.js';
 import type { ToolSnapshotProvider } from '../../tools/types.js';
-import type { AdmittedToolCall, ExecutionGenerationLease, TurnExecutionEvent } from './contracts.js';
+import type { AdmittedToolCall, ExecutionGenerationLease } from './contracts.js';
 import type { ToolExecutionSlotLease } from './runtime-state.js';
 
-export interface SessionExecution {
+export type SessionExecutionLocation = 'turn' | 'quarantine' | 'detached' | 'done';
+
+export interface NewSessionExecution {
   readonly executionId: string;
   readonly sessionId: string;
   readonly turnId: string;
   readonly subagentDepth: number;
   readonly unitId: string;
   readonly call: Omit<AdmittedToolCall, 'execute'>;
-  execute?: SupervisedToolExecute;
+  readonly execute: SupervisedToolExecute;
   readonly controller: AbortController;
   readonly slot: ToolExecutionSlotLease;
-  generationLease?: ExecutionGenerationLease;
-  cancel(reason: ExecutionCancelReason): Promise<void>;
-  location: 'turn' | 'quarantine' | 'detached' | 'done';
-  admissionPending: boolean;
-  retired: boolean;
-  handedOff: boolean;
-  implementationStarted: boolean;
-  promiseSettled: boolean;
-  yielded: boolean;
-  yieldWaitElapsed: boolean;
-  authorizationsInFlight: number;
-  startedAt?: number;
-  cancellationReason?: ExecutionCancelReason;
+  readonly generationLease?: ExecutionGenerationLease;
+  readonly cancel: (reason: ExecutionCancelReason) => Promise<void>;
+}
+
+export interface ExecutionCancellationFailure {
+  readonly executionId: string;
+  readonly reason: ExecutionCancelReason;
+  readonly error: unknown;
+}
+
+export interface SessionExecutionSnapshot {
+  readonly executionId: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly generation?: number;
+}
+
+/**
+ * One Session-owned Tool execution. Mutable lifecycle state stays private so
+ * transitions share the same guards and derived predicates used by the
+ * framework, tool_ctl, and Runtime supervision.
+ */
+export class SessionExecution {
+  readonly executionId: string;
+  readonly sessionId: string;
+  readonly turnId: string;
+  readonly subagentDepth: number;
+  readonly unitId: string;
+  readonly call: Omit<AdmittedToolCall, 'execute'>;
+  readonly controller: AbortController;
+  readonly slot: ToolExecutionSlotLease;
+  readonly cancel: (reason: ExecutionCancelReason) => Promise<void>;
+
+  // Framework-owned timer handles; clearing and replacing them stays local to one attempt.
   yieldTimer?: ReturnType<typeof setTimeout>;
   totalTimer?: ReturnType<typeof setTimeout>;
   graceTimer?: ReturnType<typeof setTimeout>;
-  terminalCandidate?: ExecutionTerminalFact;
-  snapshotProvider?: ToolSnapshotProvider;
-  snapshotCopy?: { readonly content: string; readonly contentTruncated?: true };
-  pendingEvent?: TurnExecutionEvent;
-  sealing: boolean;
+
+  private _execute?: SupervisedToolExecute;
+  private _generationLease?: ExecutionGenerationLease;
+  private _location: SessionExecutionLocation = 'turn';
+  private _admissionPending = true;
+  private _retired = false;
+  private _handedOff = false;
+  private _implementationStarted = false;
+  private _promiseSettled = false;
+  private _yielded = false;
+  private _yieldWaitElapsed = false;
+  private _authorizationsInFlight = 0;
+  private _sealing = false;
+  private _startedAt?: number;
+  private _cancellationReason?: ExecutionCancelReason;
+  private _terminalCandidate?: ExecutionTerminalFact;
+  private _snapshotProvider?: ToolSnapshotProvider;
+  private _snapshotCopy?: { readonly content: string; readonly contentTruncated?: true };
+
+  constructor(init: NewSessionExecution) {
+    this.executionId = init.executionId;
+    this.sessionId = init.sessionId;
+    this.turnId = init.turnId;
+    this.subagentDepth = init.subagentDepth;
+    this.unitId = init.unitId;
+    this.call = init.call;
+    this.controller = init.controller;
+    this.slot = init.slot;
+    this.cancel = init.cancel;
+    this._execute = init.execute;
+    this._generationLease = init.generationLease;
+  }
+
+  get execute(): SupervisedToolExecute | undefined { return this._execute; }
+  get generationLease(): ExecutionGenerationLease | undefined { return this._generationLease; }
+  get location(): SessionExecutionLocation { return this._location; }
+  get admissionPending(): boolean { return this._admissionPending; }
+  get retired(): boolean { return this._retired; }
+  get handedOff(): boolean { return this._handedOff; }
+  get implementationStarted(): boolean { return this._implementationStarted; }
+  get promiseSettled(): boolean { return this._promiseSettled; }
+  get yielded(): boolean { return this._yielded; }
+  get yieldWaitElapsed(): boolean { return this._yieldWaitElapsed; }
+  get sealing(): boolean { return this._sealing; }
+  get startedAt(): number | undefined { return this._startedAt; }
+  get cancellationReason(): ExecutionCancelReason | undefined { return this._cancellationReason; }
+  get terminalCandidate(): ExecutionTerminalFact | undefined { return this._terminalCandidate; }
+  get snapshotProvider(): ToolSnapshotProvider | undefined { return this._snapshotProvider; }
+  get snapshotCopy(): { readonly content: string; readonly contentTruncated?: true } | undefined {
+    return this._snapshotCopy;
+  }
+
+  completeAdmission(): void {
+    this._admissionPending = false;
+  }
+
+  markImplementationStarted(startedAt: number): void {
+    this._startedAt = startedAt;
+    this._implementationStarted = true;
+  }
+
+  recordYieldWaitElapsed(): void {
+    this._yieldWaitElapsed = true;
+  }
+
+  /** Yield only after the wait elapsed, no authorization is in flight, and no terminal race won. */
+  beginYield(): boolean {
+    if (!this._yieldWaitElapsed || this._yielded || this._promiseSettled
+      || this._cancellationReason || this._terminalCandidate
+      || this._authorizationsInFlight > 0 || this._location !== 'turn') return false;
+    this._yielded = true;
+    return true;
+  }
+
+  beginAuthorization(): void {
+    this._authorizationsInFlight++;
+  }
+
+  /** Returns true when authorization completion should schedule a deferred Yield recheck. */
+  endAuthorization(): boolean {
+    this._authorizationsInFlight--;
+    return this._yieldWaitElapsed && this._authorizationsInFlight === 0
+      && !this._promiseSettled && !this._yielded && !this.yieldTimer;
+  }
+
+  markSettled(): void {
+    this._promiseSettled = true;
+    this._execute = undefined;
+    this._snapshotProvider = undefined;
+  }
+
+  beginCancellation(reason: ExecutionCancelReason): boolean {
+    if (this._location !== 'turn' || this._terminalCandidate || this._cancellationReason) return false;
+    this._cancellationReason = reason;
+    return true;
+  }
+
+  attachSnapshotProvider(provider: unknown): void {
+    if (this._location !== 'turn' || this._promiseSettled || this._terminalCandidate) return;
+    if (typeof provider !== 'function') throw new TypeError('Snapshot provider must be a function.');
+    this._snapshotProvider = provider as ToolSnapshotProvider;
+  }
+
+  cacheSnapshot(copy: { readonly content: string; readonly contentTruncated?: true }): void {
+    if (!this._retired) this._snapshotCopy = copy;
+  }
+
+  /** Returns false when another terminalization or a non-Turn location already won. */
+  beginTerminal(fact: ExecutionTerminalFact): boolean {
+    if (this._location !== 'turn' || this._sealing) return false;
+    this._terminalCandidate ??= fact;
+    this._sealing = true;
+    this._snapshotProvider = undefined;
+    return true;
+  }
+
+  isAddressableBy(sessionId: string): boolean {
+    return this.sessionId === sessionId && !this._admissionPending && !this._retired;
+  }
+
+  isNonterminalForControl(): boolean {
+    return !this._terminalCandidate && !this._promiseSettled;
+  }
+
+  canRequestCancellation(): boolean {
+    return !this._terminalCandidate && !this._promiseSettled && !this._cancellationReason;
+  }
+
+  markRetired(): void {
+    this._retired = true;
+    this._snapshotCopy = undefined;
+  }
+
+  markHandedOff(): void {
+    this._handedOff = true;
+  }
+
+  releaseGenerationLease(): void {
+    this._generationLease?.release();
+    this._generationLease = undefined;
+  }
+
+  markQuarantined(): void { this._location = 'quarantine'; }
+  markDetached(): void { this._location = 'detached'; }
+  markDone(): void { this._location = 'done'; }
 }
 
 /**
@@ -94,7 +257,7 @@ export class SessionExecutions {
     if (!entry || entry.retired || (entry.location !== 'done' && entry.location !== 'quarantine')) {
       throw new Error(`Execution "${executionId}" cannot hand off a completion.`);
     }
-    entry.handedOff = true;
+    entry.markHandedOff();
     this.finishIfConverged(entry);
   }
 
@@ -124,16 +287,14 @@ export class SessionExecutions {
   retire(executionId: string): void {
     const entry = this.executions.get(executionId);
     if (!entry) return;
-    entry.retired = true;
-    entry.snapshotCopy = undefined;
+    entry.markRetired();
     this.finishIfConverged(entry);
   }
 
   finishIfConverged(entry: SessionExecution): void {
     if ((!entry.retired && !entry.handedOff) || (entry.implementationStarted && !entry.promiseSettled)) return;
     // Delivery ownership can outlive the generation without retaining its pin.
-    entry.generationLease?.release();
-    entry.generationLease = undefined;
+    entry.releaseGenerationLease();
     if (!entry.retired) return;
     this.executions.delete(entry.executionId);
     if (this.executions.size === 0) {
@@ -147,6 +308,80 @@ export class SessionExecutions {
     return new Promise(resolve => this.convergenceWaiters.add(resolve));
   }
 
+  // ── Read-only supervision projections used by Runtime ──────────────
+
+  hasExecutionForSession(sessionId: string): boolean {
+    return [...this.executions.values()].some(entry => entry.sessionId === sessionId);
+  }
+
+  turnIdsForGeneration(generation: number): readonly string[] {
+    const turnIds = new Set<string>();
+    for (const entry of this.executions.values()) {
+      if (entry.generationLease?.generation === generation) turnIds.add(entry.turnId);
+    }
+    return [...turnIds];
+  }
+
+  protectedGenerations(): readonly number[] {
+    const generations = new Set<number>();
+    for (const entry of this.executions.values()) {
+      const lease = entry.generationLease;
+      if (lease) generations.add(lease.generation);
+    }
+    return [...generations].sort((left, right) => left - right);
+  }
+
+  hasLiveExecutions(): boolean {
+    return this.executions.size > 0;
+  }
+
+  nonconvergedSnapshots(): readonly SessionExecutionSnapshot[] {
+    return [...this.executions.values()].map(entry => ({
+      executionId: entry.executionId,
+      sessionId: entry.sessionId,
+      turnId: entry.turnId,
+      ...(entry.generationLease === undefined ? {} : { generation: entry.generationLease.generation }),
+    }));
+  }
+
+  // ── Runtime supervision intents ────────────────────────────────────
+
+  /** Cancel executions pinned to a retired generation; returns their Turn IDs. */
+  cancelGeneration(
+    generation: number,
+    reason: 'generation_retirement',
+    onError: (failure: ExecutionCancellationFailure) => void,
+  ): readonly string[] {
+    const turnIds = new Set<string>();
+    for (const entry of this.executions.values()) {
+      if (entry.generationLease?.generation !== generation) continue;
+      this.requestCancellation(entry, reason, onError);
+      turnIds.add(entry.turnId);
+    }
+    return [...turnIds];
+  }
+
+  /** Request cancellation for every retained execution during shutdown. */
+  cancelAll(
+    reason: 'shutdown',
+    onError: (failure: ExecutionCancellationFailure) => void,
+  ): void {
+    for (const entry of this.executions.values()) {
+      this.requestCancellation(entry, reason, onError);
+    }
+  }
+
+  private requestCancellation(
+    entry: SessionExecution,
+    reason: ExecutionCancelReason,
+    onError: (failure: ExecutionCancellationFailure) => void,
+  ): void {
+    void entry.cancel(reason).catch((error: unknown) => {
+      onError({ executionId: entry.executionId, reason, error });
+    });
+  }
+
+  /** Internal inspection for framework/tool_control and tests; Runtime uses projections above. */
   entries(): readonly SessionExecution[] {
     return [...this.executions.values()];
   }

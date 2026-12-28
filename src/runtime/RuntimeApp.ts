@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
-import type { AgentEvent, SessionInput, SteeringMessage } from '../core/runner/index.js';
-import type { SessionExecution } from '../core/runner/async-tools/session-executions.js';
+import type {
+  AgentEvent,
+  ExecutionCancellationFailure,
+  SessionInput,
+  SteeringMessage,
+} from '../core/runner/index.js';
 import {
   normalizeReasoningPreference,
   ReasoningPreferenceValidationError,
@@ -301,7 +305,7 @@ export class RuntimeApp {
         for (const tree of app.activeRootGenerations.values()) {
           if (tree.sessionId === sessionId) return true;
         }
-        return app.resources.sessionExecutions.entries().some(entry => entry.sessionId === sessionId);
+        return app.resources.sessionExecutions.hasExecutionForSession(sessionId);
       },
       abortGeneration: (generation) => app.abortGeneration(generation),
       onSandboxRuntimePublished: (sandboxEnabled) => app.onSandboxRuntimePublished(sandboxEnabled),
@@ -534,8 +538,8 @@ export class RuntimeApp {
     const turnIds = new Set([...this.activeRootGenerations]
       .filter(([, root]) => root.generation === generation)
       .map(([turnId]) => turnId));
-    for (const entry of this.resources.sessionExecutions.entries()) {
-      if (entry.generationLease?.generation === generation) turnIds.add(entry.turnId);
+    for (const turnId of this.resources.sessionExecutions.turnIdsForGeneration(generation)) {
+      turnIds.add(turnId);
     }
     return Object.freeze([...turnIds].sort());
   }
@@ -549,24 +553,21 @@ export class RuntimeApp {
       }
       aborted.add(turnId);
     }
-    for (const entry of this.resources.sessionExecutions.entries()) {
-      if (entry.generationLease?.generation !== generation) continue;
-      this.requestExecutionCancellation(entry, 'generation_retirement');
-      aborted.add(entry.turnId);
+    for (const turnId of this.resources.sessionExecutions.cancelGeneration(
+      generation,
+      'generation_retirement',
+      failure => this.reportExecutionCancellationFailure(failure),
+    )) {
+      aborted.add(turnId);
     }
     return Object.freeze([...aborted].sort());
   }
 
-  private requestExecutionCancellation(
-    entry: SessionExecution,
-    reason: 'generation_retirement' | 'shutdown',
-  ): void {
-    void entry.cancel(reason).catch((error: unknown) => {
-      log.error('Tool execution cancellation failed', {
-        executionId: entry.executionId,
-        reason,
-        error: error instanceof Error ? error.message : String(error),
-      });
+  private reportExecutionCancellationFailure(failure: ExecutionCancellationFailure): void {
+    log.error('Tool execution cancellation failed', {
+      executionId: failure.executionId,
+      reason: failure.reason,
+      error: failure.error instanceof Error ? failure.error.message : String(failure.error),
     });
   }
 
@@ -659,10 +660,7 @@ export class RuntimeApp {
 
     if (controller) controller.abort();
     if (dropped > 0) {
-      for (const item of this.messageScheduler.dropPending(sessionId)) {
-        if ('kind' in item) this.resources.sessionExecutions.suppressCompletion(sessionId, item.completion.executionId);
-        else void this.settleQueuedRequest(item, 'abort_queue_drop');
-      }
+      this.dropPendingMessages(sessionId, 'abort_queue_drop');
       this.safeEmit({
         type: 'messages_dropped',
         sessionId,
@@ -1000,6 +998,31 @@ export class RuntimeApp {
     };
   }
 
+  /**
+   * Drop every pending queued item for one Session with uniform cleanup.
+   * Dropped Host continuations are suppressed so transcript recovery skips
+   * them; dropped user messages are cancelled and settled as requests.
+   */
+  private dropPendingMessages(
+    sessionId: string,
+    reason: 'abort_queue_drop' | 'shutdown',
+    collected?: { requestIds: string[]; deliveries: Promise<void>[] },
+  ): number {
+    const items = this.messageScheduler.dropPending(sessionId);
+    for (const item of items) {
+      if ('kind' in item) {
+        this.resources.sessionExecutions.suppressCompletion(sessionId, item.completion.executionId);
+        continue;
+      }
+      collected?.requestIds.push(item.requestId);
+      const delivery = this.settleQueuedRequest(item, reason);
+      if (!delivery) continue;
+      if (collected) collected.deliveries.push(delivery);
+      else void delivery;
+    }
+    return items.length;
+  }
+
   private settleQueuedRequest(
     item: QueuedUserMessage,
     reason: 'abort_queue_drop' | 'shutdown',
@@ -1038,10 +1061,7 @@ export class RuntimeApp {
     this.messageScheduler.enqueue({ kind: 'host', sessionId, completion });
     queueMicrotask(() => {
       if (!this.acceptsNewTurns()) {
-        for (const item of this.messageScheduler.dropPending(sessionId)) {
-          if ('kind' in item) this.resources.sessionExecutions.suppressCompletion(sessionId, item.completion.executionId);
-          else void this.settleQueuedRequest(item, 'shutdown');
-        }
+        this.dropPendingMessages(sessionId, 'shutdown');
         return;
       }
       const next = this.scheduleNextQueuedTurn(sessionId);
@@ -1069,7 +1089,8 @@ export class RuntimeApp {
           promptMode: 'full', hostCompletion: item.completion,
         });
       } finally {
-        // Leave an unpersisted completion recoverable after startup failure or Abort.
+        // Backstop: AgentRunner consumption already retires; this keeps a
+        // startup failure or Abort recoverable and idempotently clears the entry.
         this.resources.sessionExecutions.retire(item.completion.executionId);
       }
     }
@@ -1379,15 +1400,10 @@ export class RuntimeApp {
       try {
         for (const sessionKey of this.messageScheduler.pendingSessionIds()
           .sort((left, right) => left.localeCompare(right))) {
-          for (const item of this.messageScheduler.dropPending(sessionKey)) {
-            if ('kind' in item) {
-              this.resources.sessionExecutions.suppressCompletion(sessionKey, item.completion.executionId);
-              continue;
-            }
-            queuedCancelledRequestIds.push(item.requestId);
-            const delivery = this.settleQueuedRequest(item, 'shutdown');
-            if (delivery) terminalFanout.push(delivery);
-          }
+          this.dropPendingMessages(sessionKey, 'shutdown', {
+            requestIds: queuedCancelledRequestIds,
+            deliveries: terminalFanout,
+          });
         }
         this.turnInteractionManager.close();
         completed.push('turnInteractionManager');
@@ -1411,9 +1427,10 @@ export class RuntimeApp {
               tree.controller.abort('shutdown');
             }
           }
-          for (const entry of this.resources.sessionExecutions.entries()) {
-            this.requestExecutionCancellation(entry, 'shutdown');
-          }
+          this.resources.sessionExecutions.cancelAll(
+            'shutdown',
+            failure => this.reportExecutionCancellationFailure(failure),
+          );
         }
 
         const abortConvergence = graceful.outcome === 'deadline-exhausted'
@@ -1455,14 +1472,14 @@ export class RuntimeApp {
               message: error.message,
             });
           }
-          for (const entry of this.resources.sessionExecutions.entries()) {
+          for (const snapshot of this.resources.sessionExecutions.nonconvergedSnapshots()) {
             residuals.push({
               owner: 'runtime',
               phase: 'shutdown-abort-convergence',
-              ...(entry.generationLease ? { generation: entry.generationLease.generation } : {}),
-              turnId: entry.turnId,
-              blockingTurnIds: Object.freeze([entry.turnId]),
-              message: `Tool execution "${entry.executionId}" did not converge during shutdown.`,
+              ...(snapshot.generation === undefined ? {} : { generation: snapshot.generation }),
+              turnId: snapshot.turnId,
+              blockingTurnIds: Object.freeze([snapshot.turnId]),
+              message: `Tool execution "${snapshot.executionId}" did not converge during shutdown.`,
             });
           }
         }
@@ -1496,8 +1513,7 @@ export class RuntimeApp {
         queuedCancelledRequestIds.sort();
         const protectedGenerations = [...new Set([
           ...[...this.activeRootGenerations.values()].map((tree) => tree.generation),
-          ...this.resources.sessionExecutions.entries()
-            .flatMap(entry => entry.generationLease ? [entry.generationLease.generation] : []),
+          ...this.resources.sessionExecutions.protectedGenerations(),
         ])].sort((left, right) => left - right);
 
         this.resources.contextFiles = [];

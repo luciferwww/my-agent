@@ -42,11 +42,12 @@ import type { HostTaskCompletion } from '../tools/execution.js';
 import { ToolAuthorizationError } from '../tools/operation-authorization.js';
 import { validateModelToolEnvelope } from '../tools/model-tool-input.js';
 import { TOOL_CTL_NAME, parseToolControlOperation } from '../tools/tool-control.js';
-import { renderHostTaskCompletion, renderTurnAborted } from '../model-invocation/index.js';
+import { renderTurnAborted } from '../model-invocation/index.js';
 import {
   DEFAULT_COMPACTION_CONFIG,
   type CompactionConfig,
 } from './compaction-config.js';
+import { HostCompletionDelivery } from './host-completion.js';
 import { runBeforeToolCall, runAfterToolCall, runBeforeCompaction, runAfterCompaction } from './hooks/index.js';
 import { pruneToolResults, pruneToolResultsAggregate } from './context/tool-result-pruning.js';
 import {
@@ -179,6 +180,7 @@ export class AgentRunner {
   private sessionManager: SessionManager;
   private readonly toolExecutionRuntimeState: ToolExecutionRuntimeState;
   private readonly sessionExecutions: SessionExecutions;
+  private readonly hostCompletionDelivery: HostCompletionDelivery;
   private onEvent?: (event: AgentEvent) => void;
 
   constructor(config: AgentRunnerConfig) {
@@ -186,6 +188,10 @@ export class AgentRunner {
     this.toolExecutionRuntimeState = config.toolExecutionRuntimeState
       ?? processToolExecutionRuntimeState;
     this.sessionExecutions = config.sessionExecutions ?? new SessionExecutions();
+    this.hostCompletionDelivery = new HostCompletionDelivery(
+      this.sessionManager,
+      this.sessionExecutions,
+    );
     this.onEvent = config.onEvent;
   }
 
@@ -569,8 +575,8 @@ export class AgentRunner {
     this.sanitizeSessionTail(turnCtx, pendingSteering);
 
     if (params.hostCompletion) {
-      await this.persistHostCompletion(params.sessionId, params.hostCompletion);
-      this.sessionExecutions.retire(params.hostCompletion.executionId);
+      // Consumption owns retirement; a failed append stays recoverable from the transcript.
+      await this.hostCompletionDelivery.consume(params.sessionId, params.hostCompletion);
     }
     await this.recoverPersistedToolLifecycle(params.sessionId);
 
@@ -1412,7 +1418,7 @@ export class AgentRunner {
       origin: 'host',
       content: completions
         .map((record) => record.type === 'host_task_completion'
-          ? renderHostTaskCompletion(record.completion, compaction)
+          ? this.hostCompletionDelivery.render(record.completion, compaction)
           : record.type === 'turn_aborted' ? renderTurnAborted(record.turnId) : '')
         .join('\n\n'),
     });
@@ -1973,19 +1979,6 @@ export class AgentRunner {
     }
   }
 
-  private async persistHostCompletion(sessionId: string, completion: HostTaskCompletion): Promise<void> {
-    const accepted = this.sessionManager.getAsyncToolRecords(sessionId).find(
-      (record): record is ToolExecutionAcceptedRecord => (
-        record.type === 'tool_execution_accepted' && record.executionId === completion.executionId
-      ),
-    );
-    if (!accepted) throw new Error(`Host completion "${completion.executionId}" has no accepted execution.`);
-    await this.sessionManager.appendHostTaskCompletion(sessionId, {
-      turnId: accepted.turnId,
-      completion,
-    });
-  }
-
   private async waitForFrameworkOrSteering(
     framework: AsyncToolExecutionFramework,
     steeringSource: NonNullable<RunParams['steeringSource']>,
@@ -2074,11 +2067,8 @@ export class AgentRunner {
         content: event.content,
         ...(event.reason === undefined ? {} : { reason: event.reason }),
       };
-      await this.sessionManager.appendHostTaskCompletion(params.sessionId, {
-        turnId: params.turnId,
-        completion,
-      });
-      const text = renderHostTaskCompletion(completion, params.compaction ?? DEFAULT_COMPACTION_CONFIG);
+      await this.hostCompletionDelivery.persist(params.sessionId, completion, params.turnId);
+      const text = this.hostCompletionDelivery.render(completion, params.compaction);
       if (event.modelImage && event.toolName === 'read_image' && supportsModelReadImage(params)) {
         return [
           `${text}\nThe next image is the result of tool call ${JSON.stringify(event.callId)}.`,
@@ -2355,7 +2345,7 @@ export class AgentRunner {
           kind: 'host', completion: injected.completion,
           modelMessage: {
             role: 'user', origin: 'host',
-            content: renderHostTaskCompletion(injected.completion, params.compaction ?? DEFAULT_COMPACTION_CONFIG),
+            content: this.hostCompletionDelivery.render(injected.completion, params.compaction),
           },
         });
         continue;
@@ -2375,8 +2365,7 @@ export class AgentRunner {
 
     for (const item of batch) {
       if (item.kind === 'host') {
-        await this.persistHostCompletion(params.sessionId, item.completion);
-        this.sessionExecutions.retire(item.completion.executionId);
+        await this.hostCompletionDelivery.consume(params.sessionId, item.completion);
         targetMessages.push(item.modelMessage);
         continue;
       }

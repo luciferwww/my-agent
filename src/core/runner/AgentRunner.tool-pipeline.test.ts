@@ -27,6 +27,7 @@ import {
 } from '../../runtime/composition/registry-builder.js';
 import { AgentRunner } from './AgentRunner.js';
 import { DEFAULT_COMPACTION_CONFIG } from './compaction-config.js';
+import { SessionExecution } from './async-tools/session-executions.js';
 import { DefaultAsyncToolExecutionFramework, SessionExecutions } from './async-tools/index.js';
 import type { AgentEvent, SessionInput } from './types.js';
 
@@ -1325,6 +1326,77 @@ describe('AgentRunner canonical Tool pipeline', () => {
     await expect(runPromise).rejects.toThrow('persistence failed');
     expect(observerEntered).toHaveBeenCalledTimes(1);
     expect(sessionExecutions.isBusy(MAIN_SESSION_ID)).toBe(false);
+  });
+
+  it('retires a Host-origin completion for transcript recovery when persistence fails', async () => {
+    const registry = new SessionExecutions();
+    const entry = new SessionExecution({
+      executionId: 'recovered-completion',
+      sessionId: MAIN_SESSION_ID,
+      turnId: 'original-turn',
+      subagentDepth: 0,
+      unitId: 'test-demo',
+      call: { callId: 'call', toolName: 'demo', unitId: 'test-demo', input: {} },
+      execute: async () => ({ outcome: 'success', content: 'done' }),
+      controller: new AbortController(),
+      slot: { release: () => {} },
+      cancel: async () => {},
+    });
+    entry.markImplementationStarted(1);
+    entry.markSettled();
+    registry.add(entry);
+    await sessionManager.appendMessage(MAIN_SESSION_ID, {
+      turnId: 'original-turn', role: 'assistant',
+      content: [{ type: 'tool_use', id: 'call', name: 'demo', input: { input: {} } }],
+    });
+    await sessionManager.appendToolExecutionAccepted(MAIN_SESSION_ID, {
+      turnId: 'original-turn', callId: 'call', executionId: entry.executionId, toolName: 'demo',
+    });
+    await sessionManager.appendToolExecutionTerminal(MAIN_SESSION_ID, {
+      executionId: entry.executionId, outcome: 'success', content: 'done',
+    });
+
+    vi.spyOn(sessionManager, 'appendHostTaskCompletion')
+      .mockRejectedValueOnce(new Error('completion append failed'));
+    const requests: ModelInvocationRequest[] = [];
+    const port: ModelInvocationPort = {
+      async *chatStream(request) {
+        requests.push(request);
+        yield { type: 'message_start' as const };
+        yield { type: 'text_delta' as const, text: 'continued' };
+        yield { type: 'message_end' as const, stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+      },
+      async chat() { throw new Error('not used'); },
+    };
+    const snapshot = snapshotWithTool({
+      before: () => ({ action: 'allow' }), afterResults: [],
+      execute: async () => ({ outcome: 'success', content: 'done' }),
+    });
+    const runner = new AgentRunner({ sessionManager, sessionExecutions: registry });
+    const completion = {
+      executionId: entry.executionId, toolName: 'demo', status: 'success' as const, content: 'done',
+    };
+    await expect(runner.run({
+      sessionId: MAIN_SESSION_ID, turnId: 'continuation', systemPrompt: '',
+      hostCompletion: completion,
+      resolvedModel: resolvedModel(port),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    })).rejects.toThrow('completion append failed');
+    expect(registry.get(entry.executionId)).toBeUndefined();
+    expect(requests).toHaveLength(0);
+
+    // Recovery must be able to reconstruct the completion because retirement
+    // left it eligible rather than suppressing it as a dropped queue item.
+    await runner.run({
+      sessionId: MAIN_SESSION_ID, message: 'recover', turnId: 'recovery-turn', systemPrompt: '',
+      resolvedModel: resolvedModel(port),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+    expect(sessionManager.getAsyncToolRecords(MAIN_SESSION_ID)).toContainEqual(expect.objectContaining({
+      type: 'host_task_completion',
+      turnId: 'original-turn',
+      completion: expect.objectContaining({ executionId: entry.executionId, content: 'done' }),
+    }));
   });
 
   it.each([

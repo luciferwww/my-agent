@@ -5,7 +5,10 @@ import {
   resolveMemoryConfig,
 } from '../../platform/config/index.js';
 import { DEFAULT_RUNNER_CONFIG } from '../../core/runner/config.js';
-import { SessionExecutions } from '../../core/runner/index.js';
+import {
+  SessionExecutions,
+  ToolExecutionRuntimeState,
+} from '../../core/runner/index.js';
 import type { AppConfig } from '../../platform/config/types.js';
 import {
   ConsoleAdapter,
@@ -155,9 +158,13 @@ export async function bootstrapRuntime(
     }
 
     const sessionExecutions = new SessionExecutions();
+    // Keep slots, quarantine, and disabled units scoped to this Runtime instance
+    // instead of the process-global fallback shared by standalone AgentRunners.
+    const toolExecutionRuntimeState = new ToolExecutionRuntimeState();
     const agentRunner = deps.createAgentRunner({
       sessionManager,
       sessionExecutions,
+      toolExecutionRuntimeState,
       onEvent: options.onAgentEvent,
     });
 

@@ -23,7 +23,7 @@ import {
   type ToolExecutionRuntimeState,
   type ToolExecutionSlotLease,
 } from './runtime-state.js';
-import { SessionExecutions, type SessionExecution } from './session-executions.js';
+import { SessionExecution, SessionExecutions } from './session-executions.js';
 
 type ExecutionFailureEvent = Extract<TurnExecutionEvent, { type: 'execution_persistence_failed' | 'execution_invariant_failed' }>;
 
@@ -53,7 +53,8 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
   private readonly sessionExecutions: SessionExecutions;
   private readonly now: () => number;
   private readonly createExecutionId: () => string;
-  private readonly executions = new Set<string>();
+  // Turn-local count of executions that have not yielded or reached a terminal
+  // path; the shared Session registry cannot provide this per-attempt view.
   private readonly waiting = new Set<string>();
   private readonly turnBindings = new Map<string, TurnBinding>();
   private readonly events: TurnExecutionEvent[] = [];
@@ -102,7 +103,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       throw error;
     }
     const { execute, ...callFacts } = call;
-    const entry: SessionExecution = {
+    const entry = new SessionExecution({
       executionId,
       sessionId: context.sessionId,
       turnId: context.turnId,
@@ -114,17 +115,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       slot,
       generationLease,
       cancel: (reason) => this.cancel(executionId, reason),
-      location: 'turn',
-      admissionPending: true,
-      retired: false,
-      handedOff: false,
-      implementationStarted: false,
-      promiseSettled: false,
-      yielded: false,
-      yieldWaitElapsed: false,
-      authorizationsInFlight: 0,
-      sealing: false,
-    };
+    });
     try {
       this.sessionExecutions.add(entry);
     } catch (error) {
@@ -132,7 +123,6 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       slot.release();
       throw error;
     }
-    this.executions.add(executionId);
     this.waiting.add(executionId);
     try {
       await this.sessionManager.appendToolExecutionAccepted(context.sessionId, {
@@ -142,14 +132,13 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         toolName: call.toolName,
       });
     } catch (error) {
-      this.executions.delete(executionId);
       this.waiting.delete(executionId);
       this.sessionExecutions.retire(executionId);
       slot.release();
       throw error;
     }
 
-    entry.admissionPending = false;
+    entry.completeAdmission();
     const onAbort = () => {
       void this.cancel(executionId, 'root_abort');
     };
@@ -224,12 +213,8 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
   }
 
   async cancel(executionId: string, reason: ExecutionCancelReason): Promise<void> {
-    if (!this.executions.has(executionId)) return;
     const entry = this.sessionExecutions.get(executionId);
-    if (!entry || entry.location !== 'turn' || entry.terminalCandidate) return;
-    if (entry.cancellationReason) return;
-
-    entry.cancellationReason = reason;
+    if (!entry || !entry.beginCancellation(reason)) return;
     if (entry.admissionPending) return;
     this.clearExecutionTimers(entry);
     entry.controller.abort(reason);
@@ -266,16 +251,14 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
   }
 
   private startExecution(entry: SessionExecution): void {
-    const startedAt = this.now();
-    entry.startedAt = startedAt;
-    entry.implementationStarted = true;
+    entry.markImplementationStarted(this.now());
     entry.totalTimer = setTimeout(() => {
       void this.cancel(entry.executionId, 'total_timeout');
     }, TOOL_TOTAL_TIMEOUT_MS);
     if (entry.call.yieldAfterMs !== undefined && entry.subagentDepth === 0) {
       entry.yieldTimer = setTimeout(() => {
         entry.yieldTimer = undefined;
-        entry.yieldWaitElapsed = true;
+        entry.recordYieldWaitElapsed();
         this.tryYield(entry);
       }, entry.call.yieldAfterMs);
     }
@@ -292,9 +275,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         executionId: entry.executionId,
         signal: entry.controller.signal,
         registerSnapshot: (provider) => {
-          if (entry.location !== 'turn' || entry.promiseSettled || entry.terminalCandidate) return;
-          if (typeof provider !== 'function') throw new TypeError('Snapshot provider must be a function.');
-          entry.snapshotProvider = provider;
+          entry.attachSnapshotProvider(provider);
         },
         authorize: (request) => {
           if (entry.yielded) {
@@ -308,7 +289,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
               randomUUID(), 'approval_unavailable', 'Tool authorization capability is unavailable.',
             ));
           }
-          entry.authorizationsInFlight++;
+          entry.beginAuthorization();
           let authorization: Promise<void>;
           try {
             authorization = authorize(request, entry.executionId, entry.controller.signal);
@@ -317,9 +298,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
           }
           return authorization.then(
             () => {
-              entry.authorizationsInFlight--;
-              if (entry.yieldWaitElapsed && entry.authorizationsInFlight === 0
-                && !entry.promiseSettled && !entry.yielded && !entry.yieldTimer) {
+              if (entry.endAuthorization()) {
                 // Let the Tool resume from authorization and settle before rechecking Yield.
                 entry.yieldTimer = setTimeout(() => {
                   entry.yieldTimer = undefined;
@@ -328,15 +307,16 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
               }
             },
             (error: unknown) => {
-              entry.authorizationsInFlight--;
+              entry.endAuthorization();
               throw error;
             },
           );
         },
       }, binding.signal);
       binding.executionContext = executionContext;
-      if (!entry.execute) throw new Error(`Implementation for execution "${entry.executionId}" is missing.`);
-      promise = entry.execute(structuredClone(entry.call.input), executionContext);
+      const execute = entry.execute;
+      if (!execute) throw new Error(`Implementation for execution "${entry.executionId}" is missing.`);
+      promise = execute(structuredClone(entry.call.input), executionContext);
     } catch (error) {
       promise = Promise.reject(error);
     }
@@ -351,11 +331,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
   }
 
   private tryYield(entry: SessionExecution): void {
-    if (!entry.yieldWaitElapsed || entry.yielded || entry.promiseSettled
-      || entry.cancellationReason || entry.terminalCandidate
-      || entry.authorizationsInFlight > 0 || entry.location !== 'turn') return;
-
-    entry.yielded = true;
+    if (!entry.beginYield()) return;
     this.waiting.delete(entry.executionId);
     const binding = this.turnBindings.get(entry.executionId);
     if (binding) {
@@ -371,20 +347,18 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     fact: ExecutionTerminalFact,
     modelImage?: ToolModelImage,
   ): Promise<void> {
-    entry.promiseSettled = true;
-    entry.execute = undefined;
-    entry.snapshotProvider = undefined;
+    entry.markSettled();
     const deliverImage = !entry.controller.signal.aborted ? modelImage : undefined;
     if (!entry.controller.signal.aborted) entry.controller.abort('execution_finished');
     if (entry.location === 'detached') {
       entry.slot.release();
-      entry.location = 'done';
+      entry.markDone();
       this.sessionExecutions.finishIfConverged(entry);
       return;
     }
     if (entry.location === 'quarantine') {
       this.runtimeState.releaseQuarantine(entry.executionId);
-      entry.location = 'done';
+      entry.markDone();
       this.sessionExecutions.finishIfConverged(entry);
       return;
     }
@@ -418,16 +392,15 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     quarantine: boolean,
     modelImage?: ToolModelImage,
   ): Promise<void> {
-    if (entry.location !== 'turn' || entry.sealing) return;
-    entry.terminalCandidate ??= fact;
-    entry.sealing = true;
-    entry.snapshotProvider = undefined;
+    if (!entry.beginTerminal(fact)) return;
+    const candidate = entry.terminalCandidate;
+    if (!candidate) return;
     if (!entry.implementationStarted) entry.slot.release();
     this.clearExecutionTimers(entry);
 
     try {
       const { sessionId } = entry;
-      const input = { executionId: entry.executionId, ...entry.terminalCandidate };
+      const input = { executionId: entry.executionId, ...candidate };
       await this.sessionManager.appendToolExecutionTerminal(sessionId, input);
     } catch (error) {
       this.detachAfterFatalFailure(entry, quarantine);
@@ -451,17 +424,15 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         });
         return;
       }
-      this.executions.delete(entry.executionId);
       this.waiting.delete(entry.executionId);
-      entry.location = 'quarantine';
+      entry.markQuarantined();
       if (entry.promiseSettled) {
         this.runtimeState.releaseQuarantine(entry.executionId);
-        entry.location = 'done';
+        entry.markDone();
       }
     } else {
-      this.executions.delete(entry.executionId);
       this.waiting.delete(entry.executionId);
-      entry.location = 'done';
+      entry.markDone();
     }
     this.removeTurnBinding(entry.executionId);
 
@@ -471,9 +442,9 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       callId: entry.call.callId,
       toolName: entry.call.toolName,
       input: entry.call.input,
-      outcome: entry.terminalCandidate.outcome,
-      content: entry.terminalCandidate.content,
-      ...(entry.terminalCandidate.reason === undefined ? {} : { reason: entry.terminalCandidate.reason }),
+      outcome: candidate.outcome,
+      content: candidate.content,
+      ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
       ...(modelImage === undefined ? {} : { modelImage }),
       implementationStarted: entry.implementationStarted,
       ...(entry.startedAt === undefined
@@ -484,9 +455,11 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       try {
         const handedOff = this.handoffTerminal(entry, event);
         if (!handedOff) {
-          if (entry.yielded) entry.pendingEvent = event;
-          else if (this.released) throw new Error('Completion handoff is unavailable.');
-          else this.emitEvent(event);
+          // Yielded completions have no active Turn waiter; retain them for
+          // transcript recovery instead of queueing an undeliverable event.
+          if (entry.yielded) return;
+          if (this.released) throw new Error('Completion handoff is unavailable.');
+          this.emitEvent(event);
         }
       } catch (error) {
         // The terminal fact is durable; release ownership so a later Turn can recover it.
@@ -520,28 +493,27 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     quarantine: boolean,
     attemptQuarantine = true,
   ): void {
-    this.executions.delete(entry.executionId);
     this.waiting.delete(entry.executionId);
     this.sessionExecutions.retire(entry.executionId);
     this.removeTurnBinding(entry.executionId);
 
     if (!quarantine || entry.promiseSettled) {
       entry.slot.release();
-      entry.location = 'done';
+      entry.markDone();
       return;
     }
 
     if (attemptQuarantine) {
       try {
         this.runtimeState.moveToQuarantine(entry);
-        entry.location = 'quarantine';
+        entry.markQuarantined();
         return;
       } catch {
         // Fall through to a locally tracked detached execution.
       }
     }
     this.runtimeState.disableUnit(entry.unitId);
-    entry.location = 'detached';
+    entry.markDetached();
   }
 
   private removeTurnBinding(executionId: string): void {

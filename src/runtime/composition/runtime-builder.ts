@@ -15,7 +15,7 @@ import type {
   SessionPermissionMode,
   SessionPermissionState,
 } from '../../core/approval/index.js';
-import { AgentRunner } from '../../core/runner/index.js';
+import { AgentRunner, createToolControl } from '../../core/runner/index.js';
 import { Logger } from '../../platform/logger/index.js';
 import { MemoryManager } from '../../core/memory/index.js';
 import { SystemPromptBuilder } from '../../core/prompt/index.js';
@@ -86,7 +86,6 @@ import {
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
 import { getToolTurnAuthority } from '../../core/tools/execution.js';
-import { createToolControl } from '../../core/runner/async-tools/tool-control.js';
 import type { ActiveParentTurn } from '../subagent-orchestration.js';
 import type { MessageRouteContext } from '../scheduling/queue-types.js';
 import { classifyRuntimeError } from '../errors.js';
@@ -643,7 +642,7 @@ export async function buildRuntimeHandle(
         if (settingsReport.residuals.length === 0 && settingsReport.failed.length === 0) completed.push('settings');
       }
 
-      if (bootstrap.resources.sessionExecutions.entries().length > 0) {
+      if (bootstrap.resources.sessionExecutions.hasLiveExecutions()) {
         residuals.push({
           owner: 'resource',
           phase: 'session-cleanup',
