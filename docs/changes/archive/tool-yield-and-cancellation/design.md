@@ -4,7 +4,7 @@
 > Date: 2026-12-22
 > Revised: 2026-12-27 (narrowed first delivery; formal documents accepted at G0)
 > Accepted documents: [ADR-040](../../../decisions/adr-040-tool-yield-and-cancellation.md) (Accepted), [Plan](plan.md) (Accepted), [Specification](specification.md) (Accepted)
-> Companion (not a prerequisite): [Remove Model-Call Limit](../remove-model-call-limit/plan.md) (Proposed, independent)
+> Companion (not a prerequisite): [Remove Model-Call Limit](../../active/remove-model-call-limit/plan.md) (Proposed, independent)
 > Classification: Architecture Slice
 > Owner: Project owner
 

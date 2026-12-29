@@ -2779,7 +2779,11 @@ describe('RuntimeApp', () => {
     }
   });
 
-  it('continues a chain of yielded Tools through idle Host Turns without user requests', async () => {
+  it.each([
+    { scenario: 'no default model', defaultModel: null },
+    { scenario: 'a different default model', defaultModel: { providerId: 'test', modelId: 'test-model' } },
+  ])('continues a chain of yielded Tools through idle Host Turns with $scenario', async ({ defaultModel }) => {
+    const selectedModel = { providerId: 'test', modelId: 'parent-model' };
     const firstWork = createDeferred<ToolExecutionOutput>();
     const secondWork = createDeferred<ToolExecutionOutput>();
     const finishFirstTerminalWrite = createDeferred<void>();
@@ -2790,10 +2794,10 @@ describe('RuntimeApp', () => {
     const agentEvents: AgentEvent[] = [];
     const sessions = new SessionManager(agentHome);
     const evaluatorSpy = vi.spyOn(smartApproval, 'createToolAuthorizationEvaluator');
-    const hostTurns: Array<{ requestId: string | undefined; turnId: string }> = [];
+    const hostTurns: Array<{ requestId: string | undefined; turnId: string; model: ResolvedModel['identity'] }> = [];
     const app = await RuntimeApp.create({
       agentHome,
-      applicationConfig: testApplicationConfig(),
+      applicationConfig: testApplicationConfig(defaultModel),
       onEvent: event => events.push(event),
       onAgentEvent: event => { agentEvents.push(event); },
       dependencies: createTestDependencies({
@@ -2813,7 +2817,9 @@ describe('RuntimeApp', () => {
           return {
             async run(params: RunParams): Promise<RunResult> {
               if (params.hostCompletion) {
-                hostTurns.push({ requestId: params.requestId, turnId: params.turnId });
+                hostTurns.push({
+                  requestId: params.requestId, turnId: params.turnId, model: params.resolvedModel.identity,
+                });
                 const hostEvaluator = evaluatorSpy.mock.calls.at(-1)?.[0];
                 expect(hostEvaluator?.getUserAuthorization()).toBeUndefined();
               }
@@ -2857,7 +2863,9 @@ describe('RuntimeApp', () => {
     });
     try {
       const { sessionId } = await app.application.createSession();
-      await runRootTurnForTest(app, { sessionId, turnId: 'initial-turn', message: 'start', promptMode: 'full' });
+      await runRootTurnForTest(app, {
+        sessionId, turnId: 'initial-turn', message: 'start', promptMode: 'full', modelReference: selectedModel,
+      });
       await vi.waitFor(() => expect(messageSchedulerForTest(app).isRunning(sessionId)).toBe(false));
       const firstParent = sessions.getMessages(sessionId).at(-1)?.id;
       const appendTerminal = sessions.appendToolExecutionTerminal.bind(sessions);
@@ -2870,10 +2878,12 @@ describe('RuntimeApp', () => {
       expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false);
       await expect(app.application.deleteSession(sessionId)).rejects.toMatchObject({ code: 'SESSION_BUSY' });
       finishFirstTerminalWrite.resolve();
+      await vi.waitFor(() => expect(hostTurns).toHaveLength(1));
       await firstContinuation.promise;
       await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false));
       const secondParent = sessions.getMessages(sessionId).at(-1)?.id;
       secondWork.resolve({ outcome: 'success', content: 'second result' });
+      await vi.waitFor(() => expect(hostTurns).toHaveLength(2));
       await secondContinuation.promise;
       await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy(sessionId)).toBe(false));
       expect(sessions.getMessages(sessionId).filter(record => record.message.role === 'user'))
@@ -2898,7 +2908,7 @@ describe('RuntimeApp', () => {
       expect(requests.at(-1)?.messages).toContainEqual(expect.objectContaining({
         origin: 'host', content: expect.stringContaining('second result'),
       }));
-      expect(hostTurns).toHaveLength(2);
+      expect(hostTurns.map(turn => turn.model)).toEqual([selectedModel, selectedModel]);
       expect(agentEvents.filter(event => event.type === 'background_executions')).toEqual([
         expect.objectContaining({ sessionId, turnId: 'initial-turn', count: 1 }),
         expect.objectContaining({ sessionId, turnId: hostTurns[0]?.turnId, count: 1 }),
@@ -3126,6 +3136,7 @@ describe('RuntimeApp', () => {
                 const framework = new DefaultAsyncToolExecutionFramework({
                   sessionManager: config.sessionManager, sessionExecutions: registry,
                   reportDetachedFailure: vi.fn(),
+                  originModelReference: params.resolvedModel.identity,
                   createExecutionId: () => 'host-authority-execution',
                 });
                 await framework.submit({
@@ -3351,6 +3362,7 @@ describe('RuntimeApp', () => {
                 const framework = new DefaultAsyncToolExecutionFramework({
                   sessionManager: config.sessionManager, sessionExecutions: registry,
                   reportDetachedFailure: vi.fn(),
+                  originModelReference: params.resolvedModel.identity,
                   createExecutionId: () => `abort-queue-${++id}`,
                 });
                 for (const [index, work] of [first, second].entries()) {
@@ -3504,6 +3516,7 @@ describe('RuntimeApp', () => {
                 const framework = new DefaultAsyncToolExecutionFramework({
                   sessionManager: config.sessionManager, sessionExecutions: registry,
                   reportDetachedFailure: vi.fn(),
+                  originModelReference: params.resolvedModel.identity,
                   createExecutionId: () => 'old-generation-execution',
                 });
                 await framework.submit({
@@ -3587,7 +3600,7 @@ describe('RuntimeApp', () => {
       await next;
       await vi.waitFor(() => expect(messageSchedulerForTest(app).isBusy('main')).toBe(false));
       expect(continuation).toEqual({
-        generation: 3, modelId: 'relay:second', deniesDemoTool: true, laterToolUnitId: 'later-unit',
+        generation: 3, modelId: 'relay:first', deniesDemoTool: true, laterToolUnitId: 'later-unit',
       });
       expect(registry.get('old-generation-execution')).toBeUndefined();
       await expect(app.application.deleteSession('main')).resolves.toBeUndefined();

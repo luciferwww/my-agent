@@ -709,10 +709,12 @@ export class AgentRunner {
     let selectedHistoryImages = new Map<ChatContentBlock, ModelImageBlock>();
     let suppressHistoryImages = false;
     let lastSkippedImages = '';
+    const { providerId, modelId } = params.resolvedModel.identity;
     const toolFramework = new DefaultAsyncToolExecutionFramework({
       sessionManager: this.sessionManager,
       runtimeState: this.toolExecutionRuntimeState,
       sessionExecutions: this.sessionExecutions,
+      originModelReference: Object.freeze({ providerId, modelId }),
       reportDetachedFailure: ({ executionId, type, error }) => {
         logger.error('Detached Tool execution failed', { executionId, failureType: type, error: error.message });
       },

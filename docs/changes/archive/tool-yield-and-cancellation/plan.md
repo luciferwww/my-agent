@@ -1,12 +1,12 @@
 # Tool Yield and Cancellation Plan
 
-> Status: Accepted
+> Status: Implemented and validated with one environment exception; owner-approved G3 closeout and archive on 2026-12-29
 > Date: 2026-12-27 (accepted by owner at G0)
 > Amendment: Accepted by owner on 2026-12-28
 > Owner: Project owner
 > Type: Architecture slice
 > Decision: [ADR-040](../../../decisions/adr-040-tool-yield-and-cancellation.md) (Accepted)
-> Specification: [specification.md](specification.md) (Accepted)
+> Specification: [specification.md](specification.md) (Delivered)
 > Earlier discussion: [design.md](design.md) (Draft discussion record)
 > Authorization: The owner accepted ADR-040, this Plan and the Specification at G0 on 2026-12-27. TYC-A, TYC-B and TYC-D implementation and focused validation were separately authorized. Other slices and G2 validation remain subject to their own gates. G0 acceptance records no implementation or validation evidence.
 
@@ -160,7 +160,7 @@ and new approval timers are deliberately absent from this delivery.
 ## 6. Prerequisite and delivery slices
 
 The independent **Remove Model-Call Limit** Change is proposed separately under
-[remove-model-call-limit](../remove-model-call-limit/plan.md). It has no
+[remove-model-call-limit](../../active/remove-model-call-limit/plan.md). It has no
 technical dependency on Tool Yield: either may be accepted or delivered
 without the other. If both are in progress, avoid concurrent edits to the same
 Runner reserve/result code as a merge convenience, not as an acceptance gate.
@@ -545,6 +545,29 @@ The owner also confirmed `SANDBOX_OK` in the actual client. TypeScript and
 `git diff --check` passed; no full-suite rerun or G3 closeout was performed
 for this follow-up.
 
+**Idle continuation model and G2 follow-up (2026-12-29):** Runtime resolves the
+originating Turn's model reference from the existing live execution record when
+starting an idle Host continuation. This does not affect the receiving model
+of an already-running Turn. Thirteen focused tests and the Host type check
+passed. The focused tests cover an absent or different configured default,
+but do not directly exercise removal of the originating model while a Tool
+is running.
+
+The isolated `fcff696` baseline plus this model fix excluded uncommitted Tool
+Output Streaming. Lint, production build, and `git diff --check` passed.
+Integration passed 51 tests with 5 skips, and fitness passed all 16 checks.
+Three unit cases that timed out at default concurrency passed in a focused
+rerun and in the full rerun with `--maxWorkers=2`, with no timeout increase.
+The unfiltered rerun recorded 2,384 passed, 12 skipped, and one failed because
+the workstation lacked `D:\`. The owner accepted this single environment
+exception for this run. The same volume test passed in the earlier `D:\`
+validation above; the new snapshot has not been rerun on a host with `D:\`.
+
+**G3 authority closeout (2026-12-29):** Owner approved archiving this Change.
+The [Runner Turn Flow specification](../../../specifications/runner-turn-flow.md#host-completion-delivery-and-recovery)
+records the idle continuation rule. The accepted release scope excludes Tool
+Output Streaming, a background-tools UI, and client-side targeted Abort.
+
 Validation commands: focused `npx vitest run --config
 vitest.unit.config.ts <test paths>`, `npx vitest run --config
 vitest.integration.config.ts <integration paths>`, then `npm run lint`, `npm
@@ -607,7 +630,5 @@ scheduler, work stops for an ADR revision rather than adding one.
   nor follow-up.
 - Cross-Turn `task`/Child ownership and routing; per-Session capacity or
   approval deadlines only if later validated by use, each its own proposal.
-- After owner-approved implementation, amend authoritative contracts at G3 and
-  mark statuses only with evidence.
 
 Process authority: [Development Workflow](../../../governance/development-workflow.md).

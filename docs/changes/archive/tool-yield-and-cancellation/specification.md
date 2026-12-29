@@ -1,23 +1,24 @@
 # Tool Yield, Snapshot, and Session-Owned Completion Specification
 
-> Status: Accepted
+> Status: Delivered and archived on 2026-12-29; see Plan for validation scope and exception
 > Date: 2026-12-27 (accepted by owner at G0)
 > Amendment: Accepted by owner on 2026-12-28
 > Owner: Project owner
 > Related Plan/Decision: [Tool Yield and Cancellation Plan](plan.md), [ADR-040](../../../decisions/adr-040-tool-yield-and-cancellation.md)
 > Discussion record: [design.md](design.md)
 
-Change-local contract accepted by the owner at G0 on 2026-12-27 together with
-ADR-040 and the Plan. The overall Change is not yet implemented or validated.
-Implementation remains subject to the Plan's G1 slice gates; durable contracts are routed to
-the owning stable Specifications at G3 with delivery evidence.
+This record preserves the Change-local contract and the accepted amendments.
+See the [Plan](plan.md#7-gates-and-validation) for delivery and validation
+evidence and the [Runner Turn Flow](../../../specifications/runner-turn-flow.md)
+and [Tools and Hooks](../../../specifications/tools-and-hooks.md) for current
+contracts.
 
 ## Accepted amendment
 
 The owner accepted the following amendment on 2026-12-28. It supersedes any
 conflicting G0 baseline text below and in ADR-040; that text is retained as the
-historical G0 record. This amendment is not delivered behavior and does not
-release a G1 implementation slice.
+historical G0 record. Acceptance of the amendment did not itself authorize
+implementation.
 
 ### Unified Model-facing Tool input
 
@@ -959,9 +960,11 @@ Session Turn lock and FIFO; it adds only a distinct Turn origin and input path.
   with `executionId`, owning Session ID, originating Root Turn ID and depth,
   Tool name, Host-removed business input, capability snapshot, implementation
   handle, deadline, slot lease (unless exempt), authorization in-flight
-  tracking and snapshot provider slot. It retains no Root context,
-  authorization object or approval route. Persisted accepted fact remains as
-  today.
+  tracking and snapshot provider slot. The live record also retains the
+  originating Turn's resolved `providerId` and `modelId` for idle Host
+  continuation only. It retains no Root context, Provider instance,
+  authorization object or approval route. The model reference is not written
+  to the Transcript.
 - **Supervision:** registry entry lives in Session registry, not Turn-local
   registry. Framework uses it for implementation settlement and cancellation;
   quarantine moves slot lease to Runtime quarantine retaining registry terminal
@@ -974,11 +977,15 @@ Session Turn lock and FIFO; it adds only a distinct Turn origin and input path.
   until its completion is delivered/claimed into Model input or dropped by
   Root Abort; it is then retired from live registry. A Host-origin
   continuation Turn gets its own current context from the Host item and
-  current Session state; retirement transfers no earlier Turn context. An
-  execution that settled and was discarded
-  without delivery retires after drop. `tool_ctl` after retirement returns
-  unavailable; `tool_ctl` is not a history query. A Host item dropped by Root
-  Abort retires its addressable execution record but leaves one process-local
+  current Session state. Runtime looks up the model reference by execution ID
+  and resolves it in the current generation. A missing reference or an
+  unavailable model fails the idle continuation without falling back to the
+  configured default; the persisted terminal fact remains recoverable. An
+  already-running Turn that claims the Host item keeps its own model.
+  Retirement transfers no earlier Turn context. An execution that settled
+  and was discarded without delivery retires after drop. After retirement,
+  `tool_ctl` returns unavailable; it is not a history query. A Host item dropped
+  by Root Abort retires its addressable execution record but leaves one process-local
   suppression marker for that execution/terminal fact until Host exit, so this
   Runtime's later attempt recovery skips it; the marker is not a discard record.
   Transcript retains all facts under existing retention. ProcessRegistry record

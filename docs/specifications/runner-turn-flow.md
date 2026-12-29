@@ -96,6 +96,14 @@ Root Turn with current bindings and explicit Host input. This adds no second
 loop and inherits no earlier user authorization or route. Real Channel
 steering remains eligible under the normal setting and FIFO rules.
 
+Only an idle Host continuation resolves the originating Turn's model
+reference in the current Runtime generation. The live execution record holds
+the resolved provider and model IDs, not a Provider instance or a Session
+model preference. If the reference is missing or cannot be resolved, report
+the failure and leave the terminal fact recoverable. Do not substitute the
+configured default or rerun the Tool. An already-active Turn that claims the
+completion keeps its own model.
+
 The durable completion retains the original accepting `turnId`; the receiving
 Turn and Transcript placement are separate. Main Model and Smart Reviewer
 use the same bounded head/tail completion projection with a truncation marker;

@@ -6,7 +6,7 @@
 > Type: Small cross-cutting Change
 > Decision: [ADR-041](../../../decisions/adr-041-remove-model-call-count-limit.md) (Proposed)
 > Specification: [specification.md](specification.md) (Draft)
-> Related but independent: [Tool Yield and Cancellation](../tool-yield-and-cancellation/plan.md) (Proposed)
+> Related but independent: [Tool Yield and Cancellation](../../archive/tool-yield-and-cancellation/plan.md) (Archived)
 > Authorization: None. This Plan does not authorize code, lint, build or test changes until the owner accepts it and releases implementation.
 
 ## 1. Outcome

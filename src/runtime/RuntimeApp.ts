@@ -1622,9 +1622,18 @@ export class RuntimeApp {
         }
       }
 
+      const modelReference = params.message === undefined
+        ? this.resources.sessionExecutions.getContinuationModelReference(params.sessionId, params.hostCompletion.executionId)
+        : params.modelReference;
+      if (params.message === undefined && !modelReference) {
+        throw new ModelResolutionError(
+          'reference_invalid',
+          `Origin model reference is missing for Host continuation of execution "${params.hostCompletion.executionId}".`,
+        );
+      }
       const resolvedModel = await new ModelResolver(snapshot.providers).resolve({
-        reference: params.modelReference ?? snapshot.defaultModel,
-        referenceSource: params.modelReference === undefined ? 'config-default' : 'turn-explicit',
+        reference: modelReference ?? snapshot.defaultModel,
+        referenceSource: modelReference === undefined ? 'config-default' : 'turn-explicit',
         request: {
           tools: visibleToolDefinitions.length > 0,
           mediaKinds: Array.isArray(params.message)

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { CanonicalModelIdentity } from '../../model-resolution/index.js';
 import type { SessionManager } from '../../session/index.js';
 import {
   TOOL_CANCELLATION_GRACE_MS,
@@ -32,6 +33,7 @@ interface FrameworkOptions {
   readonly reportDetachedFailure: (event: ExecutionFailureEvent) => void;
   readonly runtimeState?: ToolExecutionRuntimeState;
   readonly sessionExecutions?: SessionExecutions;
+  readonly originModelReference?: CanonicalModelIdentity;
   readonly now?: () => number;
   readonly createExecutionId?: () => string;
 }
@@ -51,6 +53,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
   private readonly reportDetachedFailure: FrameworkOptions['reportDetachedFailure'];
   private readonly runtimeState: ToolExecutionRuntimeState;
   private readonly sessionExecutions: SessionExecutions;
+  private readonly originModelReference?: CanonicalModelIdentity;
   private readonly now: () => number;
   private readonly createExecutionId: () => string;
   // Turn-local count of executions that have not yielded or reached a terminal
@@ -72,6 +75,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     this.reportDetachedFailure = options.reportDetachedFailure;
     this.runtimeState = options.runtimeState ?? processToolExecutionRuntimeState;
     this.sessionExecutions = options.sessionExecutions ?? new SessionExecutions();
+    this.originModelReference = options.originModelReference;
     this.now = options.now ?? Date.now;
     this.createExecutionId = options.createExecutionId ?? randomUUID;
   }
@@ -107,6 +111,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       executionId,
       sessionId: context.sessionId,
       turnId: context.turnId,
+      originModelReference: this.originModelReference,
       subagentDepth: context.subagentDepth,
       unitId: call.unitId,
       call: callFacts,

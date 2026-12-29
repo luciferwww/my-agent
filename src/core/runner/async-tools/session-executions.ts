@@ -1,3 +1,4 @@
+import type { CanonicalModelIdentity } from '../../model-resolution/index.js';
 import type {
   ExecutionCancelReason,
   ExecutionTerminalFact,
@@ -14,6 +15,7 @@ export interface NewSessionExecution {
   readonly executionId: string;
   readonly sessionId: string;
   readonly turnId: string;
+  readonly originModelReference?: CanonicalModelIdentity;
   readonly subagentDepth: number;
   readonly unitId: string;
   readonly call: Omit<AdmittedToolCall, 'execute'>;
@@ -46,6 +48,7 @@ export class SessionExecution {
   readonly executionId: string;
   readonly sessionId: string;
   readonly turnId: string;
+  readonly originModelReference?: CanonicalModelIdentity;
   readonly subagentDepth: number;
   readonly unitId: string;
   readonly call: Omit<AdmittedToolCall, 'execute'>;
@@ -80,6 +83,7 @@ export class SessionExecution {
     this.executionId = init.executionId;
     this.sessionId = init.sessionId;
     this.turnId = init.turnId;
+    this.originModelReference = init.originModelReference;
     this.subagentDepth = init.subagentDepth;
     this.unitId = init.unitId;
     this.call = init.call;
@@ -271,6 +275,11 @@ export class SessionExecutions {
     this.completionHandoff(entry.sessionId, completion);
     this.markHandedOff(entry.executionId);
     return true;
+  }
+
+  getContinuationModelReference(sessionId: string, executionId: string): CanonicalModelIdentity | undefined {
+    const entry = this.executions.get(executionId);
+    return entry?.handedOff && entry.isAddressableBy(sessionId) ? entry.originModelReference : undefined;
   }
 
   suppressCompletion(sessionId: string, executionId: string): void {
