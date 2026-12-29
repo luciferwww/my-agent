@@ -159,6 +159,7 @@ describe('running History observation timing', () => {
         abortTurn: () => ({ aborted: false, dropped: 0 }),
       },
       approvals: { getPending: () => [] },
+      backgroundTools: { list: () => [], onChanged: () => () => undefined, abort: async () => false },
       chatSessions: {
         createSession: async () => { throw new Error('Not used by observation tests'); },
         listSessions: async () => [],

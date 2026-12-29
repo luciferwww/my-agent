@@ -354,7 +354,7 @@
       .conversation-column {
         --chat-gutter: max(36px, calc((100% - 860px) / 2));
         --composer-gutter: calc(var(--chat-gutter) - 10px);
-        display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0;
+        display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0;
       }
       .chat-header {
         padding: 14px 22px; border-bottom: 1px solid var(--border); display: flex; align-items: center;

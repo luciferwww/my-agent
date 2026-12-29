@@ -81,6 +81,7 @@ function host(): ChannelRuntimeHost {
     capabilities: {
       settings: { execute: async () => { throw new Error('Unexpected Settings action.'); } },
       approvals: { getPending: () => [] },
+      backgroundTools: { list: () => [], onChanged: () => () => undefined, abort: async () => false },
       modelCatalog: {
         getSnapshot: async () => ({
           generation: 1,

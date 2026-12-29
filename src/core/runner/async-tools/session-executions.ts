@@ -190,6 +190,16 @@ export class SessionExecution {
     return !this._terminalCandidate && !this._promiseSettled && !this._cancellationReason;
   }
 
+  backgroundCommand(): string | undefined {
+    const { toolName, input } = this.call;
+    if (toolName === 'exec' && typeof input.command === 'string' && this.subagentDepth === 0
+      && this._yielded && this._location === 'turn'
+      && this.isAddressableBy(this.sessionId) && this.isNonterminalForControl()) {
+      return input.command;
+    }
+    return undefined;
+  }
+
   markRetired(): void {
     this._retired = true;
     this._snapshotCopy = undefined;
@@ -217,6 +227,7 @@ export class SessionExecutions {
   private readonly executions = new Map<string, SessionExecution>();
   private readonly convergenceWaiters = new Set<() => void>();
   private readonly suppressed = new Map<string, Set<string>>();
+  private readonly backgroundToolListeners = new Set<(sessionId: string) => void>();
   private completionHandoff?: (sessionId: string, completion: HostTaskCompletion) => void;
   private outputPresentation?: (event: ToolOutputPresentationEvent) => void;
 
@@ -251,6 +262,37 @@ export class SessionExecutions {
 
   get(executionId: string): SessionExecution | undefined {
     return this.executions.get(executionId);
+  }
+
+  listBackgroundTools(sessionId: string) {
+    return [...this.executions.values()].flatMap(entry => {
+      if (entry.sessionId !== sessionId) return [];
+      const command = entry.backgroundCommand();
+      if (command === undefined) return [];
+      return [{
+        executionId: entry.executionId,
+        command,
+        status: entry.cancellationReason ? 'stopping' as const : 'running' as const,
+      }];
+    });
+  }
+
+  onBackgroundToolsChanged(handler: (sessionId: string) => void): () => void {
+    this.backgroundToolListeners.add(handler);
+    return () => this.backgroundToolListeners.delete(handler);
+  }
+
+  notifyBackgroundToolsChanged(sessionId: string): void {
+    for (const listener of this.backgroundToolListeners) listener(sessionId);
+  }
+
+  async abortTool(executionId: string): Promise<boolean> {
+    const entry = this.executions.get(executionId);
+    if (!entry) return false;
+    if (!entry.isNonterminalForControl()) return true;
+    if (!entry.isAddressableBy(entry.sessionId)) return false;
+    if (entry.canRequestCancellation()) await entry.cancel('channel_abort');
+    return true;
   }
 
   isBusy(sessionId: string): boolean {
@@ -307,7 +349,9 @@ export class SessionExecutions {
   retire(executionId: string): void {
     const entry = this.executions.get(executionId);
     if (!entry) return;
+    const wasListed = entry.backgroundCommand() !== undefined;
     entry.markRetired();
+    if (wasListed) this.notifyBackgroundToolsChanged(entry.sessionId);
     this.finishIfConverged(entry);
   }
 

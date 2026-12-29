@@ -7,6 +7,7 @@ import type {
   SubagentScope,
 } from './history';
 import type { LlmCallBoundary } from './conversation';
+import type { BackgroundToolRow } from './background-tools';
 
 export type PermissionMode = 'manual' | 'smart' | 'allow_all';
 
@@ -38,6 +39,8 @@ export interface SessionUiState {
   pendingPermissionRequestId: string | null;
   attachments: unknown[];
   attachError: string;
+  backgroundTools: BackgroundToolRow[];
+  backgroundToolError: string;
 }
 
 export type SessionUiStateMap = Record<string, SessionUiState>;
@@ -73,6 +76,8 @@ export function createSessionUiState(
     pendingPermissionRequestId: null,
     attachments: [],
     attachError: '',
+    backgroundTools: [],
+    backgroundToolError: '',
   };
 }
 

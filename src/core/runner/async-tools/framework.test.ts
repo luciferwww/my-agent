@@ -558,6 +558,55 @@ describe('DefaultAsyncToolExecutionFramework', () => {
     });
   });
 
+  it('lists silent yielded execs, stops one by ID, and removes it before a failed terminal append', async () => {
+    vi.useFakeTimers();
+    const registry = new SessionExecutions();
+    const subject = framework(registry);
+    const first = deferred<ToolExecutionOutput>();
+    const second = deferred<ToolExecutionOutput>();
+    const firstAbort = vi.fn();
+    const secondAbort = vi.fn();
+    const turn = new AbortController();
+    const snapshots: ReturnType<SessionExecutions['listBackgroundTools']>[] = [];
+    registry.onBackgroundToolsChanged(sessionId => snapshots.push(registry.listBackgroundTools(sessionId)));
+    async function submit(command: string, pending: typeof first, onAbort: () => void) {
+      return subject.submit({
+        ...call(command, async (_input, execution) => {
+          execution.signal.addEventListener('abort', onAbort, { once: true });
+          return pending.promise;
+        }),
+        toolName: 'exec', input: { command, env: { OMIT: 'value' } }, yieldAfterMs: 0,
+      }, context(turn.signal));
+    }
+    const { executionId: firstId } = await submit('first', first, firstAbort);
+    const { executionId: secondId } = await submit('second', second, secondAbort);
+    await vi.advanceTimersByTimeAsync(1);
+    const running = (executionId: string, command: string) => ({ executionId, command, status: 'running' });
+    expect(snapshots).toEqual([[running(firstId, 'first')], [running(firstId, 'first'), running(secondId, 'second')]]);
+    expect(registry.listBackgroundTools('other')).toEqual([]);
+
+    await expect(registry.abortTool(firstId)).resolves.toBe(true);
+    await expect(registry.abortTool(firstId)).resolves.toBe(true);
+    expect(firstAbort).toHaveBeenCalledTimes(1);
+    expect(secondAbort).not.toHaveBeenCalled();
+    expect(turn.signal.aborted).toBe(false);
+    expect(snapshots).toHaveLength(3);
+    expect(snapshots.at(-1)).toEqual([{ ...running(firstId, 'first'), status: 'stopping' }, running(secondId, 'second')]);
+
+    const append = deferred<never>();
+    const persist = vi.spyOn(sessionManager, 'appendToolExecutionTerminal').mockReturnValueOnce(append.promise);
+    first.reject(new Error('cancelled'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(snapshots.at(-1)).toEqual([running(secondId, 'second')]);
+    await expect(registry.abortTool(firstId)).resolves.toBe(true);
+    append.reject(new Error('terminal storage unavailable'));
+    second.resolve({ outcome: 'success', content: 'done' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(snapshots).toHaveLength(5);
+    expect(snapshots.at(-1)).toEqual([]);
+  });
+
   it.each([
     { event: 'natural exit', status: 'success' },
     { event: 'Host deadline', status: 'aborted' },

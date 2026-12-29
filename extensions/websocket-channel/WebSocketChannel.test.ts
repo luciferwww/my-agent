@@ -2665,6 +2665,92 @@ describe('WebSocketChannel', () => {
 
   // ── Abort (core-abort-spec.md §13) ─────────────────────
 
+  it('sends background Tool snapshots only to exact subscribers, including after reconnect', async () => {
+    const sessionId = '123e4567-e89b-42d3-a456-426614174000';
+    const otherId = '123e4567-e89b-42d3-a456-426614174001';
+    const row = { executionId: 'silent', command: 'test', status: 'running' as const };
+    let tools = [row];
+    const list = vi.fn((id: string) => id === sessionId ? tools : []);
+    let notify: (sessionId: string) => void = () => { throw new Error('No list listener.'); };
+    const transport = channel = createChannel({ port: 0 });
+    transport.onMessage(async () => undefined);
+    transport.bindRuntimeCapabilities({
+      ...capabilities(undefined, undefined, sessionCapabilities({
+        resolveSession: async id => ({ kind: 'chat', sessionId: id, entry: { sessionId: id, createdAt: 1, updatedAt: 1 } }),
+      })),
+      backgroundTools: {
+        list,
+        onChanged(handler) { notify = handler; return () => undefined; },
+        abort: async () => false,
+      },
+    });
+    await transport.start();
+
+    async function open(id: string) {
+      const socket = await connectClient(transport);
+      clients.push(socket);
+      const messages: Record<string, unknown>[] = [];
+      socket.on('message', raw => messages.push(JSON.parse(raw.toString())));
+      socket.send(JSON.stringify({ type: 'hello', clientId: id }));
+      await expectMessage(socket, { type: 'hello_ack', clientId: id });
+      return { socket, messages };
+    }
+    async function subscribeTo(connection: Awaited<ReturnType<typeof open>>, id: string) {
+      connection.socket.send(JSON.stringify({ type: 'subscribe_session', sessionId: id, requestId: id }));
+      await vi.waitFor(() => expect(connection.messages.at(-1)).toEqual({
+        type: 'background_tools', sessionId: id, tools: id === sessionId ? tools : [],
+      }));
+      expect(connection.messages.at(-2)?.type).toBe('session_subscribed');
+    }
+
+    notify(sessionId);
+    expect(list).not.toHaveBeenCalled();
+    const first = await open('subscriber');
+    await subscribeTo(first, sessionId);
+    const other = await open('other');
+    await subscribeTo(other, otherId);
+    const reconnect = await open('subscriber');
+    notify(sessionId);
+    expect(list.mock.calls.filter(([id]) => id === sessionId)).toHaveLength(1);
+    await subscribeTo(reconnect, sessionId);
+    tools = [];
+    notify(sessionId);
+    await vi.waitFor(() => expect(reconnect.messages.at(-1)).toEqual({
+      type: 'background_tools', sessionId, tools: [],
+    }));
+    other.socket.send(JSON.stringify({ type: 'get_model_catalog', requestId: 'barrier' }));
+    await vi.waitFor(() => expect(other.messages.at(-1)?.type).toBe('model_catalog'));
+    expect(other.messages.filter(message => message.type === 'background_tools')).toEqual([
+      { type: 'background_tools', sessionId: otherId, tools: [] },
+    ]);
+  });
+
+  it('dispatches abort_tool by ID without a subscription and isolates Stop errors', async () => {
+    const abort = vi.fn(async (executionId: string) => executionId === 'running');
+    const abortTurn = vi.fn(() => ({ aborted: false, dropped: 0 }));
+    channel = createChannel({ port: 0 });
+    channel.onMessage(async () => undefined);
+    const base = capabilities(undefined, { querySessionsNeedingAbort: () => [], abortTurn });
+    channel.bindRuntimeCapabilities({ ...base, backgroundTools: { ...base.backgroundTools, abort } });
+    await channel.start();
+    const requester = await connectClient(channel);
+    clients.push(requester);
+    requester.send(JSON.stringify({ type: 'abort_tool', executionId: 'running' }));
+    await expect(nextMessage(requester)).resolves.toMatchObject({
+      type: 'channel_error', code: 'SERVER_NOT_READY', executionId: 'running',
+    });
+    expect(abort).not.toHaveBeenCalled();
+    requester.send(JSON.stringify({ type: 'hello', clientId: 'requester' }));
+    await expectMessage(requester, { type: 'hello_ack', clientId: 'requester' });
+    requester.send(JSON.stringify({ type: 'abort_tool', executionId: 'running' }));
+    requester.send(JSON.stringify({ type: 'abort_tool', executionId: 'missing' }));
+    await expect(nextMessage(requester)).resolves.toMatchObject({
+      type: 'channel_error', code: 'TOOL_EXECUTION_UNAVAILABLE', executionId: 'missing',
+    });
+    expect(abort.mock.calls).toEqual([['running'], ['missing']]);
+    expect(abortTurn).not.toHaveBeenCalled();
+  });
+
   describe('abort_turn', () => {
     it('inbound abort_turn → capabilities.abort.abortTurn called with sessionId', async () => {
       const abortTurn = vi.fn(() => ({ aborted: true, dropped: 0 }));
@@ -2791,6 +2877,7 @@ function capabilities(
     abort,
     chatSessions,
     sessionObservation: { resolveSession, getHistory },
+    backgroundTools: { list: () => [], onChanged: () => () => undefined, abort: async () => false },
     approvals: { getPending: () => [] },
   };
 }

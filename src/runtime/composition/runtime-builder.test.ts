@@ -342,7 +342,7 @@ describe('Runtime Builder', () => {
     pin?.release();
   });
 
-  it('normalizes internal Session errors at the Channel capability boundary', async () => {
+  it('normalizes Session errors and isolates listener failures at the Channel capability boundary', async () => {
     let capabilities: ChannelRuntimeCapabilities | undefined;
     const channel: Channel = {
       interaction: {
@@ -400,6 +400,17 @@ describe('Runtime Builder', () => {
       code: 'SESSION_ARCHIVED',
       message: 'Session is archived.',
     }));
+
+    const backgroundTools = capabilities?.backgroundTools;
+    const registry = harness.getInput()?.resources.sessionExecutions;
+    if (!backgroundTools || !registry) throw new Error('Background Tool capability is not bound.');
+    const unsubscribeFailing = backgroundTools.onChanged(() => { throw new Error('Channel unavailable'); });
+    const healthy = vi.fn();
+    const unsubscribeHealthy = backgroundTools.onChanged(healthy);
+    expect(() => registry.notifyBackgroundToolsChanged('session')).not.toThrow();
+    expect(healthy).toHaveBeenCalledExactlyOnceWith('session');
+    unsubscribeFailing();
+    unsubscribeHealthy();
 
     await handle.close();
   });

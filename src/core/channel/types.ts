@@ -240,12 +240,23 @@ export interface SessionObservationCapability {
   getHistory(query: SessionHistoryQuery): Promise<SessionHistoryPage>;
 }
 
+export interface BackgroundToolView {
+  readonly executionId: string;
+  readonly command: string;
+  readonly status: 'running' | 'stopping';
+}
+
 export interface ChannelRuntimeCapabilities {
   readonly settings: SettingsCapability;
   readonly modelCatalog: ModelCatalogQuery;
   readonly abort: TurnAbortCapability;
   readonly chatSessions: ChatSessionCapability;
   readonly sessionObservation: SessionObservationCapability;
+  readonly backgroundTools: {
+    list(sessionId: string): readonly BackgroundToolView[];
+    onChanged(handler: (sessionId: string) => void): () => void;
+    abort(executionId: string): Promise<boolean>;
+  };
   readonly approvals: {
     getPending(sessionId?: string): readonly ApprovalRequestView[];
   };

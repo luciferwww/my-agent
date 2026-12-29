@@ -250,6 +250,9 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         content: `Tool "${entry.call.toolName}" did not settle within the cancellation grace period; termination and side effects are unknown.`,
       }, true);
     }, TOOL_CANCELLATION_GRACE_MS);
+    if (entry.backgroundCommand() !== undefined) {
+      this.sessionExecutions.notifyBackgroundToolsChanged(entry.sessionId);
+    }
   }
 
   waitForNextEvent(signal: AbortSignal): Promise<TurnExecutionEvent> {
@@ -367,6 +370,9 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
       binding.executionContext = undefined;
     }
     this.emitEvent({ type: 'execution_yielded', executionId: entry.executionId });
+    if (entry.backgroundCommand() !== undefined) {
+      this.sessionExecutions.notifyBackgroundToolsChanged(entry.sessionId);
+    }
   }
 
   private reportOutput(
@@ -413,7 +419,9 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     fact: ExecutionTerminalFact,
     modelImage?: ToolModelImage,
   ): Promise<void> {
+    const wasListed = entry.backgroundCommand() !== undefined;
     entry.markSettled();
+    if (wasListed) this.sessionExecutions.notifyBackgroundToolsChanged(entry.sessionId);
     const deliverImage = !entry.controller.signal.aborted ? modelImage : undefined;
     if (!entry.controller.signal.aborted) entry.controller.abort('execution_finished');
     if (entry.location === 'detached') {
@@ -458,7 +466,9 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     quarantine: boolean,
     modelImage?: ToolModelImage,
   ): Promise<void> {
+    const wasListed = entry.backgroundCommand() !== undefined;
     if (!entry.beginTerminal(fact)) return;
+    if (wasListed) this.sessionExecutions.notifyBackgroundToolsChanged(entry.sessionId);
     const preview = this.previews.get(entry.executionId);
     if (preview) {
       clearTimeout(preview.timer);

@@ -21,6 +21,7 @@ import {
   interruptHistoryRequest,
 } from './client/history';
 import { applyExecutionHistoryPage, buildExecutionPresentation } from './client/execution';
+import { applyBackgroundToolDelta, replaceBackgroundTools } from './client/background-tools';
 import { parseServerMessage } from './client/protocol';
 import { configuredWebSocketUrl, SocketClient } from './client/socket';
 import { SettingsRequests } from './client/settings';
@@ -33,6 +34,7 @@ import {
   selectAppearance as persistAppearance,
 } from './client/theme';
 import ComposerPanel from './components/ComposerPanel.vue';
+import BackgroundToolsPanel from './components/BackgroundToolsPanel.vue';
 import ModelReasoningPicker from './components/ModelReasoningPicker.vue';
 import ApprovalPanel from './components/ApprovalPanel.vue';
 import ConversationPanel from './components/ConversationPanel.vue';
@@ -60,6 +62,7 @@ function createClientId() {
       export default defineComponent({
         components: {
           ComposerPanel,
+          BackgroundToolsPanel,
           ModelReasoningPicker,
           ApprovalPanel,
           ConversationPanel,
@@ -382,6 +385,8 @@ function createClientId() {
               state.activeTurnId = null;
               state.llmCall = null;
               clearToolOutputPreviews(state);
+              state.backgroundTools = [];
+              state.backgroundToolError = '';
               interruptHistoryRequest(state);
             }
           },
@@ -468,6 +473,11 @@ function createClientId() {
             }
           },
           activateFocusedSession(sessionId) {
+            const previous = this.sessionStates[this.form.sessionId];
+            if (previous) {
+              previous.backgroundTools = [];
+              previous.backgroundToolError = '';
+            }
             this.form.sessionId = sessionId;
             this.focusedSessionSubscribed = false;
             this.ensureSessionState(sessionId);
@@ -964,6 +974,18 @@ function createClientId() {
               this.pushEvent('error', `Failed to send abort_turn: ${err?.message ?? err}`);
             }
           },
+          abortTool(executionId) {
+            const state = this.activeSessionState;
+            if (!this.isConnected || !this.focusedSessionSubscribed
+              || !state.backgroundTools.some(row => row.executionId === executionId && row.status === 'running')) return;
+            state.backgroundToolError = '';
+            try {
+              this.sendJson({ type: 'abort_tool', executionId });
+            } catch (error) {
+              state.backgroundToolError = `Could not request Stop: ${error.message ?? error}`;
+              this.pushEvent('abort_tool_error', state.backgroundToolError);
+            }
+          },
           resolveApproval(id, decision) {
             const request = this.pendingApprovals.get(id);
             if (!this.isConnected || !request || request.sessionId !== this.form.sessionId) return;
@@ -1062,6 +1084,18 @@ function createClientId() {
                 }
                 this.pendingSessionSubscription = null;
                 this.activateFocusedSession(pending.targetSessionId);
+                return;
+              }
+              case 'background_tools': {
+                if (!this.focusedSessionSubscribed || message.sessionId !== this.form.sessionId) return;
+                const state = this.activeSessionState;
+                const rows = replaceBackgroundTools(state.backgroundTools, message.tools);
+                if (!rows) {
+                  this.pushEvent('client_protocol_error', 'Invalid background Tool snapshot');
+                  return;
+                }
+                state.backgroundTools = rows;
+                if (rows.length === 0) state.backgroundToolError = '';
                 return;
               }
               case 'session_subscription_error': {
@@ -1260,6 +1294,14 @@ function createClientId() {
                 return;
               }
               case 'channel_error':
+                if (typeof message.executionId === 'string') {
+                  const detail = `${message.code}: ${message.message}`;
+                  if (this.activeSessionState.backgroundTools.some(row => row.executionId === message.executionId)) {
+                    this.activeSessionState.backgroundToolError = detail;
+                  }
+                  this.pushEvent('abort_tool_error', detail);
+                  return;
+                }
                 if (typeof message.requestId === 'string'
                   && message.requestId.startsWith(DRAFT_PERMISSION_REQUEST_PREFIX)) {
                   const state = this.sessionStates[''];
@@ -1309,6 +1351,11 @@ function createClientId() {
             }
             const state = toolOutput ? this.sessionStates[sessionId] : this.ensureSessionState(sessionId);
             if (!state) return;
+            if (event.type === 'tool_output_delta' && this.focusedSessionSubscribed
+              && sessionId === this.form.sessionId
+              && !applyBackgroundToolDelta(state.backgroundTools, event)) {
+              this.pushEvent('client_protocol_error', 'Background Tool output requires text and a positive sequence');
+            }
             const effects = applyAgentEvent(state, event, {
               clientId: this.form.clientId,
               nextId: () => this.nextId++,
@@ -1518,6 +1565,14 @@ function createClientId() {
       @open-sidebar="openMobileSidebar"
       @load-earlier-history="loadEarlierHistory"
       @retry-history="retryHistory"
+    />
+
+    <BackgroundToolsPanel
+      v-if="activeSessionState.backgroundTools.length"
+      :key="form.sessionId"
+      :tools="activeSessionState.backgroundTools"
+      :error="activeSessionState.backgroundToolError"
+      @stop="abortTool"
     />
 
     <ComposerPanel

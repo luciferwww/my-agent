@@ -6,6 +6,12 @@ const outputDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 type ToolOutputOutcome = 'success' | 'failed' | 'aborted' | 'outcome_unknown';
 
+export interface ToolOutputPreview {
+  readonly seq: number;
+  readonly text: string;
+  readonly incomplete: boolean;
+}
+
 export interface ToolCallGroup {
   id: string | number;
   readonly round: number;
@@ -27,7 +33,7 @@ export interface ConversationSegment {
   expanded?: boolean;
   resultExpanded?: boolean;
   resultContent?: string;
-  outputPreview?: { readonly seq: number; readonly text: string; readonly incomplete: boolean };
+  outputPreview?: ToolOutputPreview;
   outputTerminal?: { readonly outcome: ToolOutputOutcome; readonly reason?: string };
   input?: unknown;
   name?: string;
@@ -367,7 +373,9 @@ export function applyAgentEvent(
           protocolError('Tool output delta requires text and a positive sequence');
           break;
         }
-        updateOutputPreview(toolCall, event.seq, event.text, event.truncated === true);
+        toolCall.outputPreview = accumulateOutputPreview(
+          toolCall.outputPreview, event.seq, event.text, event.truncated === true,
+        );
         break;
       }
       const { outcome, content, reason } = event;
@@ -877,22 +885,25 @@ function findLoadedExecution(
   return undefined;
 }
 
-function updateOutputPreview(
-  toolCall: ConversationSegment,
+export function accumulateOutputPreview(
+  previous: ToolOutputPreview | undefined,
   seq: number,
   text: string,
   truncated: boolean,
-): void {
-  const previous = toolCall.outputPreview;
+  maxLines?: number,
+): ToolOutputPreview | undefined {
   const lastSeq = previous?.seq ?? 0;
-  if (seq <= lastSeq) return;
+  if (seq <= lastSeq) return previous;
   const gap = seq !== lastSeq + 1 || truncated;
   const bytes = outputEncoder.encode((gap ? '' : previous?.text ?? '') + text);
   let start = Math.max(0, bytes.length - LIVE_TOOL_OUTPUT_BYTES);
   while ((bytes[start] & 0xc0) === 0x80) start++;
-  toolCall.outputPreview = {
+  const suffix = outputDecoder.decode(bytes.subarray(start));
+  // A final delimiter belongs to the last line; keep it for the next batch.
+  const retainedLines = maxLines === undefined ? undefined : maxLines + Number(suffix.endsWith('\n'));
+  return {
     seq,
-    text: outputDecoder.decode(bytes.subarray(start)),
+    text: retainedLines === undefined ? suffix : suffix.split('\n').slice(-retainedLines).join('\n'),
     incomplete: gap || start > 0 || previous?.incomplete === true,
   };
 }

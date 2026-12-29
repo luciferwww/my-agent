@@ -13,12 +13,13 @@ retaining a Change record.
 
 ## Active
 
-- [Background Tools Panel](active/background-tools-panel/specification.md) — Draft for review. Session-subscribed list of yielded `exec` executions, single-execution Stop, and a bounded live preview in the WebSocket composer. Implementation is not approved.
 - [Tool Output Streaming](active/tool-output-streaming/plan.md) — [Design](active/tool-output-streaming/specification.md) accepted on 2026-12-29 and implemented locally. Bounded live `exec` output in the original WebSocket Tool Card, with or without Yield; the persisted terminal result replaces the preview independently of continuation. Focused checks passed; broader validation and closeout remain pending.
 - [Remove Model-Call Limit](active/remove-model-call-limit/plan.md) — Proposed independent companion Small Change: [ADR-041](../decisions/adr-041-remove-model-call-count-limit.md), [Plan](active/remove-model-call-limit/plan.md) and [Specification](active/remove-model-call-limit/specification.md) remove `agents.maxLlmCallsPerTurn`, Runner quota/reserve behavior and produced `max_llm_calls` outcomes while explicitly rejecting old config and retaining historical read tolerance; not approved for implementation.
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Approved for Delivery: unified Light/Dark appearance with System / Light / Dark selection, retiring Classic/Botanical while retaining user-message bubbles; includes Chinese-friendly typography and a [static visual prototype](active/classic-theme-refresh/mockup.html). Implementation and validation are in progress.
 
 ## Archived
+
+- [Background Tools Panel](archive/background-tools-panel/specification.md) — **Archived on 2026-12-29** with owner approval. BTP-1 delivers exact-Session snapshots of live yielded `exec` executions, single-execution Stop, and a bounded live preview above the WebSocket composer. See the [stable Channel contract](../specifications/channel.md#websocket-background-tools) and [validation record](archive/background-tools-panel/specification.md#validation-and-closeout), including the accepted Windows `D:\` environment exception.
 
 - [Tool Yield and Cancellation](archive/tool-yield-and-cancellation/plan.md) — **Archived on 2026-12-29** with owner approval. Delivers Session-owned Yield for eligible Root Tools, targeted cancellation and snapshots through `tool_ctl`, and cross-Turn result delivery through the Session FIFO. `exec` replaces the Model-facing `process` path. Idle Host continuation resolves the originating model reference without retaining an old Provider or user authority. See [ADR-040](../decisions/adr-040-tool-yield-and-cancellation.md) and the [validation record in the Plan](archive/tool-yield-and-cancellation/plan.md#7-gates-and-validation), including the accepted Windows `D:\` environment exception.
 

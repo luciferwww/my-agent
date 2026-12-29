@@ -176,6 +176,81 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('Background tools panel', () => {
+  it('keeps a bounded live preview without a Tool Card and clears it with the subscription', async () => {
+    await prepareApprovalSession();
+    const row = { executionId: 'silent', command: 'test', status: 'running' };
+    const snapshot = (tools: object[], sessionId = 'root') => receive({ type: 'background_tools', sessionId, tools });
+    const delta = (seq: number, text: string, sessionId = 'root') => receive({
+      type: 'tool_output_delta', sessionId, executionId: 'silent', turnId: 'unloaded', callId: 'tool', seq, text,
+    });
+    const panel = () => host.querySelector<HTMLDetailsElement>('.background-tools');
+    const preview = () => panel()?.querySelector('pre')?.textContent;
+    snapshot([row], 'other');
+    await nextTick();
+    expect(panel()).toBeNull();
+    snapshot([row]);
+    delta(1, '1\n2\n3\n4\n5\n6\n');
+    delta(1, 'duplicate');
+    delta(2, 'wrong source', 'other');
+    await nextTick();
+    expect(panel()?.open).toBe(false);
+    expect(panel()?.querySelector('summary')?.textContent).toContain('Background tools · 1');
+    expect(preview()).toBe('2\n3\n4\n5\n6\n');
+    snapshot([{ ...row, status: 'stopping' }]);
+    await nextTick();
+    expect(button('.background-tools button', 'Stop test').disabled).toBe(true);
+    expect(preview()).toBe('2\n3\n4\n5\n6\n');
+    delta(3, '汉'.repeat(12_000));
+    await nextTick();
+    expect(preview()).toBe('汉'.repeat(Math.floor(32 * 1024 / 3)));
+    snapshot([]);
+    await nextTick();
+    expect(panel()).toBeNull();
+    snapshot([row]);
+    await nextTick();
+    expect(preview()).toBeUndefined();
+    await selectSession('Other Session');
+    expect(panel()).toBeNull();
+    await selectSession('Root Session');
+    expect(panel()).toBeNull();
+    snapshot([row]);
+    socket.callbacks!.onClose('disconnected');
+    await nextTick();
+    expect(panel()).toBeNull();
+  });
+
+  it('sends only the execution ID and does not clear an unrelated pending send on Stop error', async () => {
+    await prepareApprovalSession();
+    receive({
+      type: 'background_tools', sessionId: 'root',
+      tools: [{ executionId: 'background', command: 'test', status: 'running' }],
+    });
+    const input = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    const send = host.querySelector<HTMLButtonElement>('.composer .primary')!;
+    const draft = async (text: string) => {
+      input.value = text;
+      input.dispatchEvent(new Event('input'));
+      await nextTick();
+    };
+    await draft('first');
+    expect(send.disabled).toBe(false);
+    send.click();
+    await draft('second');
+    expect(send.disabled).toBe(true);
+    button('.background-tools button', 'Stop test').click();
+    expect(socket.send.mock.calls.at(-1)?.[0]).toEqual({ type: 'abort_tool', executionId: 'background' });
+    receive({
+      type: 'channel_error', code: 'TOOL_EXECUTION_UNAVAILABLE', message: 'Tool execution is unavailable.',
+      executionId: 'background',
+    });
+    await nextTick();
+    expect(send.disabled).toBe(true);
+    expect(button('.background-tools button', 'Stop test').disabled).toBe(false);
+    expect(host.querySelector('.background-tools [role="alert"]')?.textContent).toContain('Tool execution is unavailable.');
+  });
+});
+
 describe('display-time model catalogs', () => {
   it('can reopen an empty picker and queries at exactly 60 seconds, coalescing pending reads', async () => {
     vi.setSystemTime(59_999);

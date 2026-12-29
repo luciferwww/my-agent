@@ -16,6 +16,7 @@ export type ExecutionCancelReason =
   | 'total_timeout'
   | 'root_abort'
   | 'tool_ctl'
+  | 'channel_abort'
   | 'generation_retirement'
   | 'shutdown';
 

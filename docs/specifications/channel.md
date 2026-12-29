@@ -501,7 +501,7 @@ bounded, coalesced diagnostics, not individual entries in the shutdown
 fanout failure ledger. A binding that repeatedly rejects sends must not
 accumulate per-batch failure state or affect sibling delivery.
 
-The bundled client updates only the Result text of an already-loaded card
+In the conversation, the bundled client updates only the Result text of an already-loaded card
 matched by source `sessionId + executionId`, and only while that execution is
 running and no terminal result is known. Yield does not stop a running
 execution. A preview does not change card status or disclosure state, bind
@@ -513,7 +513,7 @@ preview incomplete.
 Trimming preserves valid Unicode boundaries. The terminal result replaces the
 preview, so a final skipped batch needs no separate notification.
 Disconnect clears preview text, sequence and incomplete state without
-clearing a known terminal result. Preview state is local to the loaded card.
+clearing a known terminal result. Conversation preview state is local to the loaded card.
 It need not survive a History rebuild; do not add a cross-History cache or
 replay path.
 
@@ -529,6 +529,26 @@ outcome and reason survive the ordinary result's coarser status. In particular,
 terminal result, later deltas cannot replace it, even if a History update
 still describes the execution as running. Do not add a separate terminal cache
 or change the existing History wire contract or history-only projection.
+
+## WebSocket Background Tools
+
+After `session_subscribed` or auto-subscription via `session_created`, the
+WebSocket Channel sends `{ type: "background_tools", sessionId, tools }` to
+that connection. The same full snapshot, including an empty list, is sent to
+current subscribers of the exact Session when the list changes. Rows contain
+`executionId`, display `command`, and `status` (`running` or `stopping`) for
+live, yielded `exec` executions, including silent ones. They leave the list
+without waiting for terminal persistence. The bundled client clears the list
+on unsubscribe or disconnect and keeps at most five lines of received live
+preview for each listed row, within the existing 32 KiB UTF-8 preview bound.
+The final result remains on the original Tool Card.
+
+An initialized connection may send `{ type: "abort_tool", executionId }`
+without a Session subscription. This requests cancellation of one execution,
+not an active Turn or queued work. There is no success acknowledgement;
+subscribers observe status changes in the list. An unavailable execution or
+failed cancellation dispatch returns a `channel_error` with the attempted
+`executionId` only to the requester.
 
 ## Bundled WebSocket tool readability
 

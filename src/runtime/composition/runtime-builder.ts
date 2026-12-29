@@ -275,6 +275,23 @@ export async function buildRuntimeHandle(
           return kernel?.abortTurn(sessionId) ?? { aborted: false, dropped: 0 };
         },
       }),
+      backgroundTools: Object.freeze({
+        list(sessionId: string) {
+          return bootstrap.resources.sessionExecutions.listBackgroundTools(sessionId);
+        },
+        onChanged(handler: (sessionId: string) => void) {
+          return bootstrap.resources.sessionExecutions.onBackgroundToolsChanged(sessionId => {
+            try {
+              handler(sessionId);
+            } catch (error) {
+              log.warn('Background Tool list listener failed', { sessionId, error: messageOf(error) });
+            }
+          });
+        },
+        abort(executionId: string) {
+          return bootstrap.resources.sessionExecutions.abortTool(executionId);
+        },
+      }),
       approvals: Object.freeze({
         getPending(sessionId?: string) {
           if (!kernel) throw new Error('Runtime Approval capability is not ready.');

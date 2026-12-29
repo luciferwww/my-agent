@@ -59,6 +59,8 @@ type ChannelErrorCode =
   | 'INVALID_MESSAGE'
   | 'UNSUPPORTED_MESSAGE'
   | 'SERVER_NOT_READY'
+  | 'TOOL_EXECUTION_UNAVAILABLE'
+  | 'TOOL_ABORT_FAILED'
   | ChannelOperationErrorCode;
 
 type ClientMessage =
@@ -85,6 +87,7 @@ type ClientMessage =
       type: 'abort_turn';
       sessionId: string;
     }
+  | { type: 'abort_tool'; executionId: string }
   | {
       type: 'settings_action';
       requestId: string;
@@ -163,7 +166,7 @@ type OutboundMessage =
   | { type: 'hello_ack'; clientId: string }
   | ApprovalRequestedEvent
   | ApprovalClosedEvent
-  | { type: 'channel_error'; code: ChannelErrorCode; message: string; requestId?: string }
+  | { type: 'channel_error'; code: ChannelErrorCode; message: string; requestId?: string; executionId?: string }
   | Record<string, unknown>;
 
 const MAX_PREVIEW_BACKLOG_BYTES = 256 * 1024;
@@ -231,6 +234,7 @@ export class WebSocketChannel implements Channel {
    */
   private runtimeCapabilities?: ChannelRuntimeCapabilities;
   private unsubscribePermissionModeChanged?: () => void;
+  private unsubscribeBackgroundToolsChanged?: () => void;
 
   private started = false;
   private stopRequested = false;
@@ -463,6 +467,12 @@ export class WebSocketChannel implements Channel {
       this.runtimeCapabilities?.chatSessions.onPermissionModeChanged((permission) => {
         this.broadcastPermissionMode(permission);
       });
+    this.unsubscribeBackgroundToolsChanged =
+      this.runtimeCapabilities?.backgroundTools.onChanged(sessionId => {
+        const audience = this.sessions.get(sessionId);
+        if (!audience?.size) return;
+        this.sendBackgroundTools(sessionId, [...audience].map(clientId => this.clients.get(clientId)));
+      });
     this.logger.info('websocket channel started', {
       channelId: this.id,
       host: this.host,
@@ -485,6 +495,8 @@ export class WebSocketChannel implements Channel {
     for (const [abort] of imagePreviewReads) abort.abort();
     this.unsubscribePermissionModeChanged?.();
     this.unsubscribePermissionModeChanged = undefined;
+    this.unsubscribeBackgroundToolsChanged?.();
+    this.unsubscribeBackgroundToolsChanged = undefined;
     if (!this.server || !this.httpServer) {
       this.settleCompletion({ outcome: 'closed', reason: 'stopped' });
       return;
@@ -614,6 +626,9 @@ export class WebSocketChannel implements Channel {
         case 'abort_turn':
           this.handleAbortTurn(socket, message);
           return;
+        case 'abort_tool':
+          await this.handleAbortTool(socket, message.executionId);
+          return;
         case 'get_model_catalog':
           await this.handleGetModelCatalog(socket, message);
           return;
@@ -728,6 +743,9 @@ export class WebSocketChannel implements Channel {
           type,
           sessionId: readNonEmptyString(parsed.sessionId, 'sessionId'),
         };
+      case 'abort_tool':
+        assertOnlyKeys(parsed, ['type', 'executionId'], type);
+        return { type, executionId: readNonEmptyString(parsed.executionId, 'executionId') };
       case 'get_model_catalog':
         return {
           type,
@@ -922,6 +940,27 @@ export class WebSocketChannel implements Channel {
     this.logger.debug('Runtime capabilities bound', { channelId: this.id });
   }
 
+  private async handleAbortTool(socket: WebSocket, executionId: string): Promise<void> {
+    try {
+      this.requireBoundClientId(socket);
+      const capability = this.runtimeCapabilities?.backgroundTools;
+      if (!capability) throw new ProtocolError('SERVER_NOT_READY', 'Runtime Tool control is not bound.');
+      if (!await capability.abort(executionId)) {
+        throw new ProtocolError('TOOL_EXECUTION_UNAVAILABLE', 'Tool execution is unavailable.');
+      }
+    } catch (error) {
+      if (!(error instanceof ProtocolError)) {
+        this.logger.warn('Tool cancellation dispatch failed', { executionId, error: String(error) });
+      }
+      this.sendJson(socket, {
+        type: 'channel_error',
+        executionId,
+        code: error instanceof ProtocolError ? error.code : 'TOOL_ABORT_FAILED',
+        message: error instanceof ProtocolError ? error.message : 'Tool cancellation could not be requested.',
+      });
+    }
+  }
+
   private async handleGetModelCatalog(
     socket: WebSocket,
     message: Extract<ClientMessage, { type: 'get_model_catalog' }>,
@@ -993,6 +1032,7 @@ export class WebSocketChannel implements Channel {
       sessionId,
       permission,
     });
+    this.sendBackgroundTools(sessionId, [socket]);
   }
 
   private async handlePermissionModeRequest(
@@ -1042,6 +1082,26 @@ export class WebSocketChannel implements Channel {
     }
   }
 
+  private sendBackgroundTools(sessionId: string, sockets: readonly (WebSocket | undefined)[]): void {
+    const capability = this.runtimeCapabilities?.backgroundTools;
+    if (!capability) return;
+    let tools: ReturnType<typeof capability.list>;
+    try {
+      tools = capability.list(sessionId);
+    } catch (error) {
+      this.logger.warn('Background Tool list read failed', { sessionId, error: String(error) });
+      return;
+    }
+    for (const socket of sockets) {
+      if (!socket) continue;
+      try {
+        this.sendJson(socket, { type: 'background_tools', sessionId, tools });
+      } catch (error) {
+        this.logger.warn('Background Tool list send failed', { sessionId, error: String(error) });
+      }
+    }
+  }
+
   private async handleSessionSubscriptionRequest(
     socket: WebSocket,
     message: Extract<
@@ -1081,6 +1141,7 @@ export class WebSocketChannel implements Channel {
       requestId: message.requestId,
       sessionId: message.sessionId,
     });
+    this.sendBackgroundTools(message.sessionId, [socket]);
   }
 
   private async handleSessionHistoryRequest(

@@ -28,6 +28,7 @@ function host(): ChannelRuntimeHost {
     capabilities: {
       settings: { execute: async () => { throw new Error('Unexpected Settings action.'); } },
       approvals: { getPending: vi.fn(() => []) },
+      backgroundTools: { list: () => [], onChanged: () => () => undefined, abort: async () => false },
       modelCatalog: {
         getSnapshot: vi.fn(async () => ({
           generation: 1,
