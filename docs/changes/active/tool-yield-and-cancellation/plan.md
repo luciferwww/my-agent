@@ -525,6 +525,26 @@ cases), not the Windows volume test. This follow-up discharges the earlier
 unit-layer G2 exception; it does not change G2's other release evidence or
 imply G3 closeout.
 
+**Windows MXC acceptance follow-up (2026-12-29):** Client validation found
+that Windows permissive `exec` failed before the command ran with
+`CreateProcessSecurityEnvironment` (`0x8007010B`). The same failure and
+equivalent native requests were observed with the parent runner (`3276169`)
+and the delivered runner (`4f75364`), so this is a pre-existing Sandbox issue,
+not a Tool Yield regression. The fix ships as a separate commit on this
+Change's branch and does not change the Tool Yield contract.
+
+The [Sandbox Execution specification](../../../specifications/sandbox-execution.md)
+preserves the shared hard denies and user-configured denies. It permits the
+Windows MXC request to omit the three built-in volume-root system-file denies
+only when the final grants do not cover them. Both focused
+[request projection cases](../../../../src/builtins/tools/environment/process/sandbox/mxc-runner.test.ts)
+passed. The focused
+[native integration case](../../../../src/builtins/tools/environment/process/sandbox/mxc.integration.test.ts)
+reproduced the failure before the fix and returned `SANDBOX_OK` after it.
+The owner also confirmed `SANDBOX_OK` in the actual client. TypeScript and
+`git diff --check` passed; no full-suite rerun or G3 closeout was performed
+for this follow-up.
+
 Validation commands: focused `npx vitest run --config
 vitest.unit.config.ts <test paths>`, `npx vitest run --config
 vitest.integration.config.ts <integration paths>`, then `npm run lint`, `npm

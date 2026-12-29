@@ -22,9 +22,15 @@ export const AGENT_HOME_STATE_NAMES: readonly string[] = Object.freeze([
   'memory.sqlite-shm', 'memory.sqlite-journal', 'memory-recalls', '.my-agent.pid',
 ]);
 
+const WINDOWS_VOLUME_SYSTEM_FILE_NAMES: readonly string[] = ['pagefile.sys', 'swapfile.sys', 'hiberfil.sys'];
 const WINDOWS_VOLUME_DENIED_NAMES: readonly string[] = Object.freeze([
-  'pagefile.sys', 'swapfile.sys', 'hiberfil.sys', 'System Volume Information', '$Recycle.Bin',
+  ...WINDOWS_VOLUME_SYSTEM_FILE_NAMES, 'System Volume Information', '$Recycle.Bin',
 ]);
+
+export function isWindowsVolumeSystemFile(path: string): boolean {
+  return /^[a-z]:\\$/iu.test(win32.dirname(path))
+    && WINDOWS_VOLUME_SYSTEM_FILE_NAMES.includes(win32.basename(path).toLowerCase());
+}
 
 export interface PermissivePolicyInputs {
   readonly platform: SandboxPlatform;

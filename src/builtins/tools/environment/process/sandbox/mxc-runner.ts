@@ -14,8 +14,9 @@ import {
 } from '../../common/filesystem-plan.js';
 import { canGrantSessionFiles } from '../../common/session-files-grant.js';
 import { filesystemPlanForCommand } from '../../common/command-plan.js';
-import { canonicalPath, containsPath } from '../../common/filesystem-policy.js';
+import { canonicalPath, canonicalPathIfInspectable, containsPath } from '../../common/filesystem-policy.js';
 import { bootstrapPath, getSandboxDependencyReads } from './dependencies.js';
+import { isWindowsVolumeSystemFile } from './platform-policy.js';
 
 interface SandboxProcess {
   readonly id: number;
@@ -82,6 +83,7 @@ function isHardProtected(root: string, plan: FilesystemPlan): boolean {
 
 async function projectFilesystem(plan: FilesystemPlan): Promise<{
   readonly readonlyRoots: string[];
+  readonly readonlyKeys: Set<string>;
   readonly readwriteRoots: string[];
   readonly readwriteKeys: Set<string>;
 }> {
@@ -106,7 +108,7 @@ async function projectFilesystem(plan: FilesystemPlan): Promise<{
     readwriteKeys.add(key);
     readwriteRoots.push(grant.root);
   }
-  return { readonlyRoots, readwriteRoots, readwriteKeys };
+  return { readonlyRoots, readonlyKeys, readwriteRoots, readwriteKeys };
 }
 
 function networkPolicy(mode: SandboxConfig['network']): NonNullable<ContainerRequest['network']> {
@@ -386,7 +388,7 @@ function runSandboxCommand(
         const execTemp = execTempGrantRoot(plan);
         if (!execTemp) throw new Error('Shared exec temporary directory is not authorized');
         assertPlanExecTemp(plan, execTemp);
-        const { readonlyRoots, readwriteRoots, readwriteKeys } = await projectFilesystem(plan);
+        const { readonlyRoots, readonlyKeys, readwriteRoots, readwriteKeys } = await projectFilesystem(plan);
         const userEnvironment = validateCommandEnvironment(options.env);
         let sessionFilesRoot: string | undefined;
         if (options.sessionFilesSessionId) {
@@ -405,7 +407,17 @@ function runSandboxCommand(
         if (process.platform === 'linux') {
           await Promise.all([mkdir(join(root, 'home')), mkdir(join(root, 'npm-cache'))]);
         }
-        const deniedPaths = [...new Set([...plan.denied, ...plan.hardDenied])];
+        const readwritePaths = [root, ...readwriteRoots, ...(sessionFilesRoot ? [sessionFilesRoot] : [])];
+        const deniedPaths = new Set(plan.denied);
+        const grantPaths = [...readonlyRoots, ...readwritePaths, ...readonlyKeys, ...readwriteKeys];
+        for (const path of plan.hardDenied) {
+          if (process.platform === 'win32' && isWindowsVolumeSystemFile(path)) {
+            // MXC can reject these locked files as deny targets. Resolve the volume, not the file.
+            const canonical = await canonicalPathIfInspectable(path, false);
+            if (canonical && !grantPaths.some(grant => containsPath(grant, path) || containsPath(grant, canonical))) continue;
+          }
+          deniedPaths.add(path);
+        }
         const envelope = JSON.stringify({ command: options.command, root, temp: execTemp, environment: userEnvironment });
         if (Buffer.byteLength(envelope) > BOOTSTRAP_REQUEST_BYTES) throw new Error('Sandbox request exceeds 64 KiB');
         const linuxQuote = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
@@ -418,8 +430,8 @@ function runSandboxCommand(
           inheritDefaultEnvironment: false,
           filesystem: {
             readonlyPaths: [...readonlyRoots],
-            readwritePaths: [root, ...readwriteRoots, ...(sessionFilesRoot ? [sessionFilesRoot] : [])],
-            deniedPaths,
+            readwritePaths,
+            deniedPaths: [...deniedPaths],
           },
           network: networkPolicy(config.network),
           ...(process.platform === 'win32' ? {

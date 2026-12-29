@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, realpath, stat, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, parse } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContainerRequest, PlatformSupport } from '@microsoft/mxc-sdk/v1';
@@ -180,6 +180,38 @@ describe.skipIf(process.platform !== 'win32' && process.platform !== 'linux')('M
     test.finish();
     expect((await running.completion).status).toBe('completed');
   });
+
+  it.skipIf(process.platform !== 'win32').each([false, true])(
+    'omits only ungranted built-in volume system file denies (volume junction granted: %s)', async withJunction => {
+      const home = await mkdtemp(join(tmpdir(), 'mxc-volume-deny-'));
+      try {
+        const test = fixture();
+        const volume = parse(home).root;
+        const junction = join(home, 'volume');
+        if (withJunction) await symlink(volume, junction, 'junction');
+        const builtinDeny = join(volume, 'pagefile.sys');
+        const explicitDeny = join(volume, 'swapfile.sys');
+        const nestedDeny = join(home, 'hiberfil.sys');
+        const config = resolveSandboxConfig({ mode: 'permissive', deny: [explicitDeny] });
+        const plan = createFilesystemPlan(config, [], [], await resolveExecTempDirectory(), {
+          platform: 'win32',
+          baselineReads: withJunction ? [junction] : [],
+          hardDenied: [builtinDeny, explicitDeny, nestedDeny],
+        })!;
+        const raw = await createMxcCommandRunner(config, home, async () => test.sdk, []);
+        const running = bindCommandFilesystemPlan(raw, plan)({ command: 'x', cwd: home, env: {} });
+        await vi.waitFor(() => expect(test.native.wait).toHaveBeenCalled());
+        test.native.standardOutput.write('{"type":"started","pid":123}\n');
+        test.finish();
+        expect((await running.completion).status).toBe('completed');
+        expect(test.request()?.filesystem?.deniedPaths).toEqual([
+          explicitDeny, ...(withJunction ? [builtinDeny] : []), nestedDeny,
+        ]);
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('rejects unavailable network capability before starting user code', async () => {
     const test = fixture();

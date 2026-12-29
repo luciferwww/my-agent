@@ -212,8 +212,14 @@ Host tools never receive the native OS baseline. Exec projects the effective
 plan's read grants as read-only, write grants as read-write except where the
 same canonical root is also read-only, and its deny overlay including hard
 denies; the private Exec root is always read-write. The volume root itself is
-not a plan grant. The shared temporary directory below is required in addition
-to the private Exec root: a deny rule or a non-baseline read-only grant covering
+not a plan grant. Windows MXC can reject explicit denies for `pagefile.sys`,
+`swapfile.sys`, and `hiberfil.sys` at fixed volume roots. These built-in rules
+remain hard denies in the plan. Exec omits them only from the Windows MXC
+request, and only when no final read or write grant covers the excluded path
+after checking the declared and canonical grant paths. If that check cannot
+confirm the path is ungranted, the deny stays in the request. User-configured
+denies are always retained. The shared temporary directory below is required
+in addition to the private Exec root: a deny rule or a non-baseline read-only grant covering
 it fails the command before launch instead of falling back to a private
 directory. A `permissive` implicit baseline read ancestor is allowed only with
 the exact Runtime-authored `exec-temp` write grant. Follow native path/alias

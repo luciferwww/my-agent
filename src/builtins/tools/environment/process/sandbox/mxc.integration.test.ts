@@ -17,6 +17,7 @@ import { createFilesystemPlan, deriveEffectiveFilesystemPlan } from '../../commo
 import type { SandboxModePolicy } from '../../common/filesystem-plan.js';
 import { createFilesystemPolicy } from '../../common/filesystem-policy.js';
 import { getHostPathReads, getSandboxDependencyReads } from './dependencies.js';
+import { resolvePermissivePlatformPolicy } from './platform-policy.js';
 
 const supported = process.platform === 'win32' ? probe().tier === 'base-container'
   : process.platform === 'linux' && getPlatformSupport().availableMethods.includes('bubblewrap');
@@ -148,6 +149,16 @@ describe.skipIf(!supported)('MXC execution boundary', () => {
     expect(await readFile(join(permissiveWork, 'generated.txt'), 'utf8')).toBe('PERMISSIVE_WRITE');
     expect(await readFile(gitConfig, 'utf8')).toBe('PERMISSIVE_GIT_CONFIG');
     await expect(readFile(join(permissiveRoot, 'outside.txt'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  }, 10_000);
+
+  it.skipIf(process.platform !== 'win32')('starts Exec with the real Windows permissive platform policy', async () => {
+    const config = resolveSandboxConfig({ mode: 'permissive' });
+    const permissiveRunner = await runnerFor(config, home, await resolvePermissivePlatformPolicy(home));
+    const result = await createExecTool(home, permissiveRunner).execute({
+      command: 'echo SANDBOX_OK',
+      cwd: join(home, 'work', sessionId, 'files'),
+    }, context());
+    expect(result).toMatchObject({ outcome: 'success', content: expect.stringContaining('SANDBOX_OK') });
   }, 10_000);
 
   it.skipIf(process.platform !== 'linux')('resolves a command installed in an eligible host PATH directory', async () => {
