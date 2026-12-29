@@ -74,8 +74,8 @@ Runtime owns session queueing, origin routes, Abort, and target selection. Chann
 immutable metadata from the existing live delegation route; the AgentEvent
 retains its real source session/turn/message identities. Descendant events use
 the captured Root Turn's Channel projection, not the current generation.
-The optional observer still receives the original event, without a second
-event stream or extra observer identity.
+For events that are not Channel-only, the optional observer still receives
+the original event, without a second event stream or extra observer identity.
 
 The WebSocket Channel uses explicit per-connection Session audience
 membership. `subscribe_session` validates a Runtime-known ordinary Pending or
@@ -470,6 +470,65 @@ Session state. The retired `/chat2.html`
 entry has no alias or redirect.
 
 When Runtime reports `provider_unregistered`, `model_rejected` or `model_not_found`, Channel presentation preserves the classified failure. A catalog-capable interactive client refreshes the current Catalog for explicit reselection; it does not substitute a Provider/Model or resubmit the failed Turn. Other resolution and invocation failures remain ordinary reported failures and retain the user's selection for an explicit retry.
+
+## Tool output presentation
+
+**Accepted on 2026-12-29; implemented locally. Release validation is pending.**
+
+These live events follow Subagent presentation routing, using the original
+`sessionId`, `executionId`, `turnId`, and `callId`. Runtime derives the same
+live ancestor metadata and Channel audience as for other source-scoped events.
+Use the captured Channel bindings while the original Root Turn is active and
+current bindings after it ends. Do not retain a Turn or a recipient list.
+These are Channel-only events, not application `onAgentEvent` notifications
+or a new subscription or replay path.
+
+| Event | Fields in addition to original identity |
+| --- | --- |
+| `tool_output_delta` | `seq`, `text`, optional `truncated: true` for text removed from this batch by the Host |
+| `tool_output_terminal` | `outcome`, `content`, optional `reason`, from the persisted terminal fact |
+
+For each participating execution, the Host keeps at most 8 KiB of pending
+UTF-8 text, retaining the latest suffix on overflow. It starts a 100 ms timer
+with the first pending chunk and does not reset the timer or flush early on
+overflow. Number batches per execution from `1` before fanout. Runtime allows
+at most one unresolved preview send per asynchronous Channel binding; skip
+previews for that binding while busy. For each WebSocket connection, skip a
+preview if `bufferedAmount` plus the serialized frame size would exceed
+256 KiB. Do not queue or retry skipped previews. Other targets and terminal
+events are not gated by these limits. Report preview send failures through
+bounded, coalesced diagnostics, not individual entries in the shutdown
+fanout failure ledger. A binding that repeatedly rejects sends must not
+accumulate per-batch failure state or affect sibling delivery.
+
+The bundled client updates only the Result text of an already-loaded card
+matched by source `sessionId + executionId`, and only while that execution is
+running and no terminal result is known. Yield does not stop a running
+execution. A preview does not change card status or disclosure state, bind
+the active Turn, create a card, or load History. The card keeps at most
+32 KiB of recent UTF-8 preview text. A first sequence greater than `1`, a
+later gap, or `truncated: true` starts a new visible suffix marked incomplete.
+Duplicate or older batches are ignored. Client trimming also marks the
+preview incomplete.
+Trimming preserves valid Unicode boundaries. The terminal result replaces the
+preview, so a final skipped batch needs no separate notification.
+Disconnect clears preview text, sequence and incomplete state without
+clearing a known terminal result. Preview state is local to the loaded card.
+It need not survive a History rebuild; do not add a cross-History cache or
+replay path.
+
+The execution framework dispatches the terminal projection after the existing
+terminal append succeeds and before Runner or continuation delivery, without
+waiting for Channel sends. An append error, including metadata or ancestor-copy
+failure after the source commit, follows existing failure and recovery without
+publishing a terminal projection. A later continuation failure does not prevent
+presentation. `tool_result` is unchanged. The client reconciles both events in
+either arrival order to one result in the original card; the more specific
+outcome and reason survive the ordinary result's coarser status. In particular,
+`outcome_unknown` is not confirmed cancellation. Once the card knows a
+terminal result, later deltas cannot replace it, even if a History update
+still describes the execution as running. Do not add a separate terminal cache
+or change the existing History wire contract or history-only projection.
 
 ## Bundled WebSocket tool readability
 

@@ -15,7 +15,7 @@ import type { ReviewerUsage, ToolAuthorizationPort } from '../tools/authorizatio
 import type { CompactionConfig } from './compaction-config.js';
 import type { ContentBlock } from '../session/types.js';
 import type { ExecutionGenerationLease } from './async-tools/contracts.js';
-import type { HostTaskCompletion } from '../tools/execution.js';
+import type { ExecutionTerminalFact, HostTaskCompletion } from '../tools/execution.js';
 
 export type { ToolResult };
 
@@ -164,8 +164,22 @@ export interface AttachmentSummary {
   path?: string;
 }
 
+interface ToolOutputIdentity {
+  readonly sessionId: string;
+  readonly executionId: string;
+  readonly turnId: string;
+  readonly callId: string;
+}
+
+/** Live Channel projections; not Runner notifications or Model input. */
+export type ToolOutputPresentationEvent = ToolOutputIdentity & (
+  | { readonly type: 'tool_output_delta'; readonly seq: number; readonly text: string; readonly truncated?: true }
+  | ({ readonly type: 'tool_output_terminal' } & ExecutionTerminalFact)
+);
+
 /** Runtime events. */
 export type AgentEvent =
+  | ToolOutputPresentationEvent
   | {
       type: 'run_start';
       sessionId: string;

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { ConfirmedToolCancellation } from '../../../../core/tools/execution.js';
 import type { ExecAuthorizationOperation } from '../../../../core/tools/operation-authorization.js';
 import type { Tool } from '../../../../core/tools/types.js';
-import type { CommandRunner, NormalizedExecRequest, RunningCommand } from './exec-types.js';
+import type { CommandRunner, NormalizedExecRequest, OutputChunk, RunningCommand } from './exec-types.js';
 import { ProcessRegistryCapacityError, processRegistry } from './process-registry.js';
 import { runCommand } from './run-command.js';
 
@@ -84,13 +84,17 @@ export function createExecTool(agentHome: string, runner: CommandRunner = runCom
 
       let withheld: string | undefined;
       let running: RunningCommand;
+      const onOutput = (chunk: OutputChunk) => {
+        processRegistry.appendOutput(runId, chunk);
+        context.reportOutput?.(chunk.text);
+      };
       try {
         running = runner({
           ...request, turnId, signal,
           sessionFilesSessionId: context.subagentDepth === 0 ? sessionId : undefined,
           onSessionFilesWithheld: reason => { withheld ??= reason; },
-          onStdout: chunk => processRegistry.appendOutput(runId, chunk),
-          onStderr: chunk => processRegistry.appendOutput(runId, chunk),
+          onStdout: onOutput,
+          onStderr: onOutput,
           onSpawn: pid => processRegistry.markRunning(runId, { pid, startedAt: Date.now() }),
         });
       } catch (error) {

@@ -446,7 +446,8 @@ function preservedSegmentState(
   previous: PresentationSegment,
 ): Pick<PresentationSegment,
   'expanded' | 'resultExpanded' | 'subagentExpanded'
-  | 'subagentSessionId' | 'subagentStatus' | 'subagentOutcome'> {
+  | 'subagentSessionId' | 'subagentStatus' | 'subagentOutcome'
+  | 'outputTerminal' | 'status' | 'resultContent' | 'isError'> {
   return {
     expanded: current.type === 'tool_call'
       && (current.status === 'success' || current.status === 'error')
@@ -456,6 +457,13 @@ function preservedSegmentState(
     subagentExpanded: current.subagentStatus === 'terminal'
       && previous.subagentStatus !== 'terminal'
       ? false : previous.subagentExpanded ?? current.subagentExpanded,
+    ...(previous.outputTerminal && current.executionId === previous.executionId
+      ? {
+        outputTerminal: previous.outputTerminal,
+        status: previous.status,
+        resultContent: previous.resultContent,
+        isError: previous.isError,
+      } : {}),
     ...(previous.subagentStatus === 'terminal' && current.subagentStatus !== 'terminal'
       ? {
           subagentSessionId: previous.subagentSessionId,
@@ -579,8 +587,9 @@ export function mergeRealtimeWithHistory(
           id: realtime.segment.id,
           ...preservedSegmentState(historySegment, realtime.segment),
         };
-        return historySegment.type === 'tool_call'
-          ? Object.assign(realtime.segment, merged) : merged;
+        if (historySegment.type !== 'tool_call') return merged;
+        delete realtime.segment.outputPreview;
+        return Object.assign(realtime.segment, merged);
       }
       return realtime.segment;
     });

@@ -1,0 +1,87 @@
+# Tool Output Streaming Plan
+
+> Status: Accepted
+> Date: 2026-12-29
+> Design accepted by project owner: 2026-12-29
+> Owner: Project owner
+> Type: Architecture Slice
+> Specification: [Tool Output Streaming Specification](specification.md) (Implemented locally)
+> Related delivery: [Tool Yield and Cancellation](../../archive/tool-yield-and-cancellation/plan.md)
+> Authorization: The project owner approved TOS-1 implementation and focused validation on 2026-12-29. Broader checks, commit, and closeout are not authorized.
+
+## Outcome and scope
+
+The bundled WebSocket client can show live `exec` output in the original Tool
+Card, with or without Yield. The final result replaces that preview exactly
+once, even when continuation does not run. This is a separate Change on the
+cross-Turn tool execution feature branch. The previous Change's accepted
+scope, validation and closeout status remain unchanged.
+
+## TOS-1 — Live tool output and terminal presentation
+
+1. **Design accepted.** Follow existing Subagent presentation routing for
+   `tool_output_delta` and `tool_output_terminal`, scoped to the original
+   execution. The owner accepted the post-append publication point and
+   numbered, lossy preview batches. The accepted behavior is recorded in
+   [Tools and Hooks](../../../specifications/tools-and-hooks.md#live-tool-output)
+   and [Channel](../../../specifications/channel.md#tool-output-presentation).
+   No new ADR is needed because the events do not replace an existing decision
+   or move a boundary or source of truth.
+2. **Delivery.** Reuse the current execution lifecycle and Channel fanout.
+   Connect `exec`'s existing output callbacks to the optional reporting
+   contract while retaining `ProcessRegistry` ownership. Deltas update only
+   the original, running card's Result text before a terminal result is known.
+   The terminal result replaces the preview. Do not add History caching or
+   change Model delivery, approval, persistence, or continuation scheduling.
+3. **Focused validation.** Verify bounded batching and gap detection for a
+   stalled Channel binding and a slow WebSocket viewer. Verify a repeatedly
+   rejecting binding does not accumulate per-batch failures or interrupt
+   previews or the final result for a healthy viewer. Check Session audience,
+   that only the running original card's Result text changes, and that both
+   terminal events reconcile in either order without a late delta replacing
+   the result. Check disconnect clears preview state but retains known final
+   results. Use a real two-stage `exec` over WebSocket to see the first line
+   before exit and the final result once, including when a yielded completion
+   cannot be handed off. Check rendering in the expanded original card and
+   confirm that no preview delta is stored or inserted into Model context.
+   Use the relevant Host and WebSocket type checks.
+
+## Focused evidence (2026-12-29)
+
+- 84 selected tests passed across the execution framework, `exec`, Runtime
+  fanout, WebSocket transport, client reducer and rendered Tool Card. Real
+  two-stage `exec` output reached a WebSocket before exit, with and without
+  Yield. A slow socket skipped preview frames but received the final result;
+  an injected continuation handoff failure did not block the final frame.
+- `npm run lint` passed, including Host, extension, and Vue type checks.
+- These checks do not release the broader validation or closeout gates.
+
+## Gates and handoff
+
+- Under the [Development Workflow](../../../governance/development-workflow.md),
+  design acceptance and focused Delivery authorization are recorded separately.
+  If the accepted seam cannot deliver the original execution's terminal fact
+  without coupling UI to continuation, stop for a design decision; do not add
+  a second completion path.
+- Record observed acceptance evidence before proposing closeout. Broader
+  regression validation, commits, and closeout require separate authorization.
+- After validation, update contract and delivery status with observed evidence
+  at the appropriate approved gate.
+
+## Design evidence
+
+- The [execution framework](../../../../src/core/runner/async-tools/framework.ts)
+  appends the terminal fact before routing it to the observing Runner or
+  handing it off for continuation. The [Runner's `tool_result` path](../../../../src/core/runner/AgentRunner.ts)
+  alone does not ensure a live final update for the original card after Yield.
+- [Channel routing](../../../specifications/channel.md) preserves the
+  source Session and derives descendant display audiences from live ancestry.
+  Reuse that routing rather than broadcasting stdout or tracking recipients
+  in the execution framework.
+- [Session terminal writes](../../../../src/core/session/SessionManager.ts)
+  can report failure after the source append, for example if an ancestor
+  presentation copy fails. Keep the existing failure path; do not use the
+  live projection to change the meaning of an append error.
+- [WebSocket sending](../../../../extensions/websocket-channel/WebSocketChannel.ts)
+  checks socket readiness but has no preview backlog limit. Apply the proposed
+  limit only to preview frames, retaining existing ordinary event delivery.

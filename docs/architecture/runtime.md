@@ -169,6 +169,11 @@ concurrent mutation and file integrity. Behavior is covered by
 
 `onEvent` observes application and lifecycle events. `onAgentEvent` observes Runner/Turn events in parallel with Channel Fanout; one plane does not replace the other.
 
+Tool output previews and their terminal presentation use the existing source
+Session and ancestry routing, but are delivered only to Channels. They do not
+enter `onAgentEvent` or the Session completion queue. The framework publishes
+the terminal presentation from the persisted outcome before completion handoff.
+
 `consoleLogging` is startup-only and defaults to true for direct Runtime callers.
 Bootstrap always configures File logging first; the Host can suppress ordinary
 Console logging without disabling file records. Runtime does not infer a mode

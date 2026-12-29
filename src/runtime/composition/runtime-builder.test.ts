@@ -6,6 +6,7 @@ import { Logger } from '../../platform/logger/index.js';
 import { createDefaultAgentConfig } from '../../platform/config/index.js';
 import {
   ChannelOperationError,
+  type AgentEvent,
   type Channel,
   type ChannelRuntimeCapabilities,
 } from '../../core/channel/index.js';
@@ -859,6 +860,41 @@ describe('Runtime Builder', () => {
     expect(harness.channelBindingsForTurn).not.toHaveBeenCalledWith('child-turn');
     expect(send).toHaveBeenCalledExactlyOnceWith(event, routing);
     await handle.close();
+  });
+
+  it('isolates stuck and repeatedly rejecting preview targets without queuing terminal results or observing output', async () => {
+    const harness = createHarness();
+    const healthy = vi.fn();
+    const stuck = vi.fn((event: AgentEvent) => event.type === 'tool_output_delta'
+      ? new Promise<void>(() => {}) : undefined);
+    const rejecting = vi.fn(async (event: AgentEvent) => {
+      if (event.type === 'tool_output_delta') throw new Error('Preview not delivered');
+    });
+    const observer = vi.fn();
+    const interaction = {
+      sendInteractionRequest: () => ({ status: 'unavailable' as const, reason: 'delivery_failed' as const }),
+      sendInteractionClosed() {},
+    };
+    harness.channelBindingsForTurn.mockReturnValue([
+      { id: 'stuck', send: stuck, interaction },
+      { id: 'rejecting', send: rejecting, interaction },
+      { id: 'healthy', send: healthy, interaction },
+    ]);
+    const handle = await buildRuntimeHandle({ ...harness.runtimeOptions, onAgentEvent: observer }, harness.createApplication);
+    const { fanoutAgentEvent } = harness.getInput()!;
+    const identity = { sessionId: 'main', turnId: 'turn', callId: 'call', executionId: 'execution' };
+    for (const seq of [1, 2, 3]) {
+      await fanoutAgentEvent({ type: 'tool_output_delta', ...identity, seq, text: 'preview' });
+      // Let a rejected send clear its in-flight flag.
+      await Promise.resolve();
+    }
+    const final = { type: 'tool_output_terminal' as const, ...identity, outcome: 'success' as const, content: 'done' };
+    await fanoutAgentEvent(final);
+    expect(stuck.mock.calls.map(([event]) => event.type)).toEqual(['tool_output_delta', 'tool_output_terminal']);
+    expect(rejecting).toHaveBeenCalledTimes(4);
+    expect(healthy.mock.calls.map(([event]) => event.seq ?? event.type)).toEqual([1, 2, 3, final.type]);
+    expect(observer).not.toHaveBeenCalled();
+    expect((await handle.close()).failed).toEqual([]);
   });
 
   it('publishes loaded Unit enable and disable changes through composition control', async () => {

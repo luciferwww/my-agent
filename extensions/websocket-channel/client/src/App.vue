@@ -9,6 +9,7 @@ import {
 import {
   appendConversationItem,
   applyAgentEvent,
+  clearToolOutputPreviews,
   markApprovalClosed as applyApprovalClosed,
   resolveEventSessionId,
   syncApprovalCards as syncConversationApprovalCards,
@@ -380,6 +381,7 @@ function createClientId() {
               state.isSending = false;
               state.activeTurnId = null;
               state.llmCall = null;
+              clearToolOutputPreviews(state);
               interruptHistoryRequest(state);
             }
           },
@@ -1299,8 +1301,14 @@ function createClientId() {
           },
 
           handleAgentEvent(event) {
-            const sessionId = resolveEventSessionId(event, this.form.sessionId);
-            const state = this.ensureSessionState(sessionId);
+            const toolOutput = event.type === 'tool_output_delta' || event.type === 'tool_output_terminal';
+            const sessionId = toolOutput ? event.sessionId : resolveEventSessionId(event, this.form.sessionId);
+            if (toolOutput && (typeof sessionId !== 'string' || !sessionId)) {
+              this.pushEvent('client_protocol_error', 'Tool output requires a source Session');
+              return;
+            }
+            const state = toolOutput ? this.sessionStates[sessionId] : this.ensureSessionState(sessionId);
+            if (!state) return;
             const effects = applyAgentEvent(state, event, {
               clientId: this.form.clientId,
               nextId: () => this.nextId++,

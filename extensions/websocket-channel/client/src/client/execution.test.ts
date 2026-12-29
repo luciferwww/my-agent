@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyAgentEvent, markApprovalClosed, resolveEventSessionId, syncApprovalCards,
+  applyAgentEvent, clearToolOutputPreviews, markApprovalClosed, resolveEventSessionId,
+  syncApprovalCards, toolResultText,
   type AgentEvent, type ConversationItem, type PendingApproval,
 } from './conversation';
 import { applyExecutionHistoryPage, buildExecutionPresentation } from './execution';
@@ -59,6 +60,51 @@ function texts(items: ConversationItem[]): string[] {
 }
 
 describe('recursive execution presentation', () => {
+  it.each([false, true])('keeps output in the original running Result and settles once (ordinary result first: %s)', ordinaryFirst => {
+    const { event, root, history, view } = setup();
+    const identity = { sessionId: 'root', turnId: 'root-turn', callId: 'exec', executionId: 'execution' };
+    const final = { type: 'tool_output_terminal', ...identity, outcome: 'outcome_unknown',
+      reason: 'cancellation_grace_expired', content: 'Unconfirmed outcome' };
+    const delta = { type: 'tool_output_delta', ...identity, seq: 1, text: 'first\n' };
+    event(delta);
+    expect(view().items).toEqual([]);
+    event({ type: 'tool_call_requested', ...identity, name: 'exec' });
+    event(delta);
+    const card = view().items[0].segments![0];
+    expect(toolResultText(card)).toBe('');
+    event({ type: 'tool_use', ...identity, name: 'exec' });
+    event({ type: 'run_start', sessionId: 'root', turnId: 'other-turn' });
+    event(delta);
+    expect(toolResultText(card)).toBe('first\n');
+    event({ ...delta, seq: 3, text: 'after gap' });
+    event({ ...delta, seq: 2, text: 'late' });
+    expect(card).toMatchObject({ status: 'running', expanded: false, outputPreview: { incomplete: true } });
+    expect(toolResultText(card)).toBe('after gap');
+    clearToolOutputPreviews(root);
+    expect(toolResultText(card)).toBe('');
+    event({ ...delta, seq: 4, text: '\u{1F680}'.repeat(8192) + 'end' });
+    expect(toolResultText(card)).toBe('\u{1F680}'.repeat(8191) + 'end');
+
+    const ordinary = { type: 'tool_result', ...identity, name: 'exec',
+      result: { status: 'aborted', content: final.content } };
+    for (const result of ordinaryFirst ? [ordinary, final] : [final, ordinary]) event(result);
+    event({ ...delta, seq: 5, text: 'after terminal' });
+    clearToolOutputPreviews(root);
+    expect(root.activeTurnId).toBe('other-turn');
+    expect(card.outputPreview).toBeUndefined();
+    expect(card.outputTerminal).toEqual({ outcome: final.outcome, reason: final.reason });
+    expect(toolResultText(card)).toBe(final.content);
+
+    history([assistant('entry', 'root', [{
+      type: 'tool_use', id: 'exec', name: 'exec', execution_id: 'execution', status: 'running',
+    }])], [], true);
+    event({ ...delta, seq: 6, text: 'after stale history' });
+    const cards = view().items.flatMap(item => item.segments ?? []);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].outputTerminal).toEqual(card.outputTerminal);
+    expect(toolResultText(cards[0])).toBe(final.content);
+  });
+
   it('preserves current authorization and transformed input without backfilling legacy sources', () => {
     const { event, history, view } = setup();
     event({ type: 'tool_call_requested', sessionId: 'root', turnId: 'root-turn', callId: 'call', name: 'exec', input: { command: 'original' } });

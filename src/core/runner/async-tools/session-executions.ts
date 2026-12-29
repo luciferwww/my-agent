@@ -6,6 +6,7 @@ import type {
   SupervisedToolExecute,
 } from '../../tools/execution.js';
 import type { ToolSnapshotProvider } from '../../tools/types.js';
+import type { ToolOutputPresentationEvent } from '../types.js';
 import type { AdmittedToolCall, ExecutionGenerationLease } from './contracts.js';
 import type { ToolExecutionSlotLease } from './runtime-state.js';
 
@@ -217,6 +218,7 @@ export class SessionExecutions {
   private readonly convergenceWaiters = new Set<() => void>();
   private readonly suppressed = new Map<string, Set<string>>();
   private completionHandoff?: (sessionId: string, completion: HostTaskCompletion) => void;
+  private outputPresentation?: (event: ToolOutputPresentationEvent) => void;
 
   setCompletionHandoff(handoff: (sessionId: string, completion: HostTaskCompletion) => void): void {
     if (this.completionHandoff) throw new Error('Completion handoff is already configured.');
@@ -225,6 +227,15 @@ export class SessionExecutions {
 
   hasCompletionHandoff(): boolean {
     return this.completionHandoff !== undefined;
+  }
+
+  setOutputPresentation(publish: (event: ToolOutputPresentationEvent) => void): void {
+    if (this.outputPresentation) throw new Error('Tool output presentation is already configured.');
+    this.outputPresentation = publish;
+  }
+
+  getOutputPresentation(): ((event: ToolOutputPresentationEvent) => void) | undefined {
+    return this.outputPresentation;
   }
 
   add(execution: SessionExecution): void {

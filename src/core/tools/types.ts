@@ -31,6 +31,8 @@ export interface ToolExecutionContext {
   readonly executionId: string;
   /** Registers a synchronous in-memory snapshot provider while execution is active. */
   registerSnapshot(provider: ToolSnapshotProvider): void;
+  /** Reports newly produced text for live presentation, without waiting for delivery. */
+  reportOutput?(text: string): void;
   /**
    * User abort / turn timeout / shutdown interrupt signal.
    *

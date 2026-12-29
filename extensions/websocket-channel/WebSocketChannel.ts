@@ -166,6 +166,8 @@ type OutboundMessage =
   | { type: 'channel_error'; code: ChannelErrorCode; message: string; requestId?: string }
   | Record<string, unknown>;
 
+const MAX_PREVIEW_BACKLOG_BYTES = 256 * 1024;
+
 export type BrowserLauncher = (url: string) => Promise<void>;
 
 interface WebSocketChannelSharedOptions {
@@ -220,6 +222,7 @@ export class WebSocketChannel implements Channel {
   private readonly sessions = new Map<string, Set<string>>();
   private readonly clientSessions = new Map<string, Set<string>>();
   private readonly socketClientIds = new WeakMap<WebSocket, string>();
+  private readonly previewSendFailures = new WeakSet<WebSocket>();
 
   /**
    * Runtime capabilities are bound synchronously before Channel start.
@@ -281,7 +284,8 @@ export class WebSocketChannel implements Channel {
     }
     if (sessionAudience.size === 0) return;
 
-    if (event.type !== 'text_delta' && event.type !== 'thinking_delta') {
+    if (event.type !== 'text_delta' && event.type !== 'thinking_delta'
+      && event.type !== 'tool_output_delta') {
       this.logger.debug('broadcasting event to session audience', {
         channelId: this.id,
         eventType: event.type,
@@ -297,6 +301,29 @@ export class WebSocketChannel implements Channel {
         rootTurnId: routing.rootTurnId, ancestorSessionIds: routing.ancestorSessionIds,
       }),
     };
+    if (event.type === 'tool_output_delta' || event.type === 'tool_output_terminal') {
+      const preview = event.type === 'tool_output_delta';
+      const frame = JSON.stringify(payload);
+      const bytes = preview ? Buffer.byteLength(frame, 'utf8') : 0;
+      for (const clientId of sessionAudience) {
+        const socket = this.clients.get(clientId);
+        if (!socket || socket.readyState !== WebSocket.OPEN
+          || (preview && socket.bufferedAmount + bytes > MAX_PREVIEW_BACKLOG_BYTES)) continue;
+        try {
+          socket.send(frame);
+        } catch (error) {
+          if (preview) {
+            if (this.previewSendFailures.has(socket)) continue;
+            this.previewSendFailures.add(socket);
+          }
+          this.logger.warn('Tool output socket send failed', {
+            channelId: this.id, clientId, eventType: event.type,
+            ...(preview ? {} : { error: error instanceof Error ? error.message : String(error) }),
+          });
+        }
+      }
+      return;
+    }
     for (const clientId of sessionAudience) {
       const socket = this.clients.get(clientId);
       if (!socket || socket.readyState !== WebSocket.OPEN) continue;

@@ -1,5 +1,10 @@
 const TOOL_RESULT_PREVIEW_HEAD_LINES = 6;
 const TOOL_RESULT_PREVIEW_TAIL_LINES = 4;
+const LIVE_TOOL_OUTPUT_BYTES = 32 * 1024;
+const outputEncoder = new TextEncoder();
+const outputDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
+
+type ToolOutputOutcome = 'success' | 'failed' | 'aborted' | 'outcome_unknown';
 
 export interface ToolCallGroup {
   id: string | number;
@@ -22,6 +27,8 @@ export interface ConversationSegment {
   expanded?: boolean;
   resultExpanded?: boolean;
   resultContent?: string;
+  outputPreview?: { readonly seq: number; readonly text: string; readonly incomplete: boolean };
+  outputTerminal?: { readonly outcome: ToolOutputOutcome; readonly reason?: string };
   input?: unknown;
   name?: string;
   callId?: string;
@@ -100,6 +107,8 @@ export interface AgentEvent {
   readonly messageId?: string;
   readonly binding?: string;
   readonly text?: string;
+  readonly seq?: number;
+  readonly truncated?: boolean;
   readonly content?: string;
   readonly thinkingId?: string;
   readonly status?: string;
@@ -343,6 +352,36 @@ export function applyAgentEvent(
       break;
     }
 
+    case 'tool_output_delta':
+    case 'tool_output_terminal': {
+      if (!event.sessionId || !event.executionId || !event.turnId || !event.callId) {
+        protocolError('Tool output requires the original execution identity');
+        break;
+      }
+      const toolCall = findLoadedExecution(state, event.turnId, event.callId, event.executionId);
+      if (!toolCall || toolCall.outputTerminal) break;
+      if (event.type === 'tool_output_delta') {
+        if (toolCall.status !== 'running') break;
+        if (typeof event.text !== 'string' || typeof event.seq !== 'number'
+          || !Number.isSafeInteger(event.seq) || event.seq < 1) {
+          protocolError('Tool output delta requires text and a positive sequence');
+          break;
+        }
+        updateOutputPreview(toolCall, event.seq, event.text, event.truncated === true);
+        break;
+      }
+      const { outcome, content, reason } = event;
+      if (typeof content !== 'string' || (outcome !== 'success' && outcome !== 'failed'
+        && outcome !== 'aborted' && outcome !== 'outcome_unknown')) {
+        protocolError('Tool output terminal requires an outcome and text content');
+        break;
+      }
+      const status = outcome === 'success' ? 'success' : outcome === 'failed' ? 'error' : 'aborted';
+      applyToolResult(state, event.turnId, toolCall, status, content);
+      toolCall.outputTerminal = { outcome, reason };
+      break;
+    }
+
     case 'tool_result': {
       clearTransientChatItems(state);
       bindActiveTurn(state, event.turnId);
@@ -351,28 +390,13 @@ export function applyAgentEvent(
         protocolError(`Tool Result has no Tool Call ${event.callId}`);
         break;
       }
-      const group = toolCall.toolGroup;
-      const groupSegments = [...new Map(
-        [...(state.historyItems ?? []), ...state.chatItems]
-          .filter(item => item.turnId === event.turnId)
-          .flatMap(item => item.segments ?? [])
-          .filter(segment => segment.type === 'tool_call')
-          .map(segment => [segment.callId, segment] as const),
-      ).values()];
-      const groupWasComplete = group && isToolGroupComplete(groupSegments, group);
-      if ((event.result?.status === 'success' || event.result?.status === 'error')
-        && toolCall.status !== event.result.status) {
-        toolCall.expanded = false;
+      if (!toolCall.outputTerminal) {
+        applyToolResult(state, event.turnId, toolCall, event.result?.status,
+          normalizeToolResultContent(event.result?.content));
       }
-      toolCall.status = event.result?.status;
-      if (group && !groupWasComplete && isToolGroupComplete(groupSegments, group)) {
-        group.expanded = false;
-      }
-      toolCall.resultContent = normalizeToolResultContent(event.result?.content);
-      toolCall.isError = event.result?.status === 'error';
       const subagentSessionId = parseTaskSubagentSessionId(
         toolCall.name,
-        toolCall.resultContent,
+        toolCall.resultContent ?? '',
       );
       if (subagentSessionId) {
         toolCall.subagentSessionId = subagentSessionId;
@@ -836,6 +860,75 @@ function findToolCall(
   return null;
 }
 
+function findLoadedExecution(
+  state: ConversationState,
+  turnId: string,
+  callId: string,
+  executionId: string,
+): ConversationSegment | undefined {
+  for (const items of [state.chatItems, state.historyItems ?? []]) {
+    for (const item of items) {
+      if (item.kind !== 'turn' || item.turnId !== turnId) continue;
+      const segment = item.segments?.find(candidate => candidate.type === 'tool_call'
+        && candidate.callId === callId && candidate.executionId === executionId);
+      if (segment) return segment;
+    }
+  }
+  return undefined;
+}
+
+function updateOutputPreview(
+  toolCall: ConversationSegment,
+  seq: number,
+  text: string,
+  truncated: boolean,
+): void {
+  const previous = toolCall.outputPreview;
+  const lastSeq = previous?.seq ?? 0;
+  if (seq <= lastSeq) return;
+  const gap = seq !== lastSeq + 1 || truncated;
+  const bytes = outputEncoder.encode((gap ? '' : previous?.text ?? '') + text);
+  let start = Math.max(0, bytes.length - LIVE_TOOL_OUTPUT_BYTES);
+  while ((bytes[start] & 0xc0) === 0x80) start++;
+  toolCall.outputPreview = {
+    seq,
+    text: outputDecoder.decode(bytes.subarray(start)),
+    incomplete: gap || start > 0 || previous?.incomplete === true,
+  };
+}
+
+function applyToolResult(
+  state: ConversationState,
+  turnId: string | undefined,
+  toolCall: ConversationSegment,
+  status: string | undefined,
+  content: string,
+): void {
+  const group = toolCall.toolGroup;
+  const segments = group ? [...new Map(
+    [...(state.historyItems ?? []), ...state.chatItems]
+      .filter(item => item.turnId === turnId)
+      .flatMap(item => item.segments ?? [])
+      .filter(segment => segment.type === 'tool_call')
+      .map(segment => [segment.callId, segment] as const),
+  ).values()] : [];
+  const wasComplete = group && isToolGroupComplete(segments, group);
+  if ((status === 'success' || status === 'error') && toolCall.status !== status) {
+    toolCall.expanded = false;
+  }
+  toolCall.status = status;
+  if (group && !wasComplete && isToolGroupComplete(segments, group)) group.expanded = false;
+  toolCall.resultContent = content;
+  toolCall.isError = status === 'error';
+  delete toolCall.outputPreview;
+}
+
+export function clearToolOutputPreviews(state: ConversationState): void {
+  for (const item of [...state.chatItems, ...(state.historyItems ?? [])]) {
+    for (const segment of item.segments ?? []) delete segment.outputPreview;
+  }
+}
+
 function normalizeToolResultContent(value: unknown): string {
   if (value === null || value === undefined) return '';
   if (typeof value === 'string') return value;
@@ -899,7 +992,7 @@ export function segmentResultPreview(segment: ConversationSegment): {
   readonly text: string;
   readonly omittedCount: number;
 } {
-  const lines = String(segment.resultContent || '').split('\n');
+  const lines = toolResultText(segment).split('\n');
   const lineNumberWidth = String(lines.length).length;
   const previewLineCount = TOOL_RESULT_PREVIEW_HEAD_LINES + TOOL_RESULT_PREVIEW_TAIL_LINES;
   if (lines.length <= previewLineCount) {
@@ -921,6 +1014,11 @@ export function segmentResultPreview(segment: ConversationSegment): {
   };
 }
 
+export function toolResultText(segment: ConversationSegment): string {
+  return (segment.status === 'running' ? segment.outputPreview?.text : undefined)
+    ?? segment.resultContent ?? '';
+}
+
 export function toolStatusLabel(status: string | undefined): string {
   switch (status) {
     case 'requested': return 'Requested';
@@ -931,6 +1029,7 @@ export function toolStatusLabel(status: string | undefined): string {
     case 'error': return 'Failed';
     case 'denied': return 'Denied';
     case 'aborted': return 'Aborted';
+    case 'outcome_unknown': return 'Outcome unknown';
     default: return String(status || 'Unknown');
   }
 }

@@ -9,6 +9,7 @@ import {
   itemRoleClass,
   prettyJson,
   segmentResultPreview,
+  toolResultText,
   toolStatusLabel,
   type ConversationItem,
   type ConversationSegment,
@@ -157,7 +158,7 @@ function toolIcon(segment: ConversationSegment) {
                 {{ toolDisplayTitle(segment) }}
               </span>
               <span class="tool-result-badge" :data-status="segment.status">
-                {{ toolStatusLabel(segment.status) }}
+                {{ toolStatusLabel(segment.outputTerminal?.outcome === 'outcome_unknown' ? 'outcome_unknown' : segment.status) }}
               </span>
             </span>
             <ChevronRight class="message-disclosure-icon" aria-hidden="true" />
@@ -167,13 +168,16 @@ function toolIcon(segment: ConversationSegment) {
             <div class="tool-result-preview">
               <pre class="tool-result-scroll">{{ prettyJson(segment.input) }}</pre>
             </div>
-            <template v-if="segment.resultContent">
+            <template v-if="toolResultText(segment)">
               <div class="tool-card-section-label">{{ segment.isError ? 'Error' : 'Result' }}</div>
+              <div v-if="segment.status === 'running' && segment.outputPreview?.incomplete" class="tool-card-section-label">
+                Preview incomplete
+              </div>
               <div v-if="!segment.resultExpanded" class="tool-result-preview">
                 <pre class="tool-result-scroll">{{ segmentResultPreview(segment).text }}</pre>
               </div>
               <div v-else class="tool-result-body">
-                <pre class="tool-result-scroll">{{ segment.resultContent }}</pre>
+                <pre class="tool-result-scroll">{{ toolResultText(segment) }}</pre>
               </div>
               <button
                 v-if="segmentResultPreview(segment).omittedCount > 0"

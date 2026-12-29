@@ -104,6 +104,27 @@ All operations are scoped to the calling Session:
   returns only the last successful bounded live copy, if any, without calling
   the provider again. The copy is discarded on retirement, not persisted.
 
+### Live Tool output
+
+**Accepted on 2026-12-29; implemented locally. Release validation is pending.**
+
+`ToolExecutionContext` adds an optional `reportOutput?(text: string): void`
+method. It reports newly produced plain text without waiting for delivery.
+The Host binds it to the accepted execution; callers supply no identity or
+routing and obtain no authorization by reporting. `exec` is the first
+producer and reports its existing combined stdout/stderr from the authorized
+process. `ProcessRegistry` continues to own captured and final process output.
+
+The first valid non-empty report while running makes the execution eligible
+for [Channel presentation](channel.md#tool-output-presentation), even if it
+settles before a preview can flush. Yield and a cancellation request do not
+close reporting. The start of terminal sealing closes it; late text is ignored
+and unsent preview text may be discarded. Reporting does not reset deadlines,
+change authorization or execution ownership, or affect the Tool input schema.
+Reports are not persisted, replayed, inserted into Model input, or used to
+wake the Model. On-demand `tool_ctl snapshot` and final result delivery are
+unchanged.
+
 ## Policy and visibility
 
 Tool-name policy has only deny. It removes matching Provider-visible definitions

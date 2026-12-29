@@ -31,6 +31,12 @@ import type { RuntimeReloadResult } from '../../src/runtime/composition/runtime-
 import { createBuiltinLlmProviderUnit } from '../../src/builtins/providers/builtin/index.js';
 import { RuntimeDeadlineBudget, DEFAULT_RUNTIME_DEADLINE_POLICY, createSystemRuntimeDeadlineDriver } from '../../src/runtime/runtime-deadline.js';
 import { SessionPermissionRegistry } from '../../src/runtime/session/SessionPermissionRegistry.js';
+import { createExecTool } from '../../src/builtins/tools/environment/process/exec-tool.js';
+import { processRegistry } from '../../src/builtins/tools/environment/process/process-registry.js';
+import { DefaultAsyncToolExecutionFramework } from '../../src/core/runner/async-tools/framework.js';
+import { ToolExecutionRuntimeState } from '../../src/core/runner/async-tools/runtime-state.js';
+import { SessionExecutions } from '../../src/core/runner/async-tools/session-executions.js';
+import { SessionManager } from '../../src/core/session/index.js';
 import { object, parseSection } from './client/src/client/settings.js';
 
 const CLIENT_FILE_PATH = fileURLToPath(
@@ -2378,6 +2384,10 @@ describe('WebSocketChannel', () => {
         { type: 'text_delta', sessionId: 'B', turnId: 'b-turn', messageId: 'message', text: 'B text' },
         { type: 'tool_call_requested', sessionId: 'B', turnId: 'b-turn',
           callId: 'call', name: 'work', input: {} },
+        { type: 'tool_output_delta', sessionId: 'B', turnId: 'b-turn',
+          callId: 'call', executionId: 'work-execution', seq: 1, text: 'preview' },
+        { type: 'tool_output_terminal', sessionId: 'B', turnId: 'b-turn',
+          callId: 'call', executionId: 'work-execution', outcome: 'success', content: 'final' },
         { type: 'run_end', sessionId: 'B', turnId: 'b-turn', requestId: 'request',
           result: { text: 'B text', content: [], stopReason: 'end_turn',
             usage: { inputTokens: 1, outputTokens: 1 }, toolRounds: 0 } },
@@ -2402,6 +2412,84 @@ describe('WebSocketChannel', () => {
         message: 'run_turn requires an active subscription for the Session.',
       }));
       expect(handler).not.toHaveBeenCalled();
+    });
+    describe('Tool output presentation', () => {
+      it.each([false, true])('delivers real exec preview before exit and final despite socket backlog (Yield: %s)', async yielded => {
+        const directory = await mkdtemp(join(tmpdir(), 'ws-exec-preview-'));
+        temporaryDirectories.push(directory);
+        const sessionId = '00000000-0000-4000-8000-000000000301';
+        const sessionManager = new SessionManager(directory);
+        await sessionManager.materializeSession({ sessionId, createdAt: Date.now() });
+        const transport = channel = createChannel({ port: 0 });
+        transport.onMessage(async () => undefined);
+        await transport.start();
+
+        const received: Record<string, unknown>[][] = [];
+        for (const clientId of ['healthy-preview', 'slow-preview']) {
+          const socket = await connectClient(transport);
+          clients.push(socket);
+          socket.send(JSON.stringify({ type: 'hello', clientId }));
+          await expectMessage(socket, { type: 'hello_ack', clientId });
+          subscribe(transport, clientId, sessionId);
+          const messages: Record<string, unknown>[] = [];
+          received.push(messages);
+          socket.on('message', raw => messages.push(JSON.parse(raw.toString())));
+        }
+        const [healthy, slow] = received;
+        const slowSocket = (transport as unknown as { clients: Map<string, WebSocket> }).clients.get('slow-preview')!;
+        const bufferedAmount = vi.spyOn(slowSocket, 'bufferedAmount', 'get').mockReturnValue(256 * 1024 - 1);
+
+        const registry = new SessionExecutions();
+        const handoff = vi.fn(() => { throw new Error('continuation unavailable'); });
+        registry.setCompletionHandoff(handoff);
+        registry.setOutputPresentation(event => transport.send(event));
+        const framework = new DefaultAsyncToolExecutionFramework({
+          sessionManager, sessionExecutions: registry, runtimeState: new ToolExecutionRuntimeState(),
+          reportDetachedFailure: vi.fn(),
+        });
+        const exec = createExecTool(directory);
+        const command = `node -e "const fs = require('node:fs'); let second = false; console.log('first'); const timer = setInterval(() => { if (!second && fs.existsSync('continue')) { second = true; console.error('second'); } if (second && fs.existsSync('finish')) clearInterval(timer); }, 20)"`;
+        const turnId = 'original-turn';
+        const callId = 'exec-call';
+        const signal = new AbortController().signal;
+        try {
+          const { executionId } = await framework.submit({
+            callId, toolName: exec.name, unitId: 'builtin-environment',
+            input: { command }, execute: exec.execute, ...(yielded ? { yieldAfterMs: 0 } : {}),
+          }, { sessionId, turnId, subagentDepth: 0, signal, authorize: async () => {} });
+          const identity = { sessionId, turnId, callId, executionId };
+          await vi.waitFor(() => expect(healthy).toEqual([
+            { type: 'tool_output_delta', ...identity, seq: 1, text: 'first\n' },
+          ]), { timeout: 4_000 });
+          expect(sessionManager.getAsyncToolRecords(sessionId).map(record => record.type))
+            .toEqual(['tool_execution_accepted']);
+          if (yielded) {
+            await expect(framework.waitForNextEvent(signal)).resolves.toEqual({ type: 'execution_yielded', executionId });
+            framework.releaseTurn();
+          }
+
+          await writeFile(join(directory, 'continue'), '');
+          await vi.waitFor(() => expect(healthy[1]).toEqual({
+            type: 'tool_output_delta', ...identity, seq: 2, text: 'second\n',
+          }));
+          expect(slow).toEqual([]);
+
+          await writeFile(join(directory, 'finish'), '');
+          const final = { type: 'tool_output_terminal', ...identity, outcome: 'success', content: 'first\nsecond\n' };
+          await vi.waitFor(() => {
+            expect(healthy.slice(2)).toEqual([final]);
+            expect(slow).toEqual([final]);
+          });
+          expect(sessionManager.getAsyncToolRecords(sessionId).at(-1)).toMatchObject({
+            type: 'tool_execution_terminal', executionId, outcome: final.outcome, content: final.content,
+          });
+          if (yielded) expect(handoff).toHaveBeenCalledTimes(1);
+          registry.retire(executionId);
+        } finally {
+          bufferedAmount.mockRestore();
+          await processRegistry.cleanupSession(sessionId);
+        }
+      }, 12_000);
     });
 
     it('uses current subscriptions after unsubscribe and reconnect, not cached ancestor audiences', async () => {

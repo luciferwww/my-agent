@@ -281,6 +281,20 @@ export class RuntimeApp {
       input.onEvent,
     );
     app.fanoutAgentEvent = input.fanoutAgentEvent;
+    app.resources.sessionExecutions.setOutputPresentation(event => {
+      const reportFailure = (error: unknown): void => {
+        log.warn('Tool output presentation Fanout failed', {
+          executionId: event.executionId,
+          eventType: event.type,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      };
+      try {
+        void input.fanoutAgentEvent(event).catch(reportFailure);
+      } catch (error) {
+        reportFailure(error);
+      }
+    });
     app.resources.sessionExecutions.setCompletionHandoff((sessionId, completion) => {
       app.enqueueHostCompletion(sessionId, completion);
     });

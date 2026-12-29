@@ -134,6 +134,40 @@ describe('DefaultAsyncToolExecutionFramework', () => {
     });
   });
 
+  it('flushes a bounded UTF-8 suffix on the first timer and discards a pending batch on settlement', async () => {
+    vi.useFakeTimers();
+    const registry = new SessionExecutions();
+    const publish = vi.fn();
+    registry.setOutputPresentation(publish);
+    const subject = framework(registry);
+    const pending = deferred<ToolExecutionOutput>();
+    let report!: NonNullable<SupervisedToolExecutionContext['reportOutput']>;
+    const { executionId } = await subject.submit(call('stream', (_input, execution) => {
+      report = execution.reportOutput!;
+      return pending.promise;
+    }), context());
+
+    report('omitted\n');
+    await vi.advanceTimersByTimeAsync(99);
+    report('\u{1F680}'.repeat(2048) + 'end');
+    expect(publish).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(publish).toHaveBeenCalledExactlyOnceWith({
+      type: 'tool_output_delta', sessionId: SESSION_ID, turnId: 'turn-1', callId: 'stream',
+      executionId, seq: 1, text: '\u{1F680}'.repeat(2047) + 'end', truncated: true,
+    });
+    report('pending');
+    pending.resolve({ outcome: 'success', content: 'authoritative' });
+    await subject.waitForNextEvent(new AbortController().signal);
+    report('late');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish).toHaveBeenLastCalledWith({
+      type: 'tool_output_terminal', sessionId: SESSION_ID, turnId: 'turn-1', callId: 'stream',
+      executionId, outcome: 'success', content: 'authoritative',
+    });
+  });
+
   it('keeps Session ownership through terminal persistence until completion handoff', async () => {
     const pending = deferred<ToolExecutionOutput>();
     const persistenceStarted = deferred<void>();

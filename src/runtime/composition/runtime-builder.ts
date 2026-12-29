@@ -166,6 +166,8 @@ export async function buildRuntimeHandle(
     { readonly owner: string; readonly eventType: string; readonly promise: Promise<void> }
   >();
   const fanoutFailures: Array<{ owner: string; eventType: string; message: string }> = [];
+  const previewSends = new WeakSet<ChannelRuntimeBinding>();
+  const previewFailures = new WeakSet<ChannelRuntimeBinding>();
   const sessionPermissionListeners = new Set<(state: SessionPermissionState) => void>();
   let unsubscribeSessionPermissionBridge: (() => void) | undefined;
   let fanoutSequence = 0;
@@ -186,6 +188,26 @@ export async function buildRuntimeHandle(
     const channels = ownerTurnId
       ? kernel?.channelBindingsForTurn(ownerTurnId) ?? compositionManager?.currentChannelBindings() ?? []
       : compositionManager?.currentChannelBindings() ?? [];
+    if (event.type === 'tool_output_delta') {
+      for (const channel of channels) {
+        if (previewSends.has(channel)) continue;
+        const reportFailure = (): void => {
+          if (previewFailures.has(channel)) return;
+          previewFailures.add(channel);
+          log.warn('Tool output preview send failed', { channelId: channel.id });
+        };
+        try {
+          const delivery = channel.send(event, routing);
+          if (delivery) {
+            previewSends.add(channel);
+            void delivery.catch(reportFailure).finally(() => previewSends.delete(channel));
+          }
+        } catch {
+          reportFailure();
+        }
+      }
+      return Promise.resolve();
+    }
     const deliveries: Promise<void>[] = [];
     const terminal = event.type === 'run_end' || event.type === 'request_end'
       || event.type === 'subagent_end' || event.type === 'background_executions';
@@ -220,7 +242,7 @@ export async function buildRuntimeHandle(
     for (const channel of channels) {
       track(`channel:${channel.id}`, () => channel.send(event, routing));
     }
-    if (userObserver) {
+    if (userObserver && event.type !== 'tool_output_terminal') {
       track('observer:onAgentEvent', () => userObserver(event));
     }
     return Promise.all(deliveries).then(() => undefined);

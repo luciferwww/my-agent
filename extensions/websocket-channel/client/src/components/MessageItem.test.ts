@@ -67,6 +67,28 @@ function renderConversation(items: ConversationItem[], children: Record<string, 
   }));
 }
 
+it('renders live tool output only in the expanded running card Result', async () => {
+  const segment: conversation.ConversationSegment = {
+    id: 'exec', type: 'tool_call', name: 'exec', status: 'running',
+    outputPreview: { seq: 2, text: 'new <output>', incomplete: true },
+  };
+  const item: ConversationItem = {
+    id: 'turn', kind: 'turn', label: 'Assistant', turnId: 'turn', timestamp: 1, segments: [segment],
+  };
+  expect(await render(item)).not.toContain('new &lt;output&gt;');
+  segment.expanded = true;
+  const preview = await render(item);
+  expect(preview).toContain('>Result<');
+  expect(preview).toContain('Preview incomplete');
+  expect(preview).toContain('new &lt;output&gt;');
+  segment.status = 'success';
+  segment.resultContent = 'final output';
+  const final = await render(item);
+  expect(final).toContain('final output');
+  expect(final).not.toContain('new &lt;output&gt;');
+  expect(final).not.toContain('Preview incomplete');
+});
+
 it('renders absolute Markdown image paths through the preview route in live and history messages', async () => {
   const markdown = '![diagram](C:/Users/alice/diagram.png)';
   const live = {

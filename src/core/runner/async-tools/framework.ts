@@ -12,6 +12,7 @@ import {
 import { bindToolTurnAuthority, ConfirmedToolCancellation, unbindToolTurnAuthority } from '../../tools/execution.js';
 import type { ToolExecutionContext, ToolModelImage } from '../../tools/types.js';
 import { TOOL_CTL_NAME } from '../../tools/tool-control.js';
+import type { ToolOutputPresentationEvent } from '../types.js';
 import type {
   AdmittedToolCall,
   AsyncToolExecutionFramework,
@@ -47,6 +48,24 @@ interface TurnBinding {
 }
 
 const noSlot: ToolExecutionSlotLease = Object.freeze({ release: () => {} });
+const PREVIEW_BATCH_BYTES = 8 * 1024;
+const PREVIEW_BATCH_MS = 100;
+
+interface PendingPreview {
+  seq: number;
+  text: string;
+  truncated: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+function outputIdentity(entry: SessionExecution) {
+  return {
+    sessionId: entry.sessionId,
+    executionId: entry.executionId,
+    turnId: entry.turnId,
+    callId: entry.call.callId,
+  };
+}
 
 export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFramework {
   private readonly sessionManager: SessionManager;
@@ -61,6 +80,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
   private readonly waiting = new Set<string>();
   private readonly turnBindings = new Map<string, TurnBinding>();
   private readonly events: TurnExecutionEvent[] = [];
+  private readonly previews = new Map<string, PendingPreview>();
   private observing = true;
   private released = false;
   private readonly waiters: Array<{
@@ -272,6 +292,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     try {
       const binding = this.turnBindings.get(entry.executionId);
       if (!binding) throw new Error(`Turn binding for execution "${entry.executionId}" is missing.`);
+      const publish = this.sessionExecutions.getOutputPresentation();
       const executionContext = bindToolTurnAuthority({
         sessionId: entry.sessionId,
         subagentDepth: entry.subagentDepth,
@@ -282,6 +303,7 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         registerSnapshot: (provider) => {
           entry.attachSnapshotProvider(provider);
         },
+        ...(publish ? { reportOutput: (text: string) => this.reportOutput(entry, text, publish) } : {}),
         authorize: (request) => {
           if (entry.yielded) {
             return Promise.reject(new ToolAuthorizationError(
@@ -347,6 +369,45 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     this.emitEvent({ type: 'execution_yielded', executionId: entry.executionId });
   }
 
+  private reportOutput(
+    entry: SessionExecution,
+    text: string,
+    publish: (event: ToolOutputPresentationEvent) => void,
+  ): void {
+    if (entry.retired || entry.location !== 'turn' || !entry.isNonterminalForControl()) return;
+    if (typeof text !== 'string') throw new TypeError('Tool output must be text.');
+    if (text.length === 0) return;
+    let preview = this.previews.get(entry.executionId);
+    if (!preview) {
+      preview = { seq: 0, text: '', truncated: false };
+      this.previews.set(entry.executionId, preview);
+    }
+    // Skip an oversized prefix before encoding; no retained batch can contain it.
+    const suffix = Buffer.from(preview.text + text.slice(-PREVIEW_BATCH_BYTES), 'utf8');
+    let start = Math.max(0, suffix.length - PREVIEW_BATCH_BYTES);
+    if (start > 0) {
+      while ((suffix[start] & 0xc0) === 0x80) start++;
+    }
+    preview.text = suffix.toString('utf8', start);
+    preview.truncated ||= start > 0 || text.length > PREVIEW_BATCH_BYTES;
+    if (preview.timer) return;
+    const pending = preview;
+    pending.timer = setTimeout(() => {
+      pending.timer = undefined;
+      if (entry.retired || !entry.isNonterminalForControl()) return;
+      const event = {
+        type: 'tool_output_delta' as const,
+        ...outputIdentity(entry),
+        seq: ++pending.seq,
+        text: pending.text,
+        ...(pending.truncated ? { truncated: true as const } : {}),
+      };
+      pending.text = '';
+      pending.truncated = false;
+      publish(event);
+    }, PREVIEW_BATCH_MS);
+  }
+
   private async handleSettlement(
     entry: SessionExecution,
     fact: ExecutionTerminalFact,
@@ -398,6 +459,11 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
     modelImage?: ToolModelImage,
   ): Promise<void> {
     if (!entry.beginTerminal(fact)) return;
+    const preview = this.previews.get(entry.executionId);
+    if (preview) {
+      clearTimeout(preview.timer);
+      this.previews.delete(entry.executionId);
+    }
     const candidate = entry.terminalCandidate;
     if (!candidate) return;
     if (!entry.implementationStarted) entry.slot.release();
@@ -415,6 +481,12 @@ export class DefaultAsyncToolExecutionFramework implements AsyncToolExecutionFra
         error: error instanceof Error ? error : new Error(String(error)),
       });
       return;
+    }
+
+    if (preview) {
+      this.sessionExecutions.getOutputPresentation()?.({
+        type: 'tool_output_terminal', ...outputIdentity(entry), ...candidate,
+      });
     }
 
     if (quarantine) {
