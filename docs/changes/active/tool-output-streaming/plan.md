@@ -80,6 +80,20 @@ scope, validation and closeout status remain unchanged.
   to accommodate the failure. TOS-1 remains active pending separate
   closeout approval.
 
+### Yield preview continuity retest
+
+- On Windows at `65416cf`, Chromium used the rebuilt Standalone Host and
+  bundled WebSocket client with an isolated Agent Home and a loopback
+  model fixture. A manually approved `exec` used `yieldAfterMs: 5000`.
+  Preview frames 1 and 2 contained `STREAM_START` and `tick 1`. After the
+  originating Turn's `run_end` and the subsequent `session_history`
+  response, both lines remained visible on the original running Tool Card.
+  Frame 3 then appended `tick 2` without showing `Preview incomplete`.
+- On exit, one terminal frame updated that same card to Succeeded with
+  `STREAM_START`, `tick 1`, `tick 2`, and `STREAM_DONE` in order, each once.
+  The background list cleared. The preview was absent from the Transcript
+  and pre-exit model input; the final result reached the model after exit.
+
 ## Gates and handoff
 
 - Under the [Development Workflow](../../../governance/development-workflow.md),
