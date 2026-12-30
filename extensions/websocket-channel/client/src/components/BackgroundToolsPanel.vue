@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Square } from '@lucide/vue';
 import type { BackgroundToolRow } from '../client/background-tools';
 
 defineProps<{ tools: readonly BackgroundToolRow[]; error: string }>();
@@ -17,11 +18,11 @@ const emit = defineEmits<{ stop: [executionId: string] }>();
           </div>
           <button
             type="button"
-            class="secondary stop-tool"
+            class="icon-button"
             :aria-label="`Stop ${tool.command}`"
             :disabled="tool.status === 'stopping'"
             @click="emit('stop', tool.executionId)"
-          />
+          ><Square aria-hidden="true" /></button>
         </div>
         <pre v-if="tool.preview?.text">{{ tool.preview.text }}</pre>
       </div>
@@ -45,13 +46,9 @@ summary {
 .tool-row { padding: 8px 10px; }
 .tool-row + .tool-row { border-top: 1px solid var(--border); }
 .tool-line { display: flex; justify-content: space-between; align-items: start; gap: 10px; }
+.tool-line > .icon-button { flex: none; }
 code { overflow-wrap: anywhere; }
 .tool-state { display: block; color: var(--muted); font-size: 12px; }
-.stop-tool {
-  display: grid; place-items: center; width: 30px; height: 30px; flex: none; padding: 0;
-  background: var(--on-accent);
-}
-.stop-tool::before { content: ""; width: 9px; height: 9px; background: #000; border-radius: 1px; }
 pre {
   margin: 6px 0 0; padding: 6px 8px; overflow: auto; border-radius: 6px;
   background: var(--surface-soft); color: var(--text); font-size: 12px; line-height: 1.5;
