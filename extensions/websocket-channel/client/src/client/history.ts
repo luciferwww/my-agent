@@ -447,7 +447,7 @@ function preservedSegmentState(
 ): Pick<PresentationSegment,
   'expanded' | 'resultExpanded' | 'subagentExpanded'
   | 'subagentSessionId' | 'subagentStatus' | 'subagentOutcome'
-  | 'outputTerminal' | 'status' | 'resultContent' | 'isError'> {
+  | 'outputPreview' | 'outputTerminal' | 'status' | 'resultContent' | 'isError'> {
   return {
     expanded: current.type === 'tool_call'
       && (current.status === 'success' || current.status === 'error')
@@ -463,7 +463,10 @@ function preservedSegmentState(
         status: previous.status,
         resultContent: previous.resultContent,
         isError: previous.isError,
-      } : {}),
+      } : current.type === 'tool_call' && current.status === 'running'
+        && previous.status === 'running' && previous.outputPreview
+        && current.executionId !== undefined && current.executionId === previous.executionId
+        ? { outputPreview: previous.outputPreview } : {}),
     ...(previous.subagentStatus === 'terminal' && current.subagentStatus !== 'terminal'
       ? {
           subagentSessionId: previous.subagentSessionId,

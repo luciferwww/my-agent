@@ -60,6 +60,25 @@ function texts(items: ConversationItem[]): string[] {
 }
 
 describe('recursive execution presentation', () => {
+  it('keeps the live Result contiguous when History replaces the ended Turn of a running execution', () => {
+    const { event, root, history, view } = setup();
+    const identity = { sessionId: 'root', turnId: 'root-turn', callId: 'exec', executionId: 'execution' };
+    event({ type: 'tool_call_requested', ...identity, name: 'exec' });
+    event({ type: 'tool_use', ...identity, name: 'exec' });
+    event({ type: 'tool_output_delta', ...identity, seq: 1, text: 'first\n' });
+
+    history([assistant('entry', 'root', [{
+      type: 'tool_use', id: 'exec', name: 'exec', execution_id: 'execution', status: 'running',
+    }])], [], true);
+    expect(root.chatItems.some(item => item.turnId === identity.turnId)).toBe(false);
+    event({ type: 'tool_output_delta', ...identity, seq: 2, text: 'second\n' });
+
+    const cards = view().items.flatMap(item => item.segments ?? []);
+    expect(cards).toHaveLength(1);
+    expect(toolResultText(cards[0])).toBe('first\nsecond\n');
+    expect(cards[0].outputPreview?.incomplete).toBe(false);
+  });
+
   it.each([false, true])('keeps output in the original running Result and settles once (ordinary result first: %s)', ordinaryFirst => {
     const { event, root, history, view } = setup();
     const identity = { sessionId: 'root', turnId: 'root-turn', callId: 'exec', executionId: 'execution' };

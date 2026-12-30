@@ -5,9 +5,9 @@
 > Design accepted by project owner: 2026-12-29
 > Owner: Project owner
 > Type: Architecture Slice
-> Specification: [Tool Output Streaming Specification](specification.md) (Implemented locally)
+> Specification: [Tool Output Streaming Specification](specification.md) (Implemented in `1b6056c`)
 > Related delivery: [Tool Yield and Cancellation](../../archive/tool-yield-and-cancellation/plan.md)
-> Authorization: The project owner approved TOS-1 implementation and focused validation on 2026-12-29. Broader checks, commit, and closeout are not authorized.
+> Authorization: The project owner approved TOS-1 implementation and focused validation on 2026-12-29. On 2026-12-30, the owner accepted the shared regression evidence and environment exception and chose to keep the Change active. No further regression run, commit, or closeout was authorized at this gate.
 
 ## Outcome and scope
 
@@ -55,6 +55,30 @@ scope, validation and closeout status remain unchanged.
   an injected continuation handoff failure did not block the final frame.
 - `npm run lint` passed, including Host, extension, and Vue type checks.
 - These checks do not release the broader validation or closeout gates.
+
+## Browser acceptance evidence (2026-12-30)
+
+- On Windows at `5038719`, Chromium connected to the built Standalone Host
+  and bundled WebSocket client using an isolated Agent Home and a loopback
+  model fixture. Two manually approved `exec` calls ran the same gated,
+  two-line command. Each original Tool Card started collapsed. Once opened,
+  it showed both lines while the process was still running. In the Yield
+  case, the second line arrived after the originating Turn ended. On exit,
+  each original card showed one successful Result containing both lines.
+- Neither Transcript contained preview events or partial preview records.
+  The model request issued after Yield, while the process was still live,
+  contained no preview text. Normal final-result delivery remained intact.
+- The [BTP-1 regression record](../../archive/background-tools-panel/specification.md#validation-and-closeout)
+  covers the same delivery branch with TOS-1 included: release build
+  passed, unit tests reported 2,396 passed, 12 skipped and one failed
+  because the host lacked `D:\`, and integration tests reported 51 passed
+  and five skipped. After the BTP-1 boundary fix, the release build,
+  133 related tests and all 16 architecture checks passed. These are
+  shared branch results, not a new TOS-1 full-suite run. On 2026-12-30,
+  the owner accepted these results and the existing `D:\` fixture failure
+  as an environment exception for TOS-1. No test was modified or skipped
+  to accommodate the failure. TOS-1 remains active pending separate
+  closeout approval.
 
 ## Gates and handoff
 

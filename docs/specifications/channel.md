@@ -513,9 +513,10 @@ preview incomplete.
 Trimming preserves valid Unicode boundaries. The terminal result replaces the
 preview, so a final skipped batch needs no separate notification.
 Disconnect clears preview text, sequence and incomplete state without
-clearing a known terminal result. Conversation preview state is local to the loaded card.
-It need not survive a History rebuild; do not add a cross-History cache or
-replay path.
+clearing a known terminal result. A History refresh preserves the loaded
+card's preview state when it still represents the same running execution,
+including when the originating Turn ends after Yield. Do not cache or replay
+previews for unloaded cards.
 
 The execution framework dispatches the terminal projection after the existing
 terminal append succeeds and before Runner or continuation delivery, without

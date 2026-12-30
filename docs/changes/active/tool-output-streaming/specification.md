@@ -92,10 +92,11 @@ never bind the client's active Turn.
   Update only the text in its existing Result area, and only while the
   execution is running and the card has no terminal result. Do not create
   a card, bind the active Turn, or change card status or disclosure state.
-  If the card is not loaded, discard the delta. Preview state belongs only
-  to the loaded card and may be lost on a History rebuild. Disconnect clears
-  preview text, sequence and incomplete state, not known final results.
-  There is no cross-History preview cache or replay.
+  If the card is not loaded, discard the delta. When History refreshes the
+  same loaded card for the same running execution, preserve its preview
+  text, sequence and incomplete state, including when the originating
+  Turn ends after Yield. Disconnect clears preview state, not known final
+  results. Do not cache or replay previews for unloaded cards.
 
 ## Settlement and failure
 
@@ -139,8 +140,10 @@ model-facing Tool Result or a new execution or completion record.
    Yield, the first line appears in the expanded original card before the
    command exits. The preview does not open a collapsed card.
 2. When the command Yields between lines, the later delta updates that same
-   card and does not affect another execution, Session or active Turn. If the
-   original card is not loaded, there is no misplaced or newly created card.
+   card and appends to the existing preview if the sequence is contiguous,
+   even after the Turn-end History refresh. It does not affect another
+   execution, Session or active Turn. If the original card is not loaded,
+   there is no misplaced or newly created card.
 3. The same card shows the final result once, including if continuation
    startup fails. Either order of the two result events yields a single
    result with the authoritative outcome. A late preview cannot overwrite
