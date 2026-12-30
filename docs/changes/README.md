@@ -13,11 +13,12 @@ retaining a Change record.
 
 ## Active
 
-- [Tool Output Streaming](active/tool-output-streaming/plan.md) — [Design](active/tool-output-streaming/specification.md) accepted on 2026-12-29 and implemented locally. Bounded live `exec` output in the original WebSocket Tool Card, with or without Yield; the persisted terminal result replaces the preview independently of continuation. Focused checks passed; broader validation and closeout remain pending.
 - [Remove Model-Call Limit](active/remove-model-call-limit/plan.md) — Proposed independent companion Small Change: [ADR-041](../decisions/adr-041-remove-model-call-count-limit.md), [Plan](active/remove-model-call-limit/plan.md) and [Specification](active/remove-model-call-limit/specification.md) remove `agents.maxLlmCallsPerTurn`, Runner quota/reserve behavior and produced `max_llm_calls` outcomes while explicitly rejecting old config and retaining historical read tolerance; not approved for implementation.
 - [Classic Theme Refresh](active/classic-theme-refresh/design.md) — Approved for Delivery: unified Light/Dark appearance with System / Light / Dark selection, retiring Classic/Botanical while retaining user-message bubbles; includes Chinese-friendly typography and a [static visual prototype](active/classic-theme-refresh/mockup.html). Implementation and validation are in progress.
 
 ## Archived
+
+- [Tool Output Streaming](archive/tool-output-streaming/plan.md) — **Archived on 2026-12-30** with owner approval. Bounded live `exec` output stays on the original WebSocket Tool Card, including through the Turn-end History refresh after Yield. The persisted terminal result replaces the preview independently of continuation. See the [stable Channel contract](../specifications/channel.md#tool-output-presentation) and [browser and shared regression evidence](archive/tool-output-streaming/plan.md#browser-acceptance-evidence-2026-12-30), including the accepted Windows `D:\` environment exception.
 
 - [Background Tools Panel](archive/background-tools-panel/specification.md) — **Archived on 2026-12-29** with owner approval. BTP-1 delivers exact-Session snapshots of live yielded `exec` executions, single-execution Stop, and a bounded live preview above the WebSocket composer. See the [stable Channel contract](../specifications/channel.md#websocket-background-tools) and [validation record](archive/background-tools-panel/specification.md#validation-and-closeout), including the accepted Windows `D:\` environment exception.
 

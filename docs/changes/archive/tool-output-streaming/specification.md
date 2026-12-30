@@ -1,6 +1,6 @@
 # Tool Output Streaming Specification
 
-> Status: Implemented locally; release validation and closeout pending
+> Status: Implemented and validated for the recorded scope; archived on 2026-12-30
 > Date: 2026-12-29
 > Accepted by project owner: 2026-12-29
 > Owner: Project owner

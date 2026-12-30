@@ -1,13 +1,13 @@
 # Tool Output Streaming Plan
 
-> Status: Accepted
+> Status: Validated for the recorded scope; archived on 2026-12-30
 > Date: 2026-12-29
 > Design accepted by project owner: 2026-12-29
 > Owner: Project owner
 > Type: Architecture Slice
 > Specification: [Tool Output Streaming Specification](specification.md) (Implemented in `1b6056c`)
-> Related delivery: [Tool Yield and Cancellation](../../archive/tool-yield-and-cancellation/plan.md)
-> Authorization: The project owner approved TOS-1 implementation and focused validation on 2026-12-29. On 2026-12-30, the owner accepted the shared regression evidence and environment exception and chose to keep the Change active. No further regression run, commit, or closeout was authorized at this gate.
+> Related delivery: [Tool Yield and Cancellation](../tool-yield-and-cancellation/plan.md)
+> Authorization: The project owner approved TOS-1 implementation and focused validation on 2026-12-29. On 2026-12-30, the owner accepted the shared regression evidence and environment exception, initially kept the Change active, and separately approved closeout after the Yield browser retest.
 
 ## Outcome and scope
 
@@ -54,7 +54,7 @@ scope, validation and closeout status remain unchanged.
   Yield. A slow socket skipped preview frames but received the final result;
   an injected continuation handoff failure did not block the final frame.
 - `npm run lint` passed, including Host, extension, and Vue type checks.
-- These checks do not release the broader validation or closeout gates.
+- These checks alone did not complete broader validation or authorize closeout.
 
 ## Browser acceptance evidence (2026-12-30)
 
@@ -68,7 +68,7 @@ scope, validation and closeout status remain unchanged.
 - Neither Transcript contained preview events or partial preview records.
   The model request issued after Yield, while the process was still live,
   contained no preview text. Normal final-result delivery remained intact.
-- The [BTP-1 regression record](../../archive/background-tools-panel/specification.md#validation-and-closeout)
+- The [BTP-1 regression record](../background-tools-panel/specification.md#validation-and-closeout)
   covers the same delivery branch with TOS-1 included: release build
   passed, unit tests reported 2,396 passed, 12 skipped and one failed
   because the host lacked `D:\`, and integration tests reported 51 passed
@@ -77,8 +77,7 @@ scope, validation and closeout status remain unchanged.
   shared branch results, not a new TOS-1 full-suite run. On 2026-12-30,
   the owner accepted these results and the existing `D:\` fixture failure
   as an environment exception for TOS-1. No test was modified or skipped
-  to accommodate the failure. TOS-1 remains active pending separate
-  closeout approval.
+  to accommodate the failure.
 
 ### Yield preview continuity retest
 
@@ -94,17 +93,15 @@ scope, validation and closeout status remain unchanged.
   The background list cleared. The preview was absent from the Transcript
   and pre-exit model input; the final result reached the model after exit.
 
-## Gates and handoff
+## Closeout
 
-- Under the [Development Workflow](../../../governance/development-workflow.md),
-  design acceptance and focused Delivery authorization are recorded separately.
-  If the accepted seam cannot deliver the original execution's terminal fact
-  without coupling UI to continuation, stop for a design decision; do not add
-  a second completion path.
-- Record observed acceptance evidence before proposing closeout. Broader
-  regression validation, commits, and closeout require separate authorization.
-- After validation, update contract and delivery status with observed evidence
-  at the appropriate approved gate.
+- On 2026-12-30, the project owner approved archiving TOS-1 based on the
+  focused checks, shared regression evidence with the accepted `D:\`
+  environment exception, and the Yield browser retest recorded above. No
+  new full-suite run was performed for closeout.
+- The durable contracts remain in [Tools and Hooks](../../../specifications/tools-and-hooks.md#live-tool-output)
+  and [Channel](../../../specifications/channel.md#tool-output-presentation).
+  Closeout changed only the Change records and links.
 
 ## Design evidence
 

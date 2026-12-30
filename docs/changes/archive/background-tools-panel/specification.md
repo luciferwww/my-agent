@@ -3,7 +3,7 @@
 > Status: Archived on 2026-12-29 with owner approval
 > Date: 2026-12-29
 > Stable contract: [WebSocket Background Tools](../../../specifications/channel.md#websocket-background-tools)
-> Related: [Tool Yield and Cancellation](../tool-yield-and-cancellation/plan.md), [Tool Output Streaming](../../active/tool-output-streaming/specification.md)
+> Related: [Tool Yield and Cancellation](../tool-yield-and-cancellation/plan.md), [Tool Output Streaming](../tool-output-streaming/specification.md)
 
 ## Scope
 
