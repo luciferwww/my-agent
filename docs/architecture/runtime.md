@@ -369,13 +369,19 @@ The query does not capture a generation pin, call Provider code, or perform I/O.
 Channel input follows this order:
 
 ```text
-normalize media and assemble the accepted message
+validate optional caller inputTokenLimit and normalize reasoning preference
+  -> normalize media and assemble the accepted message
   -> normalize the optional explicit Model reference
   -> recheck Runtime intake phase
   -> emit user_message
   -> append a QueuedUserMessage to the per-Session FIFO
   -> schedule the Session if idle
 ```
+
+An invalid `inputTokenLimit` fails with `REQUEST_INVALID` before media
+processing or enqueue. An accepted value is stored only on the queued user item;
+it is not persisted in Session state or included in `user_message`. A caller
+budget applies only when that item starts a new Root Turn.
 
 Image intake is atomic. Runtime validates and normalizes inbound image data, writes the complete image set under the owning Session's files, and builds Session-relative references before `user_message` or queueing. Runner persists those references with the accepted message. Any validation or write failure rejects the complete message before persistence, model resolution, or Provider invocation; Runtime never admits the text or remaining images alone.
 
@@ -387,8 +393,9 @@ The private `SessionMessageScheduler` owns the FIFO of user requests and Host
 completions, Root busy/reservation state, and wake-only waiters. Standalone
 selection removes a queue head and reserves its Session synchronously before
 launch. An idle Host head starts a normal Root Turn with Host input and current
-generation bindings. It inherits no user authorization or prior Origin route.
-RuntimeApp uses
+generation bindings. It inherits no user authorization, prior Origin route, or
+caller input budget. An active Turn keeps its effective budget when it claims a
+Host completion. RuntimeApp uses
 read-only work queries for Session operations and pending Abort discovery; it
 retains phase admission, actual execution, request gates, routing/events,
 generation pins, and cancellation controllers. There is no second scheduling
@@ -402,7 +409,7 @@ selected message.
 
 When `agents.steeringEnabled` is true, Runner may request a claim at a safe point after persistence and before another permitted Model call. Runtime synchronously peeks from the FIFO head and splices the largest contiguous compatible prefix:
 
-- message `modelReference` and `reasoning` apply only when that message starts a new Turn; they neither restrict steering eligibility nor change the active Turn's Model or reasoning policy;
+- message `modelReference`, `reasoning`, and `inputTokenLimit` apply only when that message starts a new Turn; a claimed steering message's budget is unused, and its options neither restrict steering eligibility nor change the active Turn's Model, reasoning policy, or input budget;
 - clearly unsupported media stops claim, while unknown capability is fail-open.
 
 Host completions remain eligible at the same boundaries even when user steering

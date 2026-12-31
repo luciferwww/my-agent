@@ -480,8 +480,10 @@ describe('session-scoped composer preferences', () => {
     expectSelection('beta', 'On', 'High');
     expect(socket.send).toHaveBeenCalledWith({
       type: 'run_turn', sessionId: 'created', message: 'Test preference snapshot',
-      modelReference: { providerId: 'builtin', modelId: 'beta' },
-      reasoning: { thinking: 'on', effort: 'high' },
+      options: {
+        modelReference: { providerId: 'builtin', modelId: 'beta' },
+        reasoning: { thinking: 'on', effort: 'high' },
+      },
     });
   });
 

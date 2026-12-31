@@ -135,16 +135,6 @@ export class BuiltinLlmProvider {
                 : { maximumOutputTokens: route.model.maximumOutputTokens }),
               ...(route.model.reasoning === undefined ? {} : { reasoning: route.model.reasoning }),
             }),
-            ...(route.model.outputTokenLimit === undefined
-              ? {}
-              : {
-                  invocationDefaults: Object.freeze({
-                    outputTokenLimit: resolveOutputTokenLimit(
-                      route.model.outputTokenLimit,
-                      route.model.maximumOutputTokens,
-                    ),
-                  }),
-                }),
           }),
         } as const;
       },
@@ -192,7 +182,7 @@ export class BuiltinModelRouter implements ModelInvocationPort {
 }
 
 function prepareRequest(request: ModelInvocationRequest, route: BuiltinRoute): ModelInvocationRequest {
-  const requestedLimit = request.outputTokenLimit ?? route.model.outputTokenLimit;
+  const requestedLimit = request.outputTokenLimit;
   return {
     ...request,
     model: route.model.modelId,

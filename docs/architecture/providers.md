@@ -216,8 +216,13 @@ independently declare positive safe-integer total Context, Prompt, and output
 limits. Its compatibility effective limit is the Prompt limit, otherwise the
 Context limit, otherwise the conservative `131,072` fallback. Tool and Media
 capabilities remain unknown and therefore fail open. Unknown models fail
-closed. Optional `outputTokenLimit` is published separately as an invocation
-default and clamped to known maximum output capability.
+closed. Built-in publishes no invocation output default: `maximumOutputTokens`
+is a capability fact only, while a generic Provider descriptor may still
+publish optional `invocationDefaults.outputTokenLimit` for Providers that choose
+to. Built-in clamps an explicit `ModelInvocationRequest.outputTokenLimit` to
+known maximum output capability; without one, OpenAI Responses and Chat
+Completions omit their wire cap and Anthropic Messages privately supplies its
+required `max_tokens: 4096` fallback.
 
 Each registration may also publish strictly validated reasoning capabilities
 and protocol-private mapping facts. The Copilot Provider derives effort

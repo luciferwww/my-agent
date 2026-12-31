@@ -128,28 +128,50 @@ describe('ModelTestRunner', () => {
     expect(unit.stop).toHaveBeenCalledTimes(2);
   });
 
-  it('uses the replacement candidate without inheriting an omitted saved output limit', async () => {
+  it('caps a Built-in Model Test by maximumOutputTokens without using an output default', async () => {
     const chat = vi.fn<ModelInvocationPort['chat']>(async () => modelResponse());
     const unit = testUnit(chat);
-    const source = settings.sources[0];
-    const document: AgentConfigDocument = {
-      llm: { builtin: { sources: [{
-        ...source, models: [{ ...source.models[0], outputTokenLimit: 16 }],
-      }] } },
-    };
     const { runner, state } = fixture({ createBuiltinProviderUnit: unit.factory });
-    state.document = structuredClone(document);
+    const original = structuredClone(state.document);
+    const capped = {
+      sources: [{
+        ...settings.sources[0],
+        models: [{ ...settings.sources[0].models[0], maximumOutputTokens: 32 }],
+      }],
+    };
 
-    expect(await runner.execute(candidate())).toMatchObject({ ok: true });
-    expect(chat).toHaveBeenNthCalledWith(1, expect.objectContaining({ outputTokenLimit: 16 }));
     expect(await runner.execute({
       ...candidate(), input: {
         reference: { providerId: 'builtin', modelId: 'relay:one' },
-        builtin: { settings, builtinModelFields: 'replace' },
+        builtin: { settings: capped, expectedRevision: 'saved' },
       },
     })).toMatchObject({ ok: true });
-    expect(chat).toHaveBeenNthCalledWith(2, expect.objectContaining({ outputTokenLimit: 64 }));
-    expect(state.document).toEqual(document);
+    expect(chat).toHaveBeenCalledWith(expect.objectContaining({ outputTokenLimit: 32 }));
+    expect(state.document).toEqual(original);
+  });
+
+  it('rejects a Built-in candidate carrying outputTokenLimit before invoking the model', async () => {
+    const chat = vi.fn<ModelInvocationPort['chat']>(async () => modelResponse());
+    const unit = testUnit(chat);
+    const { runner } = fixture({ createBuiltinProviderUnit: unit.factory });
+    const invalid = {
+      sources: [{
+        ...settings.sources[0],
+        models: [{ ...settings.sources[0].models[0], outputTokenLimit: 16 }],
+      }],
+    };
+
+    expect(await runner.execute({
+      ...candidate(), input: {
+        reference: { providerId: 'builtin', modelId: 'relay:one' },
+        builtin: { settings: invalid, expectedRevision: 'saved' },
+      },
+    })).toMatchObject({
+      ok: false,
+      error: { code: 'NAMESPACE_INVALID', fieldPath: 'llm.builtin.sources[0].models[0].outputTokenLimit' },
+    });
+    expect(unit.factory).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
   });
 
   it('pins the selected loaded generation across publication without reading saved state', async () => {

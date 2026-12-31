@@ -188,10 +188,11 @@ describe('Settings client', () => {
     const model = {
       modelId: 'model', protocol: 'openai-responses', endpoint: '/responses',
       maximumContextTokens: 200_000, maximumPromptTokens: 180_000,
-      maximumOutputTokens: 20_000, outputTokenLimit: 1000,
+      maximumOutputTokens: 20_000,
       reasoning: { thinking: ['on'], efforts: ['high'] },
     };
     expect(modelSettings(modelDraft(model))).toEqual(model);
+    expect(modelSettings(modelDraft({ ...model, outputTokenLimit: 1000 }))).toEqual(model);
     const section = parseSection({
       id: 'llm', revision: 'revision', restartRequired: false,
       settings: { builtin: { sources: [{ id: 'relay', baseURL: 'https://example.test', models: [model] }] } },

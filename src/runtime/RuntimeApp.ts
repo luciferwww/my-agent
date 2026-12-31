@@ -176,9 +176,10 @@ interface ActiveRootTree {
   controller?: AbortController;
 }
 
-type HostRunTurnParams = Omit<RunTurnParams, 'message' | 'originMessageId'> & {
+type HostRunTurnParams = Omit<RunTurnParams, 'message' | 'originMessageId' | 'inputTokenLimit'> & {
   readonly message?: never;
   readonly originMessageId?: never;
+  readonly inputTokenLimit?: never;
   readonly hostCompletion: HostTaskCompletion;
 };
 
@@ -870,6 +871,17 @@ export class RuntimeApp {
     channel: ChannelRuntimeBinding,
     req: ChannelRunRequest,
   ): Promise<void> {
+    if (
+      req.inputTokenLimit !== undefined
+      && (typeof req.inputTokenLimit !== 'number'
+        || !Number.isSafeInteger(req.inputTokenLimit)
+        || req.inputTokenLimit <= 0)
+    ) {
+      throw new ChannelOperationError(
+        'REQUEST_INVALID',
+        'Inbound message inputTokenLimit must be a positive safe integer.',
+      );
+    }
     let normalizedReasoning;
     try {
       normalizedReasoning = normalizeReasoningPreference(req.reasoning);
@@ -948,6 +960,7 @@ export class RuntimeApp {
         ? {}
         : { reasoningPreference: normalizedReasoning.preference }),
       reasoningPolicy: normalizedReasoning.policy,
+      ...(req.inputTokenLimit === undefined ? {} : { inputTokenLimit: req.inputTokenLimit }),
       routeContext: this.buildMessageRouteContext(channel, req),
       originMessageId: messageId,
     };
@@ -1121,6 +1134,7 @@ export class RuntimeApp {
         modelReference: item.modelReference,
         reasoningPreference: item.reasoningPreference,
         reasoningPolicy: item.reasoningPolicy,
+        ...(item.inputTokenLimit === undefined ? {} : { inputTokenLimit: item.inputTokenLimit }),
         turnId,
         originMessageId: item.originMessageId,
       });
@@ -1770,6 +1784,7 @@ export class RuntimeApp {
           ? {}
           : { reasoningPreference: normalizedReasoning.preference }),
         reasoningPolicy,
+        ...(params.inputTokenLimit === undefined ? {} : { inputTokenLimit: params.inputTokenLimit }),
         systemPrompt,
         turnId: params.turnId,
         toolProjection: snapshot.tools,

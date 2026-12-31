@@ -345,6 +345,17 @@ describe('loadAgentConfig', () => {
         },
       },
     }, 'llm.builtin.sources[0].models[0].endpoint'],
+    [{
+      llm: {
+        builtin: {
+          sources: [{
+            id: 'relay',
+            baseURL: 'https://example.test',
+            models: [{ modelId: 'a', protocol: 'openai-responses', outputTokenLimit: 4096 }],
+          }],
+        },
+      },
+    }, 'llm.builtin.sources[0].models[0].outputTokenLimit'],
     [{ agents: { steeringEnabled: 'yes' } }, 'agents.steeringEnabled'],
     [{ agents: { maxLlmCallsPerTurn: 0 } }, 'agents.maxLlmCallsPerTurn'],
     [{ agents: { maxLlmCallsPerTurn: 1.5 } }, 'agents.maxLlmCallsPerTurn'],

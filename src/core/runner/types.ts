@@ -82,6 +82,8 @@ interface RunParamsBase {
   reasoningPreference?: ReasoningPreference;
   /** Normalized policy fixed for this Turn and all of its normal Model calls. */
   reasoningPolicy?: ResolvedReasoningPolicy;
+  /** Optional caller input cap; can only tighten the model-derived input budget. */
+  inputTokenLimit?: number;
   /** System prompt built by the caller through prompt-builder. */
   systemPrompt: string;
   /** Unique Turn ID generated and passed by RuntimeApp. */

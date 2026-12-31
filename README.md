@@ -219,8 +219,10 @@ when supplied together.
 
 Declare optional model limits and `reasoning` controls only when verified for
 the deployment. Without Prompt/Context facts, Built-in budgeting falls back to
-`131072`, not a guarantee of endpoint capacity. `outputTokenLimit` is a separate
-generation cap. An optional relative model `endpoint` overrides the default
+`131072`, not a guarantee of endpoint capacity. `maximumOutputTokens` declares a
+model capability, not a per-request cap, and Built-in has no per-model
+`outputTokenLimit` default; a configuration carrying that old field is rejected
+with its field path. An optional relative model `endpoint` overrides the default
 operation path, not the shared host or credential. Full fields and precedence
 belong to [Configuration Specification](docs/specifications/configuration.md).
 

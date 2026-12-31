@@ -289,23 +289,49 @@ describe('Agent Home section editing', () => {
     expect(await readdir(agentHome)).toEqual(['config.json']);
   });
 
-  it('preserves unopened fields only on retained model identities and never resurrects deleted rows', () => {
+  it('preserves supported unopened fields only on retained model identities and never resurrects deleted rows', () => {
     const current: AgentConfigDocument = {
       llm: { builtin: { sources: [{ id: 'relay', baseURL: 'https://old.example', models: [
-        { ...model, endpoint: 'old', outputTokenLimit: 256, reasoning: { efforts: ['high'] } },
-        { modelId: 'deleted', protocol: 'openai-responses', outputTokenLimit: 128 },
+        { ...model, endpoint: 'old', maximumOutputTokens: 256, outputTokenLimit: 256, reasoning: { efforts: ['high'] } },
+        { modelId: 'deleted', protocol: 'openai-responses', maximumOutputTokens: 128, outputTokenLimit: 128 },
       ] }] } },
     };
     const edited = editAgentConfigSection(current, { kind: 'llm', settings });
     expect(edited.document.llm?.builtin).toEqual({
       sources: [{
         ...settings.builtin.sources[0],
-        models: [{ ...model, outputTokenLimit: 256, reasoning: { efforts: ['high'] } }],
+        models: [{ ...model, maximumOutputTokens: 256, reasoning: { efforts: ['high'] } }],
       }],
     });
     expect(current.llm?.builtin).toMatchObject({
-      sources: [{ models: [{ endpoint: 'old' }, { modelId: 'deleted' }] }],
+      sources: [{ models: [
+        { endpoint: 'old', maximumOutputTokens: 256, outputTokenLimit: 256 },
+        { modelId: 'deleted', maximumOutputTokens: 128, outputTokenLimit: 128 },
+      ] }],
     });
+  });
+
+  it('rejects a candidate model carrying outputTokenLimit before writing', async () => {
+    const initial: AgentConfigDocument = {
+      llm: { builtin: { sources: [{ ...settings.builtin.sources[0] }] } },
+    };
+    await write(initial);
+
+    await expect(saveAgentConfigSection(agentHome, {
+      kind: 'llm',
+      settings: {
+        builtin: {
+          sources: [{
+            ...settings.builtin.sources[0],
+            models: [{ ...model, outputTokenLimit: 16 }],
+          }],
+        },
+      },
+    })).rejects.toMatchObject({
+      code: 'NAMESPACE_INVALID',
+      fieldPath: 'llm.builtin.sources[0].models[0].outputTokenLimit',
+    });
+    expect(await read()).toEqual(initial);
   });
 
   it.each(['keep', 'clear', 'replace'] as const)('handles the explicit %s credential intent', (operation) => {

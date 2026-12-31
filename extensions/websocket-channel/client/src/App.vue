@@ -881,8 +881,10 @@ function createClientId() {
                 type: 'run_turn',
                 sessionId: this.form.sessionId,
                 message: turn.message,
-                ...(turn.modelReference ? { modelReference: turn.modelReference } : {}),
-                reasoning: turn.reasoning,
+                options: {
+                  ...(turn.modelReference ? { modelReference: turn.modelReference } : {}),
+                  reasoning: turn.reasoning,
+                },
               });
             } catch (error) {
               state.isSending = false;

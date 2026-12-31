@@ -1,8 +1,8 @@
 # Configuration Specification
 
 > Status: Stable Authority
-> Contract status: Existing contracts implemented; Built-in multi-source contract implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20
-> Verified: 2026-12-19
+> Contract status: Existing contracts implemented; Built-in multi-source contract implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; removal of the Built-in per-model `outputTokenLimit` registration policy and explicit rejection of that field accepted on 2027-01-01, implemented and locally validated on 2027-01-01
+> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (Built-in output-default removal)
 > Authority: Stable Agent configuration contract
 
 ## Scope
@@ -33,7 +33,7 @@ Global Agent execution policy precedence is `module default -> agents top-level 
 
 - `llm.defaultModel?: { providerId, modelId }` is the optional preferred reference for a Root Turn without an explicit selection and the client Catalog default, not resolved facts, a mandatory startup model, a Child default, or a fallback list.
 - `llm.builtin?: { sources: [{ id, displayName?, baseURL, apiKey?, models[] }] }` configures one optional Built-in Provider with zero or more source entries. Each source has a unique, stable, nonblank `id` that excludes `:`, a required HTTP(S) API-prefix `baseURL` without query, fragment, or embedded credentials, an optional shared `apiKey`, and zero or more model registrations. Empty `sources` and empty per-source `models` lists are valid; they publish an empty Catalog and create no Protocol Clients or network traffic.
-- Each source model declares an opaque, case-sensitive upstream `modelId`, one of the three supported protocols, optional `displayName`, optional positive safe-integer capability facts `maximumContextTokens`, `maximumPromptTokens`, and `maximumOutputTokens`, and separate optional positive safe-integer invocation policy `outputTokenLimit`. Duplicate upstream IDs within one source are rejected; the same ID in different sources is allowed. Omitting Prompt and Context limits uses the Built-in Provider's conservative `131,072` effective fallback.
+- Each source model declares an opaque, case-sensitive upstream `modelId`, one of the three supported protocols, optional `displayName`, and optional positive safe-integer capability facts `maximumContextTokens`, `maximumPromptTokens`, and `maximumOutputTokens`. There is no per-model `outputTokenLimit` registration policy; a configuration or candidate that still carries that field is rejected explicitly with its composed field path, with no compatibility reader or automatic rewrite (accepted 2027-01-01; implemented and locally validated). Duplicate upstream IDs within one source are rejected; the same ID in different sources is allowed. Omitting Prompt and Context limits uses the Built-in Provider's conservative `131,072` effective fallback.
 - The Built-in Catalog exposes `{ providerId: "builtin", modelId: "<sourceId>:<escapedUpstreamModelId>" }`. The source ID cannot contain `:`. Escape `%` as `%25` first, then `:` as `%3A` in the upstream ID; preserve the original upstream ID in the source registration and send it unchanged to the Protocol Client. Renaming a source changes the generated model IDs. References must use the generated ID; there are no aliases.
 - Each source `apiKey` accepts a literal or one exact `${ENV_VAR}` reference. Platform materializes each source credential once and fails safely when a referenced value is missing or blank. Arbitrary interpolation is not supported; a source credential is sent only to that source's model requests, with no provider-wide credential fallback.
 - A Built-in source model may declare `endpoint?: string`, a nonblank relative
@@ -50,7 +50,7 @@ Global Agent execution policy precedence is `module default -> agents top-level 
 - `sources` is the only supported field directly under `llm.builtin`.
   Built-in validation rejects other fields without migration or source
   inference.
-- The legacy global `llm.maxTokens` is removed. Built-in output control is per-model `outputTokenLimit`; there is no global, Agent-level, Channel-level, or compatibility alias.
+- The legacy global `llm.maxTokens` is removed, and Built-in model registrations no longer carry `outputTokenLimit`. Built-in has no configured output default and no global, Agent-level, Channel-level, or compatibility alias. Explicit per-invocation output caps remain in the invocation contract; Model Test's short cap and Anthropic's required `max_tokens` fallback are preserved (accepted 2027-01-01; implemented and locally validated).
 - `agents.steeringEnabled` is a global Runner-owned boolean and defaults to `true`; explicit `false` disables steering.
 - `agents.maxLlmCallsPerTurn` is a global Runner-owned optional positive integer. Omission means no Model-call count limit. Every Root and Child Turn applies the same configured limit independently.
 - Global Agent execution fields are frozen. `agents.defaults`, `agents.list[]`, Agent environment overrides, and Agent caller overrides cannot contain or override them.
@@ -191,13 +191,14 @@ limit and reasoning fields. An LLM `update` that submits Built-in settings
 may include `builtinModelFields: "replace"` in its input, and `test_llm_model`
 accepts the same marker inside its `builtin` candidate. With the marker, the
 submitted model values are authoritative for `maximumContextTokens`,
-`maximumPromptTokens`, `maximumOutputTokens`, `outputTokenLimit`, and
-`reasoning`: omitted fields are not copied from the old model. Other marker
-values and use of the marker outside a Built-in submission are invalid.
+`maximumPromptTokens`, `maximumOutputTokens`, and `reasoning`: omitted fields
+are not copied from the old model. Other marker values and use of the marker
+outside a Built-in submission are invalid. A candidate or submitted model
+carrying the removed `outputTokenLimit` field is rejected explicitly.
 The bundled Settings form uses replacement submissions. A new or changed Max
-output sets `maximumOutputTokens` and `outputTokenLimit` to the same value;
-clearing it omits both. An unchanged Max output preserves the two loaded
-values independently.
+output writes only `maximumOutputTokens`; clearing it omits that capability.
+The Settings form never writes `outputTokenLimit` and does not preserve a
+hidden value for it (accepted 2027-01-01; implemented and locally validated).
 
 Restoration reads the current file and restores only the captured target, including
 an originally absent LLM section. Unrelated current values remain untouched.
@@ -224,7 +225,9 @@ isolation, Built-in endpoint/model validation, credential references, unknown
 top-level rejection, effective Memory/Context budgets, Tool globs and fresh
 owner-module default composition. Verify that `tools.allow` is rejected before
 supported-field projection and on section saves, and that deny-only policy
-enforces the configured denials.
+enforces the configured denials. Verify that a Built-in model carrying the
+removed `outputTokenLimit` field is rejected with its field path and that
+Settings Max output round-trips write only `maximumOutputTokens`.
 
 ## Related authority
 

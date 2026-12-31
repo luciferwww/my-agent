@@ -1,8 +1,8 @@
 # Channel Specification
 
 > Status: Stable Authority
-> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20
-> Verified: 2026-12-19
+> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; nested `run_turn.options` and caller `inputTokenLimit` implemented and locally validated on 2027-01-01
+> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (nested options and caller input budget)
 > Authority: Stable Channel contract
 
 ## Scope
@@ -48,7 +48,7 @@ exposes the factory, concrete instance, or stop authority. Unsupported Channels
 explicitly return `unavailable/delivery_failed`. Missing interaction methods
 are startup validation failures, not an implicitly accepting fallback.
 
-`ChannelRunRequest` carries the server-issued `sessionId`, text or structured blocks, optional `modelReference`, optional `requestOverride`, optional LLM-call limit, and optional client ID. A Channel never treats an omitted or unknown ID as an implicit Session create.
+`ChannelRunRequest` carries the server-issued `sessionId`, text or structured blocks, optional caller Turn choices (`modelReference`, `reasoning`, and `inputTokenLimit`), and optional client ID. There is no `requestOverride` or LLM-call limit on the request (accepted 2027-01-01; implemented and locally validated). A Channel never treats an omitted or unknown ID as an implicit Session create.
 
 ## Lifecycle invariants
 
@@ -416,11 +416,33 @@ cache, settlement replay, cross-process continuation or new query service.
 
 ### Other ingress and presentation
 
-Channel input may include a raw message-level reasoning preference containing
-only `thinking` and `effort`. Channel and Runtime both reject unknown fields,
-invalid values, non-plain objects, and universal conflicts before enqueue.
-Accepted raw preferences are presentation metadata, while Runtime owns model
-capability validation and the immutable resolved Turn policy.
+Channel input may carry optional caller Turn choices: `modelReference`, a raw
+message-level reasoning preference containing only `thinking` and `effort`, and
+an optional `inputTokenLimit`. Channel and Runtime reject unknown fields,
+invalid values, non-plain objects, universal reasoning conflicts, and any
+`inputTokenLimit` that is not a positive safe integer before enqueue. Accepted
+raw preferences are presentation metadata, while Runtime owns model capability
+validation and the immutable resolved Turn policy. A caller `inputTokenLimit`
+can only tighten the Runner's model-derived input budget and applies only when
+its message starts a new Root Turn. If that message is claimed as steering,
+its options are unused and do not change the active Turn or its steering
+eligibility; Child Turns and idle Host continuations inherit no caller budget.
+[Runner Turn Flow](runner-turn-flow.md) owns budget resolution and failures
+(accepted 2027-01-01; implemented and locally validated).
+
+For the Extension-delivered WebSocket Channel, `run_turn` carries `type`,
+`sessionId`, `message`, and optional `options` at the top level; `options` is
+the only location for `modelReference`, `reasoning`, and `inputTokenLimit`.
+Top-level `run_turn.modelReference` or `run_turn.reasoning` is a retired field
+and fails explicitly. `options` must be a plain object with only those accepted
+own keys; `{}` is accepted as no choices, unknown keys fail before Runtime
+intake, and an `inputTokenLimit` at or above the model-derived budget is valid
+and leaves that budget in effect. Mixed old/new WebSocket versions are not a
+supported pairing: no handshake capability signal or dual request shape is
+added, and the bundled client switches to `options` in the same delivery. Its
+existing Model and Reasoning controls and page-local preference behavior are
+unchanged, and the accepted first delivery adds no input-token composer control
+(accepted 2027-01-01; implemented and locally validated).
 
 Runtime normalizes owner-internal Session and attachment-ingress failures into
 `ChannelOperationError` before they cross the Channel boundary. Its bounded
@@ -670,7 +692,7 @@ There is no Channel-specific wall-clock timeout. Bounded aggregate deadlines bel
 
 ## Acceptance scenarios
 
-Cover identical Builtin/External staging; invalid/duplicate IDs; staging without creation; mixed contribution atomicity; immutable narrow projections; readiness vs completion; create/start rollback; zero-Channel readiness; close-once; sibling failure isolation; completion-before-readiness; post-start failure; Origin Channel/no-Origin approval; Fanout isolation; and no direct script-owned Channel lifecycle.
+Cover identical Builtin/External staging; invalid/duplicate IDs; staging without creation; mixed contribution atomicity; immutable narrow projections; readiness vs completion; create/start rollback; zero-Channel readiness; close-once; sibling failure isolation; completion-before-readiness; post-start failure; Origin Channel/no-Origin approval; Fanout isolation; and no direct script-owned Channel lifecycle. For the accepted Turn-options amendment, cover valid and invalid `options`, retired flat fields, oversized-but-accepted budgets, and unchanged steering eligibility and active-Turn settings.
 
 ## Related authority
 

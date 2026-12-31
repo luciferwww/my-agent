@@ -951,14 +951,14 @@ describe('SettingsPanel', () => {
       id: 'relay', displayName: 'Relay', baseURL: 'https://example.invalid/v1',
       models: [
         { modelId: 'first', displayName: 'Edited model', protocol: 'openai-responses', maximumOutputTokens: 32,
-          outputTokenLimit: 32, reasoning: { thinking: ['on'] } },
+          reasoning: { thinking: ['on'] } },
         { modelId: 'second', protocol: 'openai-responses' },
         { modelId: 'added', protocol: 'openai-responses' },
       ],
     }]);
   });
 
-  it('preserves hidden output defaults until Max output changes, and uses the same cleared draft for Test and Save', async () => {
+  it('strips legacy outputTokenLimit and uses the same Max output draft for Test and Save', async () => {
     const first = { modelId: 'first', protocol: 'openai-responses' };
     const second = {
       modelId: 'second', protocol: 'openai-responses', maximumOutputTokens: 1024, outputTokenLimit: 32,
@@ -968,14 +968,20 @@ describe('SettingsPanel', () => {
     await openRelaySource();
     await click('Save LLM');
     const savedBuiltin = () => object(latestUpdate(f.execute)['settings'])['builtin'];
-    const expectedBuiltin = (model: typeof first) => initialSettings([first, model])['builtin'];
-    expect(savedBuiltin()).toEqual(expectedBuiltin(second));
+    const expectedBuiltin = (...models: NonNullable<Parameters<typeof initialSettings>[0]>) =>
+      initialSettings(models)['builtin'];
+    const normalizedSecond = {
+      modelId: 'second', protocol: 'openai-responses', maximumOutputTokens: 1024,
+      reasoning: { thinking: [], efforts: ['high'] },
+    };
+    expect(savedBuiltin()).toEqual(expectedBuiltin(first, normalizedSecond));
+    expect(JSON.stringify(savedBuiltin())).not.toContain('outputTokenLimit');
 
     await click('Edit second');
-    const renamed = { ...second, modelId: 'renamed' };
+    const renamed = { ...normalizedSecond, modelId: 'renamed' };
     await fill('Model ID', renamed.modelId);
     await click('Save LLM');
-    expect(savedBuiltin()).toEqual(expectedBuiltin(renamed));
+    expect(savedBuiltin()).toEqual(expectedBuiltin(first, renamed));
 
     await click('Edit renamed');
     element<HTMLDetailsElement>('.settings-model-advanced').open = true;
@@ -987,13 +993,14 @@ describe('SettingsPanel', () => {
     const testInput = f.execute.mock.calls.find(([action]) => action === 'test_llm_model')?.[1];
     await click('Save LLM');
     const cleared = { modelId: renamed.modelId, protocol: renamed.protocol, reasoning: { thinking: [] } };
-    expect(savedBuiltin()).toEqual(expectedBuiltin(cleared));
+    expect(savedBuiltin()).toEqual(expectedBuiltin(first, cleared));
+    expect(JSON.stringify(savedBuiltin())).not.toContain('outputTokenLimit');
     const candidate = object(object(testInput)['builtin']);
     expect(candidate['builtinModelFields']).toBe('replace');
     expect(candidate['settings']).toEqual(savedBuiltin());
     await click('Reload saved settings');
     await click('Edit renamed');
-    expect(element<HTMLInputElement>('input[placeholder="Also sets request default"]').value).toBe('');
+    expect(element<HTMLInputElement>('input[placeholder="Output only"]').value).toBe('');
   });
 
   it('marks the draft default across Providers and permits Save LLM from Provider details', async () => {

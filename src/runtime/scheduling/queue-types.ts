@@ -22,6 +22,7 @@ export type QueuedUserMessage = {
   modelReference?: CanonicalModelIdentity;
   reasoningPreference?: ReasoningPreference;
   reasoningPolicy: ResolvedReasoningPolicy;
+  inputTokenLimit?: number;
   routeContext?: MessageRouteContext;
   /**
    * UUID emitted with `user_message`; later binding events correlate the

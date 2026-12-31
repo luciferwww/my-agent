@@ -112,7 +112,7 @@ RuntimeApp.handleInboundChannelMessage
 - A queued request receives a `requestId` and `originMessageId`, but its request gate and `turnId` are created only when that queue item starts. Queue waiting therefore allocates no Turn-level completion or routing state.
 - `clientId` remains transport routing metadata in `MessageRouteContext`; it is not added to `RunTurnParams`.
 - `user_message` records accepted intake without predicting delivery. Standalone execution carries its ID as `originMessageId`; steering claim emits `user_message_bound`.
-- A user message may carry a strictly validated raw reasoning preference. Runtime validates it again, snapshots its resolved policy with the queued request, and includes the raw preference in `user_message` for presentation.
+- A user message may carry strictly validated options: a raw reasoning preference and an optional `inputTokenLimit`. Runtime validates the budget again before media processing, snapshots the resolved reasoning policy and caller budget with the queued request, and includes only the raw reasoning preference in `user_message` for presentation. The budget is not an event field or Session preference; it reaches Runner only if that item starts a new Root Turn.
 - Any image validation or Session-file write failure rejects the complete inbound message before `user_message` emission or Runtime routing. WebSocket reports `ATTACHMENT_REJECTED`; no partial content is admitted.
 - Text and multimodal input use the same FIFO. Claim compatibility uses the active resolved Model's media facts.
 - Root user messages are submitted through Channels. `RuntimeApplication` does not expose a direct `runTurn()` bypass.
@@ -423,22 +423,31 @@ closure removes a request and advances the deck; no pending requests means no
 deck. Disconnection disables decisions and Stop, and recovery uses the existing pending
 query independently of whether the corresponding Tool slot is loaded.
 
-`run_turn.reasoning` accepts only own `thinking` and `effort` fields with the
-public enum values; unknown fields, inherited/non-plain objects, and conflicting
-combinations fail before Runtime routing. Catalog DTOs expose cloned reasoning
-capability arrays. The bundled client orders options independently of Provider
-metadata, starts at Default, preserves supported selections across model
-switches, resets only unsupported dimensions without a reset notice, snapshots the
-preference at send time, and renders message/History summaries from structured
-reasoning fields. Dimensions with no explicit capability are hidden. The image
-picker (`+`) and dropdowns showing the model name and current reasoning values
-sit below the message input, opposite the action buttons. The input has a short,
-single-line placeholder that mentions Shift+Enter for a new line, without attachment limits.
-These preferences are stored independently in page-local Session state. A new
-Session inherits a copy of the current selections, including across its first
-`session_created` transition. Switching Sessions restores and reconciles the
-saved selections against the current Catalog. Valid selections survive a socket
-reconnect; refreshing the page resets them. No server or browser-storage
+`run_turn` carries optional `options`, a plain object accepting only its own
+`modelReference`, `reasoning`, and `inputTokenLimit` keys; `{}` means no choices.
+Unknown keys or non-plain values fail before Runtime intake. Top-level
+`modelReference` and `reasoning` are rejected as retired fields, and top-level
+`inputTokenLimit` is rejected as unsupported. `options.inputTokenLimit` must be
+a positive safe integer; an oversized value is accepted but can only tighten
+the Runner's model-derived input budget. `options.reasoning` accepts only own
+`thinking` and `effort` fields with the public enum values; unknown fields,
+inherited/non-plain objects, and conflicting combinations fail before Runtime
+routing. Catalog DTOs expose cloned reasoning capability arrays. The bundled
+client orders options independently of Provider metadata, starts at Default,
+preserves supported selections across model switches, resets only unsupported
+dimensions without a reset notice, snapshots the preference at send time, and
+sends its existing Model and Reasoning choices under `options`. It renders
+message/History summaries from structured reasoning fields. Dimensions with no
+explicit capability are hidden. The image picker (`+`) and dropdowns showing
+the model name and current reasoning values sit below the message input,
+opposite the action buttons. The input has a short, single-line placeholder
+that mentions Shift+Enter for a new line, without attachment limits. This first
+delivery adds no composer input-budget control, tier default, or custom-number
+entry. These preferences are stored independently in page-local Session state.
+A new Session inherits a copy of the current selections, including across its
+first `session_created` transition. Switching Sessions restores and reconciles
+the saved selections against the current Catalog. Valid selections survive a
+socket reconnect; refreshing the page resets them. No server or browser-storage
 persistence is involved.
 
 Clients should treat “new Session” as local state only. When the user submits the first message, the client issues `create_session` with the selected initial permission mode, waits for `session_created`, and immediately issues `run_turn` with the returned ID. This makes initial elevation atomic and avoids abandoned UI create actions producing even a Pending registration. For an existing Session, the HTML client queries Runtime truth on selection/reconnect, stores no grant locally, requires confirmation before Allow All, shows a persistent warning while elevated, and can revoke to Manual for future calls.

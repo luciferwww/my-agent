@@ -9,6 +9,8 @@
 > Amendment: [ADR-027](adr-027-provider-owned-model-catalog.md) supersedes Decision 3 only for the Provider ABI with Provider-owned async catalog reads and model-bound invocation.
 > Amendment: [Multiple Built-in Sources](#amendment-multiple-built-in-sources-2026-12-18) (2026-12-18) replaces the single endpoint/credential boundary with source-scoped configuration; public Provider and Core contracts remain unchanged.
 > Amendment status: Multiple Built-in Sources implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20.
+> Amendment: Remove Built-in Output Token Default (2027-01-01) supersedes the 2026-09-24 Model-Aware Output Control amendment only for per-model `outputTokenLimit` registration policy; the legacy global control remains removed and explicit per-invocation output caps remain part of the invocation contract.
+> Amendment status: Remove Built-in Output Token Default accepted, implemented, and locally validated on 2027-01-01.
 
 ## Context
 
@@ -168,6 +170,69 @@ retaining one Built-in Provider and the existing model-resolution contract.
   sources.
 - Settings tests prove atomic source/model edits, candidate Model Test, and
   rejection of a submitted default absent from the candidate Catalog.
+
+## Amendment: Remove Built-in Output Token Default (2027-01-01)
+
+Status: Accepted on 2027-01-01; implemented and locally validated on 2027-01-01.
+
+This amendment supersedes the Model-Aware Output Control amendment (2026-09-24)
+only for Built-in model registration policy. The legacy global output control
+remains removed.
+
+### Decision
+
+- Remove `outputTokenLimit` from the Built-in model registration. The Built-in
+  module has no per-model configured output default. Validation rejects an
+  existing `llm.builtin.sources[].models[].outputTokenLimit` with the explicit
+  composed field path; there is no compatibility reader, silent ignore, or
+  automatic rewrite.
+- The Server never injected this default: a Provider published an invocation
+  default only when one was configured, and the bundled Settings form
+  synthesized it by writing `outputTokenLimit = maximumOutputTokens` whenever
+  Max output was new or changed while preserving loaded values on unchanged
+  Max output. The Settings form now never writes `outputTokenLimit`; editing
+  Max output only writes or clears `maximumOutputTokens`, and the hidden value
+  round-trip is removed.
+- Keep `maximumOutputTokens` as a model capability and keep the invocation
+  contract's explicit optional `ModelInvocationRequest.outputTokenLimit`.
+  Built-in still clamps an explicit request cap to known
+  `maximumOutputTokens`. Only Built-in stops publishing an invocation default;
+  the generic Provider descriptor capability is unchanged.
+- Preserve protocol behavior when no explicit cap reaches a Protocol Client:
+  OpenAI Responses and Chat Completions omit their output-cap parameter, and
+  Anthropic Messages privately supplies its required `max_tokens` fallback of
+  `4,096`. Preserve Model Test's short explicit cap, which resolves to
+  `min(64, maximumOutputTokens ?? 64)` for Built-in. Keep existing Effort and
+  Thinking controls and add no Output Limit control.
+
+### Consequences
+
+- A configuration saved by the previous Settings form for a model whose Max
+  output was set or changed contains `outputTokenLimit` and fails Built-in
+  validation with its explicit field path until that property is deleted. The
+  Server cannot distinguish an auto-populated value from a deliberately
+  configured explicit cap, so no automatic migration removes it.
+- Accepted registrations carry no invocation default. For Runner input
+  budgeting where only total Context is known, reserve headroom resolves
+  through the existing formula using `maximumOutputTokens`; when the removed
+  automatic value equaled that capability, the computed headroom is
+  unchanged, while Anthropic and OpenAI request caps change as described
+  above. Compaction timing is unchanged for that shape and is explicitly
+  re-verified before delivery.
+
+### Validation
+
+Implemented and locally validated on 2027-01-01. Built-in stops publishing an
+invocation output default. A registration carrying `outputTokenLimit` follows
+ordinary unknown-field validation and is rejected with the composed field path;
+there is no removed-field-specific diagnostic, compatibility reader, or
+automatic rewrite. Focused tests cover that rejection, Settings saves that
+write only `maximumOutputTokens` and strip the legacy field, explicit request
+caps clamped to `maximumOutputTokens`, Model Test's short cap, and the
+unchanged protocol defaults: OpenAI Responses and Chat Completions omit the
+cap when unset, while Anthropic Messages supplies `max_tokens: 4096`. Runner
+input-budget and Compaction tests pass with the capability-based reserve
+fallback.
 
 ## Follow-up
 

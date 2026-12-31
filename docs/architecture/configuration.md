@@ -65,7 +65,7 @@ Stages 3–5 apply only to Agent-scoped configuration. Global Agent execution po
 | Section | Current fields and defaults |
 |---|---|
 | `llm.defaultModel` | Optional preferred Root-Turn `{ providerId, modelId }`; also projected to clients as `unset`, `available`, or `unavailable`; never a fallback list |
-| `llm.builtin` | Optional `{ sources: [{ id, displayName?, baseURL, apiKey?, models[] }] }`; source IDs are unique, each source owns its URL and credential, and each model has an upstream `modelId`, `protocol`, optional `displayName`, capability facts and `outputTokenLimit`. Catalog IDs are `<sourceId>:<escapedUpstreamModelId>`; omitting Prompt and Context limits uses `131072`. Empty sources and model lists are valid; the old flat shape is rejected |
+| `llm.builtin` | Optional `{ sources: [{ id, displayName?, baseURL, apiKey?, models[] }] }`; source IDs are unique, each source owns its URL and credential, and each model has an upstream `modelId`, `protocol`, optional `displayName`, and capability facts `maximumContextTokens`, `maximumPromptTokens`, `maximumOutputTokens`, and `reasoning`. There is no per-model `outputTokenLimit` registration field; a document carrying it fails unknown-field validation with its composed path. Catalog IDs are `<sourceId>:<escapedUpstreamModelId>`; omitting Prompt and Context limits uses `131072`. Empty sources and model lists are valid; the old flat shape is rejected |
 | `agents.steeringEnabled` | Global boolean; defaults to `true`; explicit `false` disables steering |
 | `agents.maxLlmCallsPerTurn` | Global optional positive integer applied independently to each Root or Child Turn; omitted means no Model-call count limit |
 | `agents.memory` | Global; enabled; local `Xenova/all-MiniLM-L6-v2`; chunk `1600/320`; search `6`, `0.25`, weights `0.7/0.3` |
@@ -164,8 +164,14 @@ before environment and caller overrides.
 Unknown Agent/default/entry/nested-leaf fields do not enter the applied projection.
 There is no legacy detection, compatibility reader, migration or raw-file cleanup.
 Unknown top-level namespaces still fail, and recognized invalid values are not
-silently defaulted. Built-in per-model `outputTokenLimit` remains the configured
-output invocation policy; Context budgets use `context` only.
+silently defaulted. Built-in model registrations carry no `outputTokenLimit`
+field or output invocation default; the old field follows ordinary
+unknown-field rejection with its composed path, without a removed-field-specific
+diagnostic, compatibility reader, or rewrite. Built-in `maximumOutputTokens`
+remains a capability fact only. Settings saves write that capability and never
+the removed field; retaining unchanged Built-in rows drops the old field from
+the candidate. Explicit invocation caps remain in the invocation contract, and
+Context budgets use `context` only.
 
 ## 6. Evidence
 

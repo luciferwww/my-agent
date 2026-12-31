@@ -586,7 +586,7 @@ describe('SettingsManager', () => {
     const submitted = { ...model, maximumContextTokens: 32_768 };
     const stored = {
       ...submitted, maximumPromptTokens: 24_576, maximumOutputTokens: 8_192,
-      outputTokenLimit: 256, reasoning: { efforts: ['high'] },
+      reasoning: { efforts: ['high'] },
     };
     const source = settings.builtin.sources[0];
     document = { ...document, llm: { builtin: { sources: [{ ...source, models: [stored] }] } } };
@@ -605,6 +605,26 @@ describe('SettingsManager', () => {
     expect(replaced).toMatchObject({ ok: true });
     expect((await read()).llm.builtin.sources[0].models).toEqual([submitted]);
     expect(section(await f.load())['settings']).toEqual(next);
+  });
+
+  it('rejects a Built-in model candidate carrying outputTokenLimit without writing it', async () => {
+    const f = fixture();
+    const loaded = await f.load();
+    const invalid = {
+      builtin: {
+        sources: [{
+          ...settings.builtin.sources[0],
+          models: [{ ...model, outputTokenLimit: 16 }],
+        }],
+      },
+    };
+
+    expect(await f.update(revision(loaded), invalid)).toMatchObject({
+      ok: false,
+      error: { code: 'NAMESPACE_INVALID', fieldPath: 'llm.builtin.sources[0].models[0].outputTokenLimit' },
+    });
+    expect((await read()).llm.builtin.sources[0].models).toEqual([model]);
+    expect(f.apply).not.toHaveBeenCalled();
   });
 
   it('links Settings catalog Providers to their actual discovered configuration sections', async () => {

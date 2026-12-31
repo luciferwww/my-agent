@@ -101,7 +101,6 @@ describe('Built-in LLM configuration', () => {
         maximumContextTokens: 300_000,
         maximumPromptTokens: 272_000,
         maximumOutputTokens: 28_000,
-        outputTokenLimit: 16_000,
         reasoning: { efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] },
       },
       { modelId: 'c', protocol: 'openai-chat-completions' },
@@ -119,6 +118,7 @@ describe('Built-in LLM configuration', () => {
     [[{ modelId: 'a', protocol: 'openai-responses', displayName: ' ' }], 'sources[0].models[0].displayName'],
     [[{ modelId: 'a', protocol: 'openai-responses', maximumContextTokens: 0 }], 'sources[0].models[0].maximumContextTokens'],
     [[{ modelId: 'a', protocol: 'openai-responses', maximumPromptTokens: 1.5 }], 'sources[0].models[0].maximumPromptTokens'],
+    [[{ modelId: 'a', protocol: 'openai-responses', outputTokenLimit: 4096 }], 'sources[0].models[0].outputTokenLimit'],
     [[{ modelId: 'a', protocol: 'openai-responses', reasoning: null }], 'sources[0].models[0].reasoning'],
     [[{ modelId: 'a', protocol: 'openai-responses', reasoning: { effort: ['high'] } }], 'sources[0].models[0].reasoning.effort'],
   ])('rejects invalid model registrations %#', (models, fieldPath) => {
