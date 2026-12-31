@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, useId, watch, type CSSProperties } from 'vue';
+import { ChevronLeft, ChevronRight, Ellipsis, X } from '@lucide/vue';
 import type { SettingsActionResult } from 'my-agent/extension-api';
 import {
   agentPolicySettings, builtinCatalogModelId, builtinCredentialPath, executionPolicySettings, sandboxPolicySettings,
-  parseSandboxSettings, modelDraft, modelSettings, object, parseSection, settingsProviders, settingsTools, settingsSkills,
+  parseSandboxSettings, modelDraft, modelSettings, modelTokenLimits, object, parseSection, settingsProviders, settingsTools, settingsSkills,
+  MODEL_EFFORT_OPTIONS, MODEL_THINKING_OPTIONS, MODEL_TOKEN_FIELDS, ModelTokenLimitError,
   type BuiltinSourceDraft, type SandboxMode, type SandboxSettings, type ModelDraft, type SettingsSection, type SettingsProvider,
   type SettingsTool, type SettingsField, type SettingsSkill,
 } from '../client/settings';
@@ -11,6 +13,7 @@ import SettingsCredential, { type SecretDraft } from './SettingsCredential.vue';
 import SettingsToolSelect from './SettingsToolSelect.vue';
 import SettingsSelect from './SettingsSelect.vue';
 import SettingsSkillSelect from './SettingsSkillSelect.vue';
+import { settingsDropdownPosition } from './settings-dropdown-position';
 import type { AppearancePreference } from '../client/theme';
 
 const props = defineProps<{
@@ -44,10 +47,12 @@ interface Draft {
 const dialog = ref<HTMLDialogElement>();
 const drafts = ref<Draft[]>([]);
 let sourceDraftKey = 0;
-const selectedSection = ref('llm');
+const defaultSection = 'llm';
+const selectedSection = ref<string>(defaultSection);
 const selectedProviderId = ref('');
+const builtinSourceViews = ['builtin-source', 'builtin-model'];
 const visibleDrafts = computed(() => drafts.value.filter((draft) =>
-  draft.section.id === (['builtin', 'builtin-source'].includes(selectedSection.value) ? 'llm' : selectedSection.value)));
+  draft.section.id === (['builtin', ...builtinSourceViews].includes(selectedSection.value) ? 'llm' : selectedSection.value)));
 const extensions = computed(() => drafts.value.filter((draft) => draft.section.id.startsWith('extension:')));
 const agents = computed(() => drafts.value.filter(draft => draft.section.agent));
 const sharedDefaults = computed(() => drafts.value.find(draft => draft.section.id === 'agents:defaults'));
@@ -55,7 +60,7 @@ const globalSettings = computed(() => drafts.value.filter(draft =>
   draft.section.id === 'agents:execution' || draft.section.id === 'agents:defaults' || draft.section.id === 'agents:skills' || draft.section.id === 'agents:memory' || draft.section.sandbox));
 const agentSettings = computed(() => drafts.value.filter(draft => draft.section.agent || draft.section.execution || draft.section.skills || draft.section.sandbox || draft.section.id === 'agents:memory'));
 const selectedCategory = computed(() => selectedSection.value === 'general' ? 'general'
-  : ['llm', 'builtin', 'builtin-source', 'provider'].includes(selectedSection.value) ? 'llm'
+  : ['llm', 'builtin', ...builtinSourceViews, 'provider'].includes(selectedSection.value) ? 'llm'
   : ['agents', 'agent-global', 'agent-list', 'general-purpose'].includes(selectedSection.value)
     || visibleDrafts.value[0]?.section.agent || visibleDrafts.value[0]?.section.execution || visibleDrafts.value[0]?.section.skills
     || visibleDrafts.value[0]?.section.sandbox || visibleDrafts.value[0]?.section.id === 'agents:memory' ? 'agents' : 'extensions');
@@ -73,10 +78,25 @@ const busy = ref(false);
 type FeedbackKind = 'pending' | 'success' | 'error' | 'info';
 const feedback = ref<{ kind: FeedbackKind; message: string }>();
 let feedbackVersion = 0;
-const editingModel = ref<ModelDraft>();
+const modelEditor = ref<{ source: BuiltinSourceDraft; model: ModelDraft; isNew: boolean }>();
+const editingModel = computed(() => modelEditor.value?.model);
+const modelFieldsId = useId();
+const modelLimitErrors = computed(() => editingModel.value ? modelTokenLimits(editingModel.value).errors : {});
+const modelMenuId = useId();
+const modelMenuPanel = ref<HTMLDivElement>();
+const modelMenu = shallowRef<{
+  source: BuiltinSourceDraft;
+  model: ModelDraft;
+  trigger: HTMLButtonElement;
+  position: CSSProperties;
+  scrollTop: number | undefined;
+}>();
+const actionModelReady = computed(() => Boolean(modelMenu.value?.source.id.trim() && modelMenu.value?.model.modelId.trim()));
+const actionModelId = computed(() => modelMenu.value && builtinCatalogModelId(modelMenu.value.source.id, modelMenu.value.model.modelId));
 const diagnostics = ref<unknown[]>([]);
 const agentDiagnostics = ref<unknown[]>([]);
 const agentTab = ref<'configuration' | 'context'>('configuration');
+const agentTabsId = useId();
 const contextFile = ref('IDENTITY.md');
 const contextNames = ['IDENTITY.md', 'SOUL.md', 'AGENTS.md', 'TOOLS.md'];
 const sandboxModeOptions: { value: SandboxMode; label: string }[] = [
@@ -97,7 +117,7 @@ const skillError = ref('');
 const selectedProvider = computed(() => providers.value.find((provider) => provider.providerId === selectedProviderId.value));
 const restartRequired = computed(() => drafts.value.some((draft) => draft.section.restartRequired));
 const llm = computed(() => drafts.value.find((draft) => draft.section.id === 'llm'));
-const saveDraft = computed(() => ['provider', 'builtin', 'builtin-source'].includes(selectedSection.value) ? llm.value
+const saveDraft = computed(() => ['provider', 'builtin', ...builtinSourceViews].includes(selectedSection.value) ? llm.value
   : visibleDrafts.value[0]?.section.agent && agentTab.value === 'context' ? undefined : visibleDrafts.value[0]);
 const modelChoices = computed(() => [
   ...(llm.value?.sources ?? []).flatMap((source) => source.models.filter((model) => model.modelId).map((model) => ({
@@ -232,7 +252,7 @@ async function load() {
   if (busy.value || !props.connected) return;
   busy.value = true;
   const version = reportFeedback('pending', 'Loading Settings...');
-  const activeSourceId = selectedSection.value === 'builtin-source'
+  const activeSourceId = builtinSourceViews.includes(selectedSection.value)
     ? selectedSource.value?.originalId ?? selectedSource.value?.id
     : undefined;
   try {
@@ -256,13 +276,8 @@ async function load() {
     applyCatalog(output['modelCatalog']);
     clearSecretValues();
     drafts.value = loaded;
-    editingModel.value = undefined;
-    if (activeSourceId !== undefined) {
-      const savedSource = llm.value?.sources.find(source => source.id === activeSourceId);
-      selectedSourceKey.value = savedSource?.draftKey;
-      if (!savedSource) selectedSection.value = 'builtin';
-    }
-    if (!['general', 'llm', 'builtin', 'builtin-source', 'provider', 'extensions', 'agents', 'agent-global', 'agent-list', 'general-purpose'].includes(selectedSection.value)
+    restoreSourceView(llm.value, activeSourceId);
+    if (!['general', 'llm', 'builtin', ...builtinSourceViews, 'provider', 'extensions', 'agents', 'agent-global', 'agent-list', 'general-purpose'].includes(selectedSection.value)
       && !loaded.some((draft) => draft.section.id === selectedSection.value)) {
       selectedSection.value = 'extensions';
     }
@@ -297,7 +312,22 @@ function builtin(draft: Draft) {
       id: source.id,
       ...(source.displayName.trim() ? { displayName: source.displayName } : {}),
       baseURL: source.baseURL,
-      models: source.models.map(modelSettings),
+      models: source.models.map((model) => {
+        try {
+          return modelSettings(model);
+        } catch (error) {
+          if (error instanceof ModelTokenLimitError) {
+            openModel(source, model);
+            void nextTick(() => {
+              const advanced = dialog.value?.querySelector<HTMLDetailsElement>('.settings-model-advanced');
+              if (!advanced) return;
+              advanced.open = true;
+              advanced.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus();
+            });
+          }
+          throw error;
+        }
+      }),
     })),
   };
 }
@@ -339,12 +369,14 @@ async function save(draft: Draft) {
   busy.value = true;
   const version = reportFeedback('pending', `Saving ${draft.section.name}...`);
   try {
-    const activeSourceId = draft.section.id === 'llm' && selectedSection.value === 'builtin-source'
-      ? draft.sources.find(source => source.draftKey === selectedSourceKey.value)?.id
+    const activeSourceId = draft.section.id === 'llm' && builtinSourceViews.includes(selectedSection.value)
+      ? selectedSource.value?.id
       : undefined;
+    const values = settings(draft);
     const input = {
       sectionId: draft.section.id, expectedRevision: draft.section.revision,
-      settings: settings(draft),
+      settings: values,
+      ...(draft.section.id === 'llm' && Object.hasOwn(values, 'builtin') ? { builtinModelFields: 'replace' } : {}),
       ...(draft.section.id === 'llm' && Object.keys(sourceIdRenames(draft)).length > 0
         ? { sourceIdRenames: sourceIdRenames(draft) } : {}),
       ...(draft.section.agent || draft.section.execution || draft.section.skills || draft.section.sandbox || draft.section.id === 'agents:memory' ? {} : { credentials: credentials(draft) }),
@@ -363,12 +395,7 @@ async function save(draft: Draft) {
       }
       const index = drafts.value.indexOf(draft);
       if (index >= 0) drafts.value[index] = confirmed;
-      if (activeSourceId !== undefined) {
-        const savedSource = confirmed.sources.find(source => source.id === activeSourceId);
-        selectedSourceKey.value = savedSource?.draftKey;
-        if (!savedSource) selectedSection.value = 'builtin';
-      }
-      editingModel.value = undefined;
+      if (draft.section.id === 'llm') restoreSourceView(confirmed, activeSourceId);
     }
     if (output?.['modelCatalog'] !== undefined) applyCatalog(output['modelCatalog']);
     if (Array.isArray(output?.['agentSections'])) {
@@ -414,15 +441,33 @@ function sharedToolSummary(): string {
   const values = saved === undefined ? undefined : object(saved)['deny'];
   return Array.isArray(values) && values.length ? values.join(', ') : '(none)';
 }
-function backTarget(draft: Draft): string {
-  if (draft.section.id === 'llm') return 'llm';
-  if (draft.section.execution || draft.section.sandbox || draft.section.id === 'agents:defaults' || draft.section.id === 'agents:skills' || draft.section.id === 'agents:memory') return 'agent-global';
-  return draft.section.agent ? 'agent-list' : 'extensions';
+function backLink(draft: Draft) {
+  if (draft.section.id === 'llm') {
+    if (selectedSection.value === 'builtin-model') return { target: 'builtin-source', label: 'Source' };
+    if (selectedSection.value === 'builtin-source') return { target: 'builtin', label: 'Built-in sources' };
+    return { target: 'llm', label: 'Providers' };
+  }
+  if (draft.section.execution || draft.section.sandbox || ['agents:defaults', 'agents:skills', 'agents:memory'].includes(draft.section.id)) {
+    return { target: 'agent-global', label: 'Global settings' };
+  }
+  return draft.section.agent ? { target: 'agent-list', label: 'Agent list' } : { target: 'extensions', label: 'Extensions' };
 }
-function backLabel(draft: Draft): string {
-  const target = backTarget(draft);
-  return target === 'llm' ? 'Providers' : target === 'agent-global' ? 'Global settings'
-    : target === 'agent-list' ? 'Agent list' : 'Extensions';
+function moveSettingsTab(event: KeyboardEvent) {
+  if (!(event.currentTarget instanceof HTMLElement) || !(event.target instanceof HTMLButtonElement)) return;
+  const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="tab"]')];
+  const index = tabs.indexOf(event.target);
+  if (index < 0) return;
+  let next: number;
+  switch (event.key) {
+    case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+    case 'ArrowRight': next = (index + 1) % tabs.length; break;
+    case 'Home': next = 0; break;
+    case 'End': next = tabs.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  tabs[next].focus();
+  tabs[next].click();
 }
 async function testModel(providerId: string, modelId: string) {
   if (busy.value || !props.connected) return;
@@ -436,6 +481,7 @@ async function testModel(providerId: string, modelId: string) {
       ...(providerId === 'builtin' && draft ? {
         builtin: {
           settings: builtin(draft), credentials: credentials(draft),
+          builtinModelFields: 'replace',
           ...(Object.keys(sourceIdRenames(draft)).length > 0 ? { sourceIdRenames: sourceIdRenames(draft) } : {}),
           expectedRevision: draft.section.revision,
         },
@@ -475,15 +521,43 @@ function addSource(draft: Draft) {
   selectedSection.value = 'builtin-source';
   reportFeedback('info', 'Source added to the LLM draft. Save LLM to apply it.');
 }
-function addModel(draft: Draft, source: BuiltinSourceDraft) {
-  const model: ModelDraft = { modelId: '', protocol: 'openai-responses', displayName: '', endpoint: '', advanced: '{}' };
+function openModel(source: BuiltinSourceDraft, model: ModelDraft, isNew = false) {
+  if (editingModel.value !== model) {
+    discardBlankModel();
+    modelEditor.value = { source, model, isNew };
+  }
+  selectedSourceKey.value = source.draftKey;
+  selectedSection.value = 'builtin-model';
+}
+function addModel(source: BuiltinSourceDraft) {
+  const model = modelDraft({ modelId: '', protocol: 'openai-responses' });
   source.models.push(model);
-  editingModel.value = model;
-  reportFeedback('info', 'Model added to the LLM draft. Save LLM to apply it.');
+  openModel(source, model, true);
+}
+function discardBlankModel() {
+  const editor = modelEditor.value;
+  if (!editor?.isNew) return;
+  const { source, model } = editor;
+  if (model.protocol !== 'openai-responses' || model.thinking?.length || model.efforts?.length
+    || [model.modelId, model.displayName, model.endpoint, ...Object.values(model.limits)].some((value) => value.trim())) {
+    return;
+  }
+  const index = source.models.indexOf(model);
+  if (index >= 0) source.models.splice(index, 1);
+  modelEditor.value = undefined;
+}
+function restoreSourceView(draft: Draft | undefined, sourceId: string | undefined) {
+  if (!builtinSourceViews.includes(selectedSection.value)) return;
+  const source = draft?.sources.find((candidate) => candidate.id === sourceId);
+  selectedSourceKey.value = source?.draftKey;
+  selectedSection.value = source ? 'builtin-source' : 'builtin';
+}
+function toggleModelCapability<T extends string>(values: readonly T[] | undefined, value: T): T[] | undefined {
+  const next = values?.includes(value) ? values.filter((candidate) => candidate !== value) : [...values ?? [], value];
+  return next.length ? next : undefined;
 }
 function removeModel(draft: Draft, source: BuiltinSourceDraft, index: number) {
   const removed = source.models.splice(index, 1)[0];
-  if (editingModel.value === removed) editingModel.value = undefined;
   let message = `${removed?.modelId || 'Model'} removed from the LLM draft. Save LLM to apply it.`;
   if (draft.defaultModel?.providerId === 'builtin'
     && draft.defaultModel.modelId === builtinCatalogModelId(source.id, removed?.modelId ?? '')) {
@@ -502,17 +576,68 @@ function removeSource(draft: Draft, source: BuiltinSourceDraft) {
   selectedSection.value = 'builtin';
   reportFeedback('info', `${source.displayName || source.id} removed from the LLM draft. Save LLM to apply it.`);
 }
+async function openModelMenu(source: BuiltinSourceDraft, model: ModelDraft, event: MouseEvent) {
+  const trigger = event.currentTarget;
+  if (!(trigger instanceof HTMLButtonElement)) return;
+  if (modelMenu.value?.trigger === trigger) { closeModelMenu(true); return; }
+  const menu = {
+    source, model, trigger, position: settingsDropdownPosition(trigger, 164),
+    scrollTop: trigger.closest<HTMLElement>('.settings-content')?.scrollTop,
+  };
+  modelMenu.value = menu;
+  await nextTick();
+  if (modelMenu.value !== menu) return;
+  modelMenuPanel.value?.showPopover();
+  modelMenuPanel.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+}
+function closeModelMenu(restoreFocus = false) {
+  const trigger = modelMenu.value?.trigger;
+  if (modelMenuPanel.value?.matches(':popover-open')) modelMenuPanel.value.hidePopover();
+  modelMenu.value = undefined;
+  if (restoreFocus) trigger?.focus({ preventScroll: true });
+}
+function syncModelMenu() {
+  if (!modelMenuPanel.value?.matches(':popover-open')) modelMenu.value = undefined;
+}
+function dismissModelMenuOnScroll(event: Event) {
+  if (modelMenu.value && event.currentTarget instanceof HTMLElement && event.currentTarget.scrollTop !== modelMenu.value.scrollTop) {
+    closeModelMenu();
+  }
+}
+function runModelAction(action: 'test' | 'default' | 'delete') {
+  const menu = modelMenu.value;
+  const modelId = actionModelId.value;
+  if (!menu || modelId === undefined || !llm.value) return;
+  closeModelMenu(true);
+  if (action === 'test') void testModel('builtin', modelId);
+  else if (action === 'default') setDefault('builtin', modelId);
+  else {
+    const index = menu.source.models.indexOf(menu.model);
+    if (index < 0) throw new Error('The selected model is no longer in the draft.');
+    removeModel(llm.value, menu.source, index);
+    void nextTick(() => {
+      if (!menu.trigger.isConnected) dialog.value?.querySelector<HTMLButtonElement>('.settings-add-model')?.focus();
+    });
+  }
+}
 const selectedSourceKey = ref<number>();
 const selectedSource = computed(() => llm.value?.sources.find((source) => source.draftKey === selectedSourceKey.value));
+watch([busy, selectedSection, () => props.open, () => props.connected], () => closeModelMenu());
 watch(() => props.open, async (open) => {
-  await nextTick();
-  if (open) {
-    dialog.value?.showModal();
-    if (!drafts.value.length) await load();
-  } else {
+  if (!open) {
     dialog.value?.close();
+    discardBlankModel();
     clearSecretValues();
+    return;
   }
+  selectedSection.value = defaultSection;
+  selectedProviderId.value = '';
+  selectedSourceKey.value = undefined;
+  await nextTick();
+  if (!props.open) return;
+  dialog.value?.showModal();
+  for (const area of dialog.value?.querySelectorAll<HTMLElement>('.settings-content, .settings-nav') ?? []) area.scrollTop = 0;
+  if (!drafts.value.length) await load();
 });
 watch(() => props.connected, (connected) => {
   if (connected) return;
@@ -520,7 +645,14 @@ watch(() => props.connected, (connected) => {
   for (const draft of drafts.value) draft.stale = true;
   reportFeedback('error', 'Disconnected. Reload saved settings after reconnecting; unsaved drafts have not been retried.');
 });
-watch(selectedSection, () => { agentTab.value = 'configuration'; contextFile.value = 'IDENTITY.md'; });
+watch(selectedSection, (section) => {
+  agentTab.value = 'configuration';
+  contextFile.value = 'IDENTITY.md';
+  if (section !== 'builtin-model') {
+    discardBlankModel();
+    modelEditor.value = undefined;
+  }
+});
 watch([() => props.open, () => props.connected], ([open, connected], _, onCleanup) => {
   if (!open || !connected) return;
   let stopped = false;
@@ -544,7 +676,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
 
 <template>
   <dialog ref="dialog" class="settings-dialog" aria-labelledby="settings-heading"
-    @cancel.prevent="emit('close')" @keydown.escape.stop.prevent="emit('close')">
+    @cancel.prevent="emit('close')" @keydown.escape.stop.prevent="modelMenu ? closeModelMenu(true) : emit('close')">
     <header class="settings-header">
       <div>
         <h2 id="settings-heading">Settings</h2>
@@ -555,7 +687,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
           <button type="button" class="secondary" :disabled="busy || !connected" @click="load">Reload saved settings</button>
           <small>Discards all unsaved drafts</small>
         </div>
-        <button type="button" class="secondary" @click="emit('close')">Close</button>
+        <button type="button" class="icon-button" aria-label="Close" @click="emit('close')"><X :size="18" aria-hidden="true" /></button>
       </div>
     </header>
     <div class="settings-layout">
@@ -576,7 +708,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
         <SettingsSelect class="settings-mobile-select" label="Section" :model-value="selectedCategory"
           :options="categoryOptions" @update:model-value="selectedSection = $event" />
       </nav>
-      <div class="settings-content" :key="selectedSection">
+      <div class="settings-content" :key="selectedSection" @scroll.passive="dismissModelMenuOnScroll">
     <section v-if="selectedSection === 'general'" class="settings-section">
       <h3>General</h3>
       <SettingsSelect label="Appearance" :model-value="appearance"
@@ -587,11 +719,14 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
     <p v-if="restartRequired" class="settings-warning" role="status">Saved settings require a manual service restart. Reverting to startup values clears the corresponding requirement.</p>
     <details v-if="diagnostics.length"><summary>Startup diagnostics</summary><pre>{{ JSON.stringify(diagnostics, null, 2) }}</pre></details>
     <section v-if="selectedSection === 'provider'" class="settings-section">
-      <button type="button" class="secondary settings-back" @click="selectedSection = 'llm'">Back to Providers</button>
+      <button type="button" class="secondary settings-back" @click="selectedSection = 'llm'"><ChevronLeft :size="16" aria-hidden="true" /> Back to Providers</button>
       <template v-if="selectedProvider">
         <h3>{{ selectedProvider.name }}</h3>
-        <button v-if="providerTarget(selectedProvider)" type="button" class="secondary settings-back"
-          @click="selectedSection = providerTarget(selectedProvider) ?? 'llm'">Configure Extension</button>
+        <div v-if="providerTarget(selectedProvider)" class="settings-list-row">
+          <strong>Configure Extension</strong>
+          <button type="button" class="icon-button" :aria-label="`Configure ${selectedProvider.name} extension`"
+            @click="selectedSection = providerTarget(selectedProvider) ?? 'llm'"><ChevronRight :size="18" aria-hidden="true" /></button>
+        </div>
         <p v-else class="settings-description">No editable Extension configuration is available for this Provider.</p>
         <fieldset :disabled="busy || !connected">
           <p class="settings-help">Test uses the currently loaded instance, not saved or draft Extension settings, and may incur charges. It never saves. Deadline: 30 seconds including preparation.</p>
@@ -629,12 +764,13 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               <span v-if="group.drafts.some(item => item.stale || item.fileUnknown)" class="settings-badge">Unconfirmed</span>
             </div>
           </div>
-          <button type="button" class="secondary" @click="selectedSection = group.id">{{ group.name }}</button>
+          <button type="button" class="icon-button" :aria-label="group.name"
+            @click="selectedSection = group.id"><ChevronRight :size="18" aria-hidden="true" /></button>
         </div>
       </div>
     </section>
     <section v-if="selectedSection === 'agent-global'" class="settings-section">
-      <button type="button" class="secondary settings-back" @click="selectedSection = 'agents'">Back to Agents</button>
+      <button type="button" class="secondary settings-back" @click="selectedSection = 'agents'"><ChevronLeft :size="16" aria-hidden="true" /> Back to Agents</button>
       <h3>Global settings</h3>
       <p class="settings-description">Configure execution policy, Sandbox, Memory, default Tool permissions and Skills. Save each section independently.</p>
       <div class="settings-list">
@@ -648,19 +784,21 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               <span v-if="draft.stale || draft.fileUnknown" class="settings-badge">Unconfirmed</span>
             </div>
           </div>
-          <button type="button" class="secondary" :aria-label="`Configure ${draft.section.name}`" @click="selectedSection = draft.section.id">Configure</button>
+          <button type="button" class="icon-button" :aria-label="`Configure ${draft.section.name}`"
+            @click="selectedSection = draft.section.id"><ChevronRight :size="18" aria-hidden="true" /></button>
         </div>
       </div>
     </section>
     <section v-if="selectedSection === 'agent-list'" class="settings-section">
-      <button type="button" class="secondary settings-back" @click="selectedSection = 'agents'">Back to Agents</button>
+      <button type="button" class="secondary settings-back" @click="selectedSection = 'agents'"><ChevronLeft :size="16" aria-hidden="true" /> Back to Agents</button>
       <h3>Agent list</h3>
       <p class="settings-description">Enablement, Tool policy and Skills apply to subsequent Turns. MD changes require restart.</p>
       <details v-if="agentDiagnostics.length"><summary>Agent definition diagnostics</summary><pre>{{ JSON.stringify(agentDiagnostics, null, 2) }}</pre></details>
       <div class="settings-list">
         <div v-if="sharedDefaults" class="settings-list-row">
           <div class="settings-list-copy"><strong>general-purpose</strong><span>Built-in - inherits default Tool permissions; cannot be disabled.</span></div>
-          <button type="button" class="secondary" aria-label="View general-purpose" @click="selectedSection = 'general-purpose'">View</button>
+          <button type="button" class="icon-button" aria-label="View general-purpose"
+            @click="selectedSection = 'general-purpose'"><ChevronRight :size="18" aria-hidden="true" /></button>
         </div>
         <div v-for="draft in agents.filter(item => !item.section.agent?.builtIn)" :key="draft.section.id" class="settings-list-row">
           <div class="settings-list-copy">
@@ -673,18 +811,25 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               <span v-if="draft.stale" class="settings-badge">Unconfirmed</span>
             </div>
           </div>
-          <button type="button" class="secondary" :aria-label="`Configure ${draft.section.name}`" @click="selectedSection = draft.section.id">Configure</button>
+          <button type="button" class="icon-button" :aria-label="`Configure ${draft.section.name}`"
+            @click="selectedSection = draft.section.id"><ChevronRight :size="18" aria-hidden="true" /></button>
         </div>
       </div>
     </section>
     <section v-if="selectedSection === 'general-purpose' && sharedDefaults" class="settings-section">
-      <button type="button" class="secondary settings-back" @click="selectedSection = 'agent-list'">Back to Agent list</button>
+      <button type="button" class="secondary settings-back" @click="selectedSection = 'agent-list'"><ChevronLeft :size="16" aria-hidden="true" /> Back to Agent list</button>
       <h3>general-purpose</h3>
       <p class="settings-help">Built-in Agent. Uses global default Tool permissions, with no independent override. This type cannot be disabled.</p>
-      <p>Shared deny (read-only): {{ sharedToolSummary() }}</p>
-      <button type="button" class="secondary" @click="selectedSection = 'agents:defaults'">Edit default Tool permissions</button>
-      <p>Uses the global default Skills selection, with no independent override.</p>
-      <button type="button" class="secondary" @click="selectedSection = 'agents:skills'">Edit default Skills</button>
+      <div class="settings-list-row">
+        <div class="settings-list-copy"><strong>Edit default Tool permissions</strong><span>Shared deny (read-only): {{ sharedToolSummary() }}</span></div>
+        <button type="button" class="icon-button" aria-label="Edit default Tool permissions"
+          @click="selectedSection = 'agents:defaults'"><ChevronRight :size="18" aria-hidden="true" /></button>
+      </div>
+      <div class="settings-list-row">
+        <div class="settings-list-copy"><strong>Edit default Skills</strong><span>Uses the global default Skills selection, with no independent override.</span></div>
+        <button type="button" class="icon-button" aria-label="Edit default Skills"
+          @click="selectedSection = 'agents:skills'"><ChevronRight :size="18" aria-hidden="true" /></button>
+      </div>
     </section>
     <section v-if="selectedSection === 'extensions'" class="settings-section">
       <h3>Extensions</h3>
@@ -701,16 +846,17 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               <span v-if="draft.stale || draft.fileUnknown" class="settings-badge">Unconfirmed</span>
             </div>
           </div>
-          <button type="button" class="secondary" :aria-label="`Configure ${draft.section.name}`" @click="selectedSection = draft.section.id">Configure</button>
+          <button type="button" class="icon-button" :aria-label="`Configure ${draft.section.name}`"
+            @click="selectedSection = draft.section.id"><ChevronRight :size="18" aria-hidden="true" /></button>
         </div>
       </div>
     </section>
     <section v-for="draft in visibleDrafts" :key="draft.section.id" class="settings-section">
-      <button v-if="selectedSection !== 'llm'" type="button" class="secondary settings-back"
-        @click="selectedSection = selectedSection === 'builtin-source' ? 'builtin' : backTarget(draft)">
-        Back to {{ selectedSection === 'builtin-source' ? 'Built-in sources' : backLabel(draft) }}
+      <button v-if="selectedSection !== 'llm'" type="button" class="secondary settings-back" @click="selectedSection = backLink(draft).target">
+        <ChevronLeft :size="16" aria-hidden="true" /> Back to {{ backLink(draft).label }}
       </button>
-      <h3>{{ selectedSection === 'builtin-source' ? (selectedSource?.displayName || selectedSource?.id || 'Built-in source')
+      <h3>{{ selectedSection === 'builtin-model' ? (editingModel?.displayName || editingModel?.modelId || 'New model')
+        : selectedSection === 'builtin-source' ? (selectedSource?.displayName || selectedSource?.id || 'Built-in source')
         : selectedSection === 'builtin' ? 'Built-in Provider' : draft.section.id === 'llm' ? 'LLM' : draft.section.name }}</h3>
       <p v-if="draft.section.restartRequired" class="settings-warning">Saved, not applied: restart required.</p>
       <p v-if="draft.section.applicationStatus && draft.section.applicationStatus !== 'current' && !draft.section.restartRequired" class="settings-warning">
@@ -729,7 +875,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
             </div>
             <p class="settings-description">Default selection and Built-in configuration share one LLM draft. Save LLM to apply both.</p>
           </template>
-          <p class="settings-help">Test makes a real model request and may incur charges. Built-in tests use this draft; other Providers use currently loaded instances. Test never saves. Deadline: 30 seconds including preparation.</p>
+          <p v-if="selectedSection !== 'builtin-model'" class="settings-help">Test makes a real model request and may incur charges. Built-in tests use this draft; other Providers use currently loaded instances. Test never saves. Deadline: 30 seconds including preparation.</p>
           <template v-if="selectedSection === 'llm'">
             <h4 class="settings-list-heading">Providers</h4>
             <div class="settings-list">
@@ -738,7 +884,8 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
                   <strong>Built-in</strong>
                   <span>{{ draft.sources.reduce((total, source) => total + source.models.length, 0) }} draft models in {{ draft.sources.length }} source{{ draft.sources.length === 1 ? '' : 's' }}</span>
                 </div>
-                <button type="button" class="secondary" aria-label="Built-in details" @click="selectedSection = 'builtin'">Details</button>
+                <button type="button" class="icon-button" aria-label="Built-in details"
+                  @click="selectedSection = 'builtin'"><ChevronRight :size="18" aria-hidden="true" /></button>
               </div>
               <div v-for="provider in providers.filter(provider => provider.providerId !== 'builtin')" :key="provider.providerId" class="settings-list-row">
                 <div class="settings-list-copy">
@@ -746,8 +893,8 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
                   <span>{{ provider.models.length }} loaded {{ provider.models.length === 1 ? 'model' : 'models' }}</span>
                   <span v-if="!providerTarget(provider)">No editable Extension configuration is available.</span>
                 </div>
-                <button type="button" class="secondary" :aria-label="`${provider.name} details`"
-                  @click="selectedProviderId = provider.providerId; selectedSection = 'provider'">Details</button>
+                <button type="button" class="icon-button" :aria-label="`${provider.name} details`"
+                  @click="selectedProviderId = provider.providerId; selectedSection = 'provider'"><ChevronRight :size="18" aria-hidden="true" /></button>
               </div>
             </div>
           </template>
@@ -760,8 +907,8 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
                   <span>{{ source.id }} · {{ source.models.length }} model{{ source.models.length === 1 ? '' : 's' }}</span>
                   <span>{{ source.baseURL || 'Base URL not configured' }}</span>
                 </div>
-                <button type="button" class="secondary" :aria-label="`Edit ${source.displayName || source.id || 'source'}`"
-                  @click="selectedSourceKey = source.draftKey; selectedSection = 'builtin-source'">Details</button>
+                <button type="button" class="icon-button" :aria-label="`Edit ${source.displayName || source.id || 'source'}`"
+                  @click="selectedSourceKey = source.draftKey; selectedSection = 'builtin-source'"><ChevronRight :size="18" aria-hidden="true" /></button>
               </div>
             </div>
             <button type="button" class="secondary settings-add" @click="addSource(draft)">Add source</button>
@@ -769,8 +916,10 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
           </template>
           <template v-else-if="selectedSection === 'builtin-source' && selectedSource">
           <div class="settings-group">
-            <label>Source ID<input v-model="selectedSource.id" autocomplete="off"></label>
-            <label>Display name (optional)<input v-model="selectedSource.displayName" autocomplete="off"></label>
+            <div class="settings-source-identity">
+              <label>Source ID<input v-model="selectedSource.id" autocomplete="off"></label>
+              <label>Display name (optional)<input v-model="selectedSource.displayName" autocomplete="off"></label>
+            </div>
             <label>Base URL<input v-model="selectedSource.baseURL" type="url" autocomplete="off"></label>
             <SettingsCredential v-model="selectedSource.secret"
               :metadata="draft.section.credentials[builtinCredentialPath(selectedSource.originalId ?? selectedSource.id)] ?? { configured: false }"
@@ -779,41 +928,68 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               <div class="settings-model-row">
                 <div class="settings-model-copy">
                   <div class="settings-model-title">
-                    <button type="button" class="settings-model-toggle" :aria-expanded="editingModel === model"
-                      :aria-label="`${editingModel === model ? 'Collapse' : 'Edit'} ${model.modelId || 'new model'}`"
-                      @click="editingModel = editingModel === model ? undefined : model">
-                      <strong>{{ model.displayName || model.modelId || 'New model' }}</strong>
-                      <span class="settings-description">{{ editingModel === model ? 'Done' : 'Edit' }}</span>
-                    </button>
+                    <strong>{{ model.displayName || model.modelId || 'New model' }}</strong>
                     <span v-if="isDefault('builtin', builtinCatalogModelId(selectedSource.id, model.modelId))" class="settings-badge">Default</span>
                   </div>
                   <span class="settings-description">{{ model.displayName && model.modelId ? `${model.modelId} / ` : '' }}{{ model.protocol }}</span>
                 </div>
-                <div class="settings-actions">
-                  <button type="button" class="secondary" :disabled="!selectedSource.id.trim() || !model.modelId.trim()"
-                    @click="testModel('builtin', builtinCatalogModelId(selectedSource.id, model.modelId))">Test</button>
-                  <button type="button" class="secondary"
-                    :disabled="!selectedSource.id.trim() || !model.modelId.trim() || isDefault('builtin', builtinCatalogModelId(selectedSource.id, model.modelId))"
-                    @click="setDefault('builtin', builtinCatalogModelId(selectedSource.id, model.modelId))">Set default</button>
-                  <button type="button" class="secondary" @click="removeModel(draft, selectedSource, index)">Delete</button>
+                <div class="settings-model-actions">
+                  <button type="button" class="icon-button" :aria-label="`Actions for ${model.modelId || 'new model'}`"
+                    :aria-expanded="modelMenu?.model === model" :aria-controls="modelMenuId" :popovertarget="modelMenuId"
+                    @click.prevent="openModelMenu(selectedSource, model, $event)"><Ellipsis :size="18" aria-hidden="true" /></button>
+                  <button type="button" class="icon-button" :aria-label="`Edit ${model.modelId || 'new model'}`"
+                    @click="openModel(selectedSource, model)"><ChevronRight :size="18" aria-hidden="true" /></button>
                 </div>
               </div>
-              <div v-if="editingModel === model" class="settings-model">
-              <label>Model ID<input v-model="model.modelId"></label>
-              <label>Display name (optional)<input v-model="model.displayName"></label>
-              <SettingsSelect v-model="model.protocol" label="Protocol"
-                :options="['openai-responses', 'openai-chat-completions', 'anthropic-messages'].map(value => ({ value, label: value }))" />
-              <label>Relative endpoint (optional)<input v-model="model.endpoint" placeholder="/v1/responses"></label>
-              <details><summary>Advanced model limits and reasoning</summary>
-                <p>JSON fields: maximumContextTokens, maximumPromptTokens, maximumOutputTokens, outputTokenLimit, reasoning (thinking / efforts). Existing values are preserved.</p>
-                <label>Advanced fields<textarea v-model="model.advanced" rows="5" spellcheck="false"></textarea></label>
-              </details>
-              </div>
             </article>
-            <button type="button" class="secondary settings-add" @click="addModel(draft, selectedSource)">Add model</button>
-            <button type="button" class="secondary" @click="removeSource(draft, selectedSource)">Delete source</button>
+            <button type="button" class="secondary settings-add settings-add-model" @click="addModel(selectedSource)">Add model</button>
+            <button type="button" class="secondary settings-delete" @click="removeSource(draft, selectedSource)">Delete source</button>
           </div>
           <p class="settings-description">Save LLM also saves the default model selected on the Providers page.</p>
+          </template>
+          <template v-else-if="selectedSection === 'builtin-model' && editingModel">
+            <div class="settings-model">
+              <label>Model ID<input v-model="editingModel.modelId"></label>
+              <label>Display name (optional)<input v-model="editingModel.displayName"></label>
+              <SettingsSelect v-model="editingModel.protocol" label="Protocol"
+                :options="['openai-responses', 'openai-chat-completions', 'anthropic-messages'].map(value => ({ value, label: value }))" />
+              <label>Relative endpoint (optional)<input v-model="editingModel.endpoint" placeholder="/v1/responses"></label>
+            </div>
+            <details class="settings-model-advanced">
+              <summary>Advanced (optional)</summary>
+              <h4 class="settings-list-heading">Token limits</h4>
+              <p class="settings-description">All limits are optional and measured in tokens. Fill in only what the provider documents.</p>
+              <div class="settings-model-limits">
+                <div v-for="{ field, label, placeholder } in MODEL_TOKEN_FIELDS" :key="field">
+                  <label>{{ label }}<input v-model="editingModel.limits[field]" inputmode="numeric" :placeholder="placeholder"
+                    :aria-invalid="modelLimitErrors[field] ? 'true' : undefined"
+                    :aria-describedby="modelLimitErrors[field] ? `${modelFieldsId}-${field}` : undefined"></label>
+                  <small v-if="modelLimitErrors[field]" :id="`${modelFieldsId}-${field}`" class="settings-model-error">{{ modelLimitErrors[field] }}</small>
+                </div>
+              </div>
+              <details class="settings-model-reasoning">
+                <summary>Reasoning capabilities</summary>
+                <p class="settings-description">Declare what the model supports, not its defaults. Leave unknown groups unselected.</p>
+                <fieldset>
+                  <legend>Thinking switches</legend>
+                  <div class="settings-model-checks">
+                    <label v-for="value in MODEL_THINKING_OPTIONS" :key="value" class="settings-checkbox">
+                      <input type="checkbox" :checked="editingModel.thinking?.includes(value)"
+                        @change="editingModel.thinking = toggleModelCapability(editingModel.thinking, value)"><span>{{ value }}</span>
+                    </label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Reasoning effort levels</legend>
+                  <div class="settings-model-checks">
+                    <label v-for="value in MODEL_EFFORT_OPTIONS" :key="value" class="settings-checkbox">
+                      <input type="checkbox" :checked="editingModel.efforts?.includes(value)"
+                        @change="editingModel.efforts = toggleModelCapability(editingModel.efforts, value)"><span>{{ value }}</span>
+                    </label>
+                  </div>
+                </fieldset>
+              </details>
+            </details>
           </template>
         </template>
         <template v-else-if="draft.section.id === 'agents:memory'">
@@ -883,10 +1059,19 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
           <details v-if="skillDiagnostics.length"><summary>Skill diagnostics</summary><pre>{{ JSON.stringify(skillDiagnostics, null, 2) }}</pre></details>
         </template>
         <template v-else-if="draft.section.agent">
-          <div v-if="!draft.section.agent.builtIn" class="settings-actions settings-tabs" role="tablist" aria-label="Agent settings">
-            <button type="button" role="tab" :aria-selected="agentTab === 'configuration'" @click="agentTab = 'configuration'">Configuration</button>
-            <button type="button" role="tab" :aria-selected="agentTab === 'context'" @click="agentTab = 'context'">Context</button>
+          <div v-if="!draft.section.agent.builtIn" class="settings-tabs settings-tabs-primary" role="tablist"
+            aria-label="Agent settings" @keydown="moveSettingsTab">
+            <button :id="`${agentTabsId}-configuration-tab`" type="button" role="tab"
+              :aria-controls="`${agentTabsId}-configuration`" :aria-selected="agentTab === 'configuration'"
+              :tabindex="agentTab === 'configuration' ? 0 : -1" @click="agentTab = 'configuration'">Configuration</button>
+            <button :id="`${agentTabsId}-context-tab`" type="button" role="tab"
+              :aria-controls="`${agentTabsId}-context`" :aria-selected="agentTab === 'context'"
+              :tabindex="agentTab === 'context' ? 0 : -1" @click="agentTab = 'context'">Context</button>
           </div>
+          <div v-show="agentTab === 'configuration' || draft.section.agent.builtIn" class="settings-tab-panel"
+            :id="draft.section.agent.builtIn ? undefined : `${agentTabsId}-configuration`"
+            :role="draft.section.agent.builtIn ? undefined : 'tabpanel'"
+            :aria-labelledby="draft.section.agent.builtIn ? undefined : `${agentTabsId}-configuration-tab`">
           <template v-if="agentTab === 'configuration' || draft.section.agent.builtIn">
             <p class="settings-description">{{ draft.section.agent.description }}</p>
             <p v-if="draft.section.agent.builtIn" class="settings-help">Shared Tool defaults for subsequent Root and Child Turns, including general-purpose and named Agents that inherit them. Already admitted Turns retain their captured policy.</p>
@@ -912,21 +1097,32 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
               <details v-if="skillDiagnostics.length"><summary>Skill diagnostics</summary><pre>{{ JSON.stringify(skillDiagnostics, null, 2) }}</pre></details>
             </template>
           </template>
-          <template v-else>
+          </div>
+          <div v-if="!draft.section.agent.builtIn" v-show="agentTab === 'context'" class="settings-tab-panel"
+            :id="`${agentTabsId}-context`" role="tabpanel" :aria-labelledby="`${agentTabsId}-context-tab`">
+          <template v-if="agentTab === 'context'">
             <p class="settings-help">Read-only startup snapshot. Manual MD edits, additions and deletions require restart. Reload saved settings does not reread MD.</p>
-            <div class="settings-actions settings-tabs" role="tablist" aria-label="Context files">
-              <button v-for="name in contextNames" :key="name" type="button" role="tab" :aria-selected="contextFile === name" @click="contextFile = name">{{ name }}</button>
+            <div class="settings-tabs settings-tabs-files" role="tablist" aria-label="Context files" @keydown="moveSettingsTab">
+              <button v-for="name in contextNames" :id="`${agentTabsId}-${name}-tab`" :key="name" type="button"
+                role="tab" :aria-controls="`${agentTabsId}-${name}`" :aria-selected="contextFile === name"
+                :tabindex="contextFile === name ? 0 : -1" @click="contextFile = name">{{ name }}</button>
             </div>
-            <p v-if="draft.section.agent.missingFiles.includes(contextFile)" class="settings-warning">Missing {{ contextFile }} at startup. Child Context inherits the corresponding Parent file.</p>
-            <template v-else-if="contextFile === 'IDENTITY.md'">
-              <h4>Frontmatter metadata (not child instructions)</h4>
-              <pre class="settings-context">{{ JSON.stringify(draft.section.agent.metadata, null, 2) }}</pre>
-              <h4>Body (running Context)</h4>
-              <pre class="settings-context">{{ draft.section.agent.instructionFiles.find(file => file.path === contextFile)?.content || '(empty or omitted by Context budget)' }}</pre>
-              <details><summary>Raw startup snapshot</summary><pre class="settings-context">{{ draft.section.agent.contextFiles.find(file => file.path === contextFile)?.content }}</pre></details>
-            </template>
-            <pre v-else class="settings-context">{{ draft.section.agent.contextFiles.find(file => file.path === contextFile)?.content || '(empty or omitted by Context budget)' }}</pre>
+            <div v-for="name in contextNames" :id="`${agentTabsId}-${name}`" :key="name" v-show="contextFile === name"
+              class="settings-tab-panel" role="tabpanel" :aria-labelledby="`${agentTabsId}-${name}-tab`" tabindex="0">
+              <template v-if="contextFile === name">
+                <p v-if="draft.section.agent.missingFiles.includes(name)" class="settings-warning">Missing {{ name }} at startup. Child Context inherits the corresponding Parent file.</p>
+                <template v-else-if="name === 'IDENTITY.md'">
+                  <h4>Frontmatter metadata (not child instructions)</h4>
+                  <pre class="settings-context">{{ JSON.stringify(draft.section.agent.metadata, null, 2) }}</pre>
+                  <h4>Body (running Context)</h4>
+                  <pre class="settings-context">{{ draft.section.agent.instructionFiles.find(file => file.path === name)?.content || '(empty or omitted by Context budget)' }}</pre>
+                  <details><summary>Raw startup snapshot</summary><pre class="settings-context">{{ draft.section.agent.contextFiles.find(file => file.path === name)?.content }}</pre></details>
+                </template>
+                <pre v-else class="settings-context">{{ draft.section.agent.contextFiles.find(file => file.path === name)?.content || '(empty or omitted by Context budget)' }}</pre>
+              </template>
+            </div>
           </template>
+          </div>
         </template>
         <template v-else>
           <p>Extension parameters and enablement take effect only after a manual restart.</p>
@@ -961,6 +1157,15 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
     </section>
       </div>
     </div>
+      <div :id="modelMenuId" ref="modelMenuPanel" popover="auto" class="settings-model-menu" role="group"
+        aria-label="Model actions" :style="modelMenu?.position" @toggle="syncModelMenu">
+        <template v-if="modelMenu">
+          <button type="button" :disabled="!actionModelReady" @click="runModelAction('test')">Test model</button>
+          <button v-if="actionModelId !== undefined && !isDefault('builtin', actionModelId)" type="button"
+            :disabled="!actionModelReady" @click="runModelAction('default')">Set as default</button>
+          <button type="button" class="settings-delete" @click="runModelAction('delete')">Delete model</button>
+        </template>
+      </div>
       <footer class="settings-footer">
         <p v-if="feedback" class="settings-feedback" :class="`settings-feedback-${feedback.kind}`"
           :role="feedback.kind === 'error' ? 'alert' : 'status'" aria-atomic="true">{{ feedback.message }}</p>
@@ -996,7 +1201,7 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
 .settings-content { padding: 24px 28px; min-width: 0; overflow: auto; }
 .settings-section h3 { margin: 0 0 20px; font-size: 17px; overflow-wrap: anywhere; }
 .settings-section p { line-height: 1.6; }
-.settings-back { margin-bottom: 18px; }
+.settings-back { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 18px; }
 .settings-description { margin: 0; color: var(--muted); font-size: 12px; }
 .settings-list-heading { margin: 8px 0 0; font-size: 14px; font-weight: 600; }
 .settings-list { display: grid; }
@@ -1015,18 +1220,44 @@ watch([() => props.open, () => props.connected], ([open, connected], _, onCleanu
 .settings-default { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
 .settings-group { display: grid; gap: 16px; }
 .settings-help { margin: 0; padding: 12px 14px; color: var(--muted); background: var(--surface-soft); border-radius: 6px; font-size: 12px; }
-.settings-tabs { justify-content: flex-start; }
-.settings-tabs [aria-selected="true"] { color: var(--accent); outline: 1px solid var(--border-strong); }
+.settings-tabs { display: flex; flex-wrap: wrap; align-items: center; }
+.settings-tabs > button { color: var(--muted); background: transparent; }
+.settings-tabs > button:hover:not(:disabled), .settings-tabs > [aria-selected="true"] { color: var(--text); transform: none; }
+.settings-tabs > button:focus-visible { outline-offset: -2px; }
+.settings-tabs-primary { gap: 18px; border-bottom: 1px solid var(--border); }
+.settings-tabs-primary > button { padding: 8px 2px; border-bottom: 2px solid transparent; border-radius: 0; }
+.settings-tabs-primary > [aria-selected="true"] { border-bottom-color: var(--accent); }
+.settings-tabs-files { gap: 4px; }
+.settings-tabs-files > button { padding: 5px 8px; border-radius: 4px; font-size: 12px; }
+.settings-tabs-files > [aria-selected="true"] { background: var(--surface-soft); }
+.settings-tab-panel { display: grid; min-width: 0; gap: 14px; }
 .settings-context { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--surface-soft); font-size: 12px; }
 fieldset { display: grid; gap: 14px; padding: 0; border: 0; min-width: 0; }
 .settings-model-item { border-bottom: 1px solid var(--border); }
-.settings-model { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 14px 0; }
-.settings-model details { grid-column: 1 / -1; }
+.settings-source-identity { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 14px; }
+.settings-model { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.settings-model-actions, .settings-model-checks { display: flex; align-items: center; gap: 8px; }
+.settings-model-actions { justify-content: flex-end; }
+.settings-model-actions > button { flex: none; }
+.settings-model-menu { position: fixed; inset: auto; margin: 0; overflow: auto; padding: 4px; color: var(--text); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; box-shadow: var(--shadow); }
+.settings-model-menu:popover-open { display: grid; }
+.settings-model-menu button { padding: 8px; border: 0; border-radius: 3px; text-align: left; font-size: 13px; color: inherit; background: transparent; }
+.settings-model-menu button:hover:not(:disabled), .settings-model-menu button:focus-visible { background: var(--surface-soft); transform: none; }
+.settings-model-menu .settings-delete { border-top: 1px solid var(--border); border-radius: 0 0 3px 3px; }
+.settings-dialog button.settings-delete { color: var(--danger); }
+.settings-model-advanced { padding: 12px; border: 1px solid var(--border); border-radius: 6px; container-type: inline-size; }
+.settings-model-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+.settings-model-reasoning { margin-top: 12px; }
+.settings-model-reasoning fieldset { gap: 4px; margin-top: 8px; }
+.settings-model-reasoning legend { padding: 0; font-size: 12px; font-weight: 600; }
+.settings-model-checks { flex-wrap: wrap; }
+.settings-model-error { color: var(--danger); }
+.settings-model-limits input[aria-invalid="true"] { border-color: var(--danger); }
 .settings-model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
-.settings-model-item > .settings-model-row { border-bottom: 0; }
+.settings-model-item > .settings-model-row { grid-template-columns: minmax(0, 1fr) auto; border-bottom: 0; }
 .settings-model-copy { display: grid; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
 .settings-model-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.settings-model-toggle { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; min-width: 0; padding: 0; color: var(--text); background: transparent; text-align: left; font-size: 14px; overflow-wrap: anywhere; }
+.settings-model-title strong { font-size: 14px; }
 .settings-add { justify-self: start; }
 .settings-actions span { overflow-wrap: anywhere; min-width: 0; }
 .settings-footer { flex: none; padding: 12px 28px 12px calc(var(--settings-nav-width) + 28px); border-top: 1px solid var(--border); background: var(--panel); }
@@ -1064,5 +1295,8 @@ summary { color: var(--muted); cursor: pointer; font-size: 12px; }
   .settings-default, .settings-model { grid-template-columns: minmax(0, 1fr); }
   .settings-default button { justify-self: start; }
   .settings-model-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+@container (max-width: 485px) {
+  .settings-model-limits { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

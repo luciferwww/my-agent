@@ -1,4 +1,4 @@
-import type { SettingsActionResult } from 'my-agent/extension-api';
+import type { ReasoningCapabilities, SettingsActionResult } from 'my-agent/extension-api';
 
 export class SettingsRequests {
   private nextId = 1;
@@ -459,12 +459,25 @@ function parseAgentView(section: Record<string, unknown>): AgentSettingsView {
   };
 }
 
+export const MODEL_TOKEN_FIELDS = [
+  { field: 'maximumPromptTokens', label: 'Max input', placeholder: 'Input only' },
+  { field: 'maximumContextTokens', label: 'Max context window', placeholder: 'Input + output' },
+  { field: 'maximumOutputTokens', label: 'Max output', placeholder: 'Also sets request default' },
+] as const;
+export const MODEL_THINKING_OPTIONS = ['on', 'off'] as const satisfies NonNullable<ReasoningCapabilities['thinking']>;
+export const MODEL_EFFORT_OPTIONS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const satisfies NonNullable<ReasoningCapabilities['efforts']>;
+type ModelTokenField = (typeof MODEL_TOKEN_FIELDS)[number]['field'];
+
 export interface ModelDraft {
   modelId: string;
   protocol: string;
   displayName: string;
   endpoint: string;
-  advanced: string;
+  limits: Record<ModelTokenField, string>;
+  readonly originalMaximumOutputTokens?: number;
+  readonly outputTokenLimit?: number;
+  thinking?: Array<(typeof MODEL_THINKING_OPTIONS)[number]>;
+  efforts?: Array<(typeof MODEL_EFFORT_OPTIONS)[number]>;
 }
 
 export interface BuiltinSourceDraft {
@@ -486,20 +499,85 @@ export function builtinCatalogModelId(sourceId: string, upstreamModelId: string)
 }
 
 export function modelDraft(value: unknown): ModelDraft {
-  const { modelId, protocol, displayName, endpoint, ...advanced } = object(value);
+  const { modelId, protocol, displayName, endpoint, maximumPromptTokens, maximumContextTokens, maximumOutputTokens, outputTokenLimit, reasoning } = object(value);
   if (typeof modelId !== 'string' || typeof protocol !== 'string') throw new Error('Malformed Built-in model.');
+  const capabilities = reasoning === undefined ? {} : object(reasoning);
+  const maxOutput = configuredModelLimit(maximumOutputTokens);
   return {
     modelId, protocol, displayName: typeof displayName === 'string' ? displayName : '',
     endpoint: typeof endpoint === 'string' ? endpoint : '',
-    advanced: JSON.stringify(advanced, null, 2),
+    limits: {
+      maximumPromptTokens: String(configuredModelLimit(maximumPromptTokens) ?? ''),
+      maximumContextTokens: String(configuredModelLimit(maximumContextTokens) ?? ''),
+      maximumOutputTokens: String(maxOutput ?? ''),
+    },
+    originalMaximumOutputTokens: maxOutput,
+    outputTokenLimit: configuredModelLimit(outputTokenLimit),
+    thinking: configuredModelCapabilities(capabilities['thinking'], MODEL_THINKING_OPTIONS),
+    efforts: configuredModelCapabilities(capabilities['efforts'], MODEL_EFFORT_OPTIONS),
   };
 }
 
+function configuredModelLimit(value: unknown): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error('Malformed Built-in model token limit.');
+  }
+  return value;
+}
+
+function configuredModelCapabilities<T extends string>(value: unknown, options: readonly T[]): T[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error('Malformed Built-in model reasoning capabilities.');
+  return value.map((item: unknown) => {
+    const option = options.find((candidate) => candidate === item);
+    if (option === undefined) throw new Error('Malformed Built-in model reasoning capabilities.');
+    return option;
+  });
+}
+
+export function modelTokenLimits(model: ModelDraft) {
+  const values: Partial<Record<ModelTokenField, number>> = {};
+  const errors: Partial<Record<ModelTokenField, string>> = {};
+  for (const { field } of MODEL_TOKEN_FIELDS) {
+    const text = model.limits[field].trim();
+    if (!text) continue;
+    const value = Number(text);
+    if (!/^\d+$/u.test(text) || !Number.isSafeInteger(value) || value <= 0) {
+      errors[field] = 'Enter a positive whole number of tokens.';
+    } else {
+      values[field] = value;
+    }
+  }
+  if (values.maximumContextTokens !== undefined) {
+    for (const field of ['maximumPromptTokens', 'maximumOutputTokens'] as const) {
+      const value = values[field];
+      if (value !== undefined && value > values.maximumContextTokens) {
+        errors[field] = 'Must not exceed the max context window.';
+      }
+    }
+  }
+  return { values, errors };
+}
+
+export class ModelTokenLimitError extends Error {}
+
 export function modelSettings(model: ModelDraft): Record<string, unknown> {
-  const advanced = object(JSON.parse(model.advanced));
+  const { values, errors } = modelTokenLimits(model);
+  for (const { field, label } of MODEL_TOKEN_FIELDS) {
+    if (errors[field]) throw new ModelTokenLimitError(`${label}: ${errors[field]}`);
+  }
+  const outputTokenLimit = values.maximumOutputTokens === model.originalMaximumOutputTokens
+    ? model.outputTokenLimit : values.maximumOutputTokens;
   return {
-    ...advanced, modelId: model.modelId, protocol: model.protocol,
+    modelId: model.modelId, protocol: model.protocol,
     ...(model.displayName ? { displayName: model.displayName } : {}),
     ...(model.endpoint ? { endpoint: model.endpoint } : {}),
+    ...values,
+    ...(outputTokenLimit === undefined ? {} : { outputTokenLimit }),
+    ...(model.thinking || model.efforts ? { reasoning: {
+      ...(model.thinking ? { thinking: model.thinking } : {}),
+      ...(model.efforts ? { efforts: model.efforts } : {}),
+    } } : {}),
   };
 }

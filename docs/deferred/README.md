@@ -16,6 +16,7 @@
 | 图片预览流式传输 | 个人助手场景暂不紧迫；若实际并发预览出现内存压力，再评估将整图缓冲改为有界分块 HTTP 传输，并测量真实负载 | 保留 10 MiB 上限、MIME 校验、取消/超时和关服排空；响应开始后的读取失败或超限只能中断传输，不能再返回 404/413；基于同一已打开文件句柄并使用 backpressure。现有 Node 24 本地合成探测不是生产负载依据 |
 | 浏览器工具 | 是否做最小Playwright Extension；动作范围、网络权限和生命周期如何定义 | 复用现有Agent loop，临时Context按Session隔离；受限动作/等待，Abort和stop释放资源；不默认开放任意JS、凭据导入或上传下载，子进程不是Sandbox |
 | Subagent批量与后台能力 | 是否需要显式batch/scope、后台或多Turn执行；届时明确顺序、错误/取消和资源边界 | Child原始历史不进入Parent、结果有界。恢复、运行中Child交互、team和共享预算需另定范围 |
+| Built-in 模型级输出预算 | 单独评估是否移除 `config.json` 中的每模型 `outputTokenLimit` 默认值。先核对已有配置的依赖、移除后的协议默认行为和旧配置处理方案，再决定是否修订 [ADR-016](../decisions/adr-016-unified-builtin-llm-provider.md#decision) | 不把表单简化当成移除依据；单次请求的上限、Model Test 的短输出限制和 Anthropic 协议默认值不在移除范围内。不能把 `maximumOutputTokens` 自动当作请求上限 |
 
 ## 启动条件
 

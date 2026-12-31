@@ -351,6 +351,8 @@ describe('Agent Home section editing', () => {
     { settings, credentials: { '/builtin/sources/relay/apiKey': { operation: 'replace', value: '' } } },
     { settings, credentials: { '/builtin/sources/relay/apiKey': { operation: 'replace', value: '${invalid-name}' } } },
     { settings, credentials: { '/builtin/sources/relay/apiKey': { operation: 'keep', value: 'extra' } } },
+    { settings, builtinModelFields: 'merge' },
+    { settings: {}, builtinModelFields: 'replace' },
     { settings: { builtin: { models: [model] } } },
     { settings: { builtin: { sources: [{
       ...settings.builtin.sources[0], models: [model, model],

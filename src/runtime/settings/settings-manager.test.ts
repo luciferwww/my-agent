@@ -436,12 +436,16 @@ describe('SettingsManager', () => {
       .toMatchObject({ ok: true, output: { section: { restartRequired: false } } });
   });
 
-  it('rejects Memory credentials and leaves revisions unchanged on persistence failure', async () => {
+  it('rejects unsupported Memory inputs and leaves revisions unchanged on persistence failure', async () => {
     const saveSection = vi.fn(async () => { throw new Error('Memory save failed'); });
     const f = fixture({ saveSection });
     const loaded = await f.load();
     const initial = revision(loaded, 'agents:memory');
     expect(await f.update(initial, { enabled: false }, 'agents:memory', {})).toMatchObject({ ok: false });
+    expect(await f.manager.execute({
+      requestId: 'invalid-model-fields', action: 'update',
+      input: { sectionId: 'agents:memory', expectedRevision: initial, settings: { enabled: false }, builtinModelFields: 'replace' },
+    })).toMatchObject({ ok: false, error: { code: 'validation_failed', fieldPath: '/builtinModelFields' } });
     expect(saveSection).not.toHaveBeenCalled();
     expect(await f.update(initial, { enabled: false }, 'agents:memory')).toMatchObject({ ok: false });
     expect(revision(await f.load(), 'agents:memory')).toBe(initial);
@@ -561,7 +565,7 @@ describe('SettingsManager', () => {
     expect(section(restored, 'relay')).toMatchObject({ settings: { enabled: true }, restartRequired: false });
   });
 
-  it('saves then applies materialized LLM input and rejects stale revisions without another write', async () => {
+  it('saves then applies materialized LLM input and rejects stale revisions and unknown sections', async () => {
     const f = fixture();
     const initial = revision(await f.load());
     const saved = await f.update(initial);
@@ -572,7 +576,35 @@ describe('SettingsManager', () => {
     });
     expect((await read()).llm.builtin.sources[0].apiKey).toBe('${SAVED_KEY}');
     expect(await f.update(initial)).toMatchObject({ ok: false, error: { code: 'revision_conflict' } });
+    expect(await f.update(revision(saved), settings, 'extension:missing')).toMatchObject({
+      ok: false, error: { fieldPath: '/sectionId' },
+    });
     expect(f.save).toHaveBeenCalledOnce();
+  });
+
+  it('preserves omitted Built-in model fields for old updates and clears them for replacement updates', async () => {
+    const submitted = { ...model, maximumContextTokens: 32_768 };
+    const stored = {
+      ...submitted, maximumPromptTokens: 24_576, maximumOutputTokens: 8_192,
+      outputTokenLimit: 256, reasoning: { efforts: ['high'] },
+    };
+    const source = settings.builtin.sources[0];
+    document = { ...document, llm: { builtin: { sources: [{ ...source, models: [stored] }] } } };
+    await write(document);
+    const f = fixture();
+    const next = { builtin: { sources: [{ ...source, models: [submitted] }] } };
+
+    const legacy = await f.update(revision(await f.load()), next);
+    expect(legacy).toMatchObject({ ok: true });
+    expect((await read()).llm.builtin.sources[0].models).toEqual([stored]);
+
+    const replaced = await f.manager.execute({
+      requestId: 'replace-model-fields', action: 'update',
+      input: { sectionId: 'llm', expectedRevision: revision(legacy), settings: next, builtinModelFields: 'replace' },
+    });
+    expect(replaced).toMatchObject({ ok: true });
+    expect((await read()).llm.builtin.sources[0].models).toEqual([submitted]);
+    expect(section(await f.load())['settings']).toEqual(next);
   });
 
   it('links Settings catalog Providers to their actual discovered configuration sections', async () => {

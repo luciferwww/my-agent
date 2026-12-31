@@ -142,7 +142,7 @@ export class ModelTestRunner {
           throw new ConfigEditError('/builtin', 'Extension model Tests use the current loaded instance, not candidate settings.');
         }
         const candidate = object(input['builtin'], '/builtin');
-        onlyKeys(candidate, ['settings', 'credentials', 'sourceIdRenames', 'expectedRevision']);
+        onlyKeys(candidate, ['settings', 'credentials', 'sourceIdRenames', 'expectedRevision', 'builtinModelFields']);
         const changes = candidate['credentials'] === undefined ? {} : object(candidate['credentials'], '/builtin/credentials');
         const saved = this.options.getSavedState();
         const savedBuiltin = saved.document.llm?.builtin;
@@ -177,7 +177,7 @@ export class ModelTestRunner {
         }
         const edited = editAgentConfigSection(saved.document, {
           kind: 'llm', settings: { builtin: candidateSettings }, credentials: candidate['credentials'],
-          sourceIdRenames: candidate['sourceIdRenames'],
+          sourceIdRenames: candidate['sourceIdRenames'], builtinModelFields: candidate['builtinModelFields'],
         });
         const configuration = validateLlmConfiguration(edited.document.llm, this.options.environment);
         if (!configuration.builtin) throw new ConfigEditError('/builtin/settings');

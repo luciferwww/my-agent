@@ -128,6 +128,30 @@ describe('ModelTestRunner', () => {
     expect(unit.stop).toHaveBeenCalledTimes(2);
   });
 
+  it('uses the replacement candidate without inheriting an omitted saved output limit', async () => {
+    const chat = vi.fn<ModelInvocationPort['chat']>(async () => modelResponse());
+    const unit = testUnit(chat);
+    const source = settings.sources[0];
+    const document: AgentConfigDocument = {
+      llm: { builtin: { sources: [{
+        ...source, models: [{ ...source.models[0], outputTokenLimit: 16 }],
+      }] } },
+    };
+    const { runner, state } = fixture({ createBuiltinProviderUnit: unit.factory });
+    state.document = structuredClone(document);
+
+    expect(await runner.execute(candidate())).toMatchObject({ ok: true });
+    expect(chat).toHaveBeenNthCalledWith(1, expect.objectContaining({ outputTokenLimit: 16 }));
+    expect(await runner.execute({
+      ...candidate(), input: {
+        reference: { providerId: 'builtin', modelId: 'relay:one' },
+        builtin: { settings, builtinModelFields: 'replace' },
+      },
+    })).toMatchObject({ ok: true });
+    expect(chat).toHaveBeenNthCalledWith(2, expect.objectContaining({ outputTokenLimit: 64 }));
+    expect(state.document).toEqual(document);
+  });
+
   it('pins the selected loaded generation across publication without reading saved state', async () => {
     const call = deferred<ModelInvocationResponse>();
     const entered = deferred<void>();

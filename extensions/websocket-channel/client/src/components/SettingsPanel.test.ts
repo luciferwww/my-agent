@@ -59,14 +59,14 @@ const skillCatalog = { entries: [
   { name: 'review', description: 'Review changes.', relativeDirectory: 'builtin/review' },
 ], diagnostics: [] };
 
-function initialSettings(): Record<string, unknown> {
+function initialSettings(models = ['first', 'second'].map((modelId) => ({ modelId, protocol: 'openai-responses' }))): Record<string, unknown> {
   return {
     builtin: {
       sources: [{
         id: 'relay',
         displayName: 'Relay',
         baseURL: 'https://example.invalid/v1',
-        models: ['first', 'second'].map((modelId) => ({ modelId, protocol: 'openai-responses' })),
+        models,
       }],
     },
     defaultModel: { providerId: 'builtin', modelId: 'relay:first' },
@@ -238,7 +238,8 @@ async function mount(
     async (action, input) => reply(action, input),
   );
   app = createApp({ setup: () => () => h(SettingsPanel, {
-    open: state.open, connected: state.connected, appearance: state.appearance, execute, onSelectAppearance: appearanceSelected,
+    open: state.open, connected: state.connected, appearance: state.appearance, execute,
+    onClose: () => { state.open = false; }, onSelectAppearance: appearanceSelected,
   }) });
   app.mount(host);
   state.open = true;
@@ -275,6 +276,12 @@ describe('General client preferences', () => {
 
 function rows() {
   return [...host.querySelectorAll<HTMLElement>('.settings-model-item')];
+}
+
+async function modelAction(name: string, row: number) {
+  element<HTMLButtonElement>('[aria-controls]', rows()[row]).click();
+  await flush();
+  await click(name, element('.settings-model-menu'));
 }
 
 async function openRelaySource() {
@@ -490,7 +497,9 @@ describe('SettingsPanel', () => {
     }), agentSection('reviewer')]);
     await category('Agents');
     expect(host.querySelector('[aria-label="Configure reviewer"]')).toBeNull();
+    expect(element('button[aria-label="Global settings"]').textContent?.trim()).toBe('');
     await click('Agent list');
+    expect(element('.settings-back svg').getAttribute('aria-hidden')).toBe('true');
     await click('View general-purpose');
     expect(host.textContent).not.toContain('Shared approval bypass');
     expect(host.textContent).toContain('Shared deny (read-only): exec');
@@ -507,6 +516,37 @@ describe('SettingsPanel', () => {
     });
     expect(element('[role="status"]').textContent).toBe('Execution policy: saved.');
     expect(host.textContent).not.toContain('Current running policy');
+  });
+
+  it('reopens at the top of LLM without reloading or losing confirmed state and non-secret edits', async () => {
+    const f = await mount(initialSettings(), [{
+      id: 'agents:memory', kind: 'memory', name: 'Memory', revision: 'memory-revision',
+      restartRequired: true, settings: { enabled: false }, form: { credentials: {} },
+    }]);
+    await openRelaySource();
+    await fill('Base URL', 'https://draft.example.invalid/v1');
+    const key = element<HTMLInputElement>('input[type="password"]');
+    key.value = 'unsaved-replacement';
+    key.dispatchEvent(new Event('input', { bubbles: true }));
+    await click('Close');
+    const dialog = element<HTMLDialogElement>('dialog');
+    expect(dialog.open).toBe(false);
+    f.state.open = true;
+    await flush();
+    expect(element('h3').textContent).toBe('LLM');
+    expect(host.textContent).toContain('Saved settings require a manual service restart.');
+
+    element('.settings-content').scrollTop = 100;
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await flush();
+    expect(dialog.open).toBe(false);
+    f.state.open = true;
+    await flush();
+    expect(element('.settings-content').scrollTop).toBe(0);
+    await openRelaySource();
+    expect(element<HTMLInputElement>('input[type="url"]').value).toBe('https://draft.example.invalid/v1');
+    expect(element<HTMLInputElement>('input[type="password"]').value).toBe('');
+    expect(f.execute.mock.calls.filter(([action]) => action === 'load')).toHaveLength(1);
   });
 
   it('validates call limits, preserves execution drafts across navigation and resets fields sparsely', async () => {
@@ -598,20 +638,35 @@ describe('SettingsPanel', () => {
   });
 
   it('renders read-only startup Context, separating frontmatter from instructions and marking missing files', async () => {
-    await mount({}, [agentSection('reviewer')]);
+    const f = await mount({}, [agentSection('reviewer')]);
     await category('Agents');
     await click('Agent list');
     await click('Configure reviewer');
-    await click('Context');
+    const configuration = element<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+    configuration.focus();
+    configuration.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await flush();
+    const context = element<HTMLButtonElement>('[role="tablist"][aria-label="Agent settings"] [aria-selected="true"]');
+    expect(context.textContent).toBe('Context');
+    expect(document.activeElement).toBe(context);
     expect(host.textContent).toContain('Manual MD edits, additions and deletions require restart');
     expect(host.textContent).toContain('Frontmatter metadata (not child instructions)');
     expect(host.textContent).toContain('Body (running Context)');
     expect(host.textContent).toContain('Startup instructions');
     expect(host.querySelector('textarea')).toBeNull();
     expect(host.querySelector('.settings-savebar')).toBeNull();
-    await click('SOUL.md');
-    expect(host.textContent).toContain('Missing SOUL.md at startup');
+    const identity = element<HTMLButtonElement>('[role="tablist"][aria-label="Context files"] [aria-selected="true"]');
+    identity.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    await flush();
+    const soul = element<HTMLButtonElement>('[role="tablist"][aria-label="Context files"] [aria-selected="true"]');
+    expect(document.getElementById(soul.getAttribute('aria-controls') ?? '')?.textContent)
+      .toContain('Missing SOUL.md at startup');
+    expect(document.activeElement).toBe(soul);
     expect(host.textContent).toContain('inherits the corresponding Parent file');
+    await click('Configuration');
+    expect(host.querySelector('.settings-savebar')).not.toBeNull();
+    expect(f.execute.mock.calls.filter(([action]) => action === 'load' || action === 'update').map(([action]) => action))
+      .toEqual(['load']);
   });
 
   it('edits shared defaults without disablement and refreshes shared deny without losing another dirty draft', async () => {
@@ -781,6 +836,7 @@ describe('SettingsPanel', () => {
     expect(host.querySelector('input[type="checkbox"]')).toBeNull();
     await click('Save LLM');
     expect(latestUpdate(f.execute)['settings']).toEqual({});
+    expect(latestUpdate(f.execute)).not.toHaveProperty('builtinModelFields');
     await click('Add source');
     await fill('Base URL', 'https://new.example.invalid/v1');
     await click('Add model');
@@ -797,8 +853,8 @@ describe('SettingsPanel', () => {
   it('deletes every model without removing the saved source or credential', async () => {
     const f = await mount();
     await openRelaySource();
-    await click('Delete', rows()[0]);
-    await click('Delete', rows()[0]);
+    await modelAction('Delete model', 0);
+    await modelAction('Delete model', 0);
     await click('Save LLM');
     expect(latestUpdate(f.execute)).toMatchObject({
       settings: { builtin: { sources: [{
@@ -862,40 +918,89 @@ describe('SettingsPanel', () => {
     expect(rows()).toHaveLength(2);
   });
 
-  it('keeps collapsed edits and advanced fields and opens a new model immediately', async () => {
+  it('edits models on a separate page, keeps drafts on Back, and discards a blank addition', async () => {
     const f = await mount();
     await openRelaySource();
     expect(host.querySelectorAll('.settings-model')).toHaveLength(0);
     await click('Edit first');
+    expect(rows()).toHaveLength(0);
     await fill('Display name (optional)', 'Edited model', element('.settings-model'));
-    element<HTMLDetailsElement>('.settings-model details').open = true;
-    await fill('Advanced fields', '{"outputTokenLimit":32}');
+    const advanced = element<HTMLDetailsElement>('.settings-model-advanced');
+    expect(advanced.open).toBe(false);
+    advanced.open = true;
+    await fill('Max output', '32');
+    await checkbox('on');
+    await click('Back to Source');
     await click('Edit second');
-    expect(host.querySelectorAll('.settings-model')).toHaveLength(1);
     expect(element<HTMLInputElement>('.settings-model input').value).toBe('second');
+    await click('Back to Source');
     await click('Edit first');
     expect(element<HTMLInputElement>('.settings-model input').value).toBe('first');
     expect(element<HTMLInputElement>('.settings-model label:nth-child(2) input').value).toBe('Edited model');
+    await click('Back to Source');
     await click('Add model');
-    expect(host.querySelectorAll('.settings-model')).toHaveLength(1);
-    expect(element<HTMLInputElement>('.settings-model input').value).toBe('');
+    expect(element('h3').textContent).toBe('New model');
+    await click('Back to Source');
+    expect(rows()).toHaveLength(2);
+    expect(f.execute.mock.calls.filter(([action]) => action === 'update')).toHaveLength(0);
+    await click('Add model');
     await fill('Model ID', 'added');
     await click('Save LLM');
+    expect(latestUpdate(f.execute)['builtinModelFields']).toBe('replace');
     expect(object(object(latestUpdate(f.execute)['settings'])['builtin'])['sources']).toEqual([{
       id: 'relay', displayName: 'Relay', baseURL: 'https://example.invalid/v1',
       models: [
-        { modelId: 'first', displayName: 'Edited model', protocol: 'openai-responses', outputTokenLimit: 32 },
+        { modelId: 'first', displayName: 'Edited model', protocol: 'openai-responses', maximumOutputTokens: 32,
+          outputTokenLimit: 32, reasoning: { thinking: ['on'] } },
         { modelId: 'second', protocol: 'openai-responses' },
         { modelId: 'added', protocol: 'openai-responses' },
       ],
     }]);
   });
 
+  it('preserves hidden output defaults until Max output changes, and uses the same cleared draft for Test and Save', async () => {
+    const first = { modelId: 'first', protocol: 'openai-responses' };
+    const second = {
+      modelId: 'second', protocol: 'openai-responses', maximumOutputTokens: 1024, outputTokenLimit: 32,
+      reasoning: { thinking: [], efforts: ['high'] },
+    };
+    const f = await mount(initialSettings([first, second]));
+    await openRelaySource();
+    await click('Save LLM');
+    const savedBuiltin = () => object(latestUpdate(f.execute)['settings'])['builtin'];
+    const expectedBuiltin = (model: typeof first) => initialSettings([first, model])['builtin'];
+    expect(savedBuiltin()).toEqual(expectedBuiltin(second));
+
+    await click('Edit second');
+    const renamed = { ...second, modelId: 'renamed' };
+    await fill('Model ID', renamed.modelId);
+    await click('Save LLM');
+    expect(savedBuiltin()).toEqual(expectedBuiltin(renamed));
+
+    await click('Edit renamed');
+    element<HTMLDetailsElement>('.settings-model-advanced').open = true;
+    element<HTMLDetailsElement>('.settings-model-reasoning').open = true;
+    await fill('Max output', '');
+    await checkbox('high');
+    await click('Back to Source');
+    await modelAction('Test model', 1);
+    const testInput = f.execute.mock.calls.find(([action]) => action === 'test_llm_model')?.[1];
+    await click('Save LLM');
+    const cleared = { modelId: renamed.modelId, protocol: renamed.protocol, reasoning: { thinking: [] } };
+    expect(savedBuiltin()).toEqual(expectedBuiltin(cleared));
+    const candidate = object(object(testInput)['builtin']);
+    expect(candidate['builtinModelFields']).toBe('replace');
+    expect(candidate['settings']).toEqual(savedBuiltin());
+    await click('Reload saved settings');
+    await click('Edit renamed');
+    expect(element<HTMLInputElement>('input[placeholder="Also sets request default"]').value).toBe('');
+  });
+
   it('marks the draft default across Providers and permits Save LLM from Provider details', async () => {
     const f = await mount();
     await openRelaySource();
     expect(element('.settings-badge', rows()[0]).textContent).toBe('Default');
-    await click('Set default', rows()[1]);
+    await modelAction('Set as default', 1);
     expect(rows()[0].querySelector('.settings-badge')).toBeNull();
     expect(element('.settings-badge', rows()[1]).textContent).toBe('Default');
     await click('Back to Built-in sources');
@@ -913,7 +1018,7 @@ describe('SettingsPanel', () => {
     const f = await mount();
     await openRelaySource();
     const trigger = () => action === 'load' ? click('Reload saved settings')
-      : action === 'update' ? click('Save LLM') : click('Test', rows()[0]);
+      : action === 'update' ? click('Save LLM') : modelAction('Test model', 0);
     f.execute.mockResolvedValueOnce({
       requestId: action, action, ok: false, error: { code: 'invalid_request', message: 'Old failure.' },
     });
@@ -931,16 +1036,25 @@ describe('SettingsPanel', () => {
     expect(host.querySelectorAll('.settings-feedback')).toHaveLength(1);
   });
 
-  it('reports local validation failures and lets a later default action replace the error', async () => {
+  it('opens the offending model and shows the field error when saving an invalid draft from the source', async () => {
     const f = await mount();
     await openRelaySource();
     await click('Edit first');
-    element<HTMLDetailsElement>('.settings-model details').open = true;
-    await fill('Advanced fields', '[]');
+    element<HTMLDetailsElement>('.settings-model-advanced').open = true;
+    await fill('Max context window', '32');
+    await fill('Max output', '33');
+    await click('Back to Source');
     await click('Save LLM');
     expect(element('.settings-feedback-error').textContent).toContain('LLM');
+    expect(element('h3').textContent).toBe('first');
+    expect(element<HTMLDetailsElement>('.settings-model-advanced').open).toBe(true);
+    const invalid = element<HTMLInputElement>('[aria-invalid="true"]');
+    expect(invalid.value).toBe('33');
+    expect(document.getElementById(invalid.getAttribute('aria-describedby') ?? '')?.textContent)
+      .toBe('Must not exceed the max context window.');
     expect(f.execute.mock.calls.filter(([action]) => action === 'update')).toHaveLength(0);
-    await click('Set default', rows()[1]);
+    await click('Back to Source');
+    await modelAction('Set as default', 1);
     expect(host.querySelector('.settings-feedback-error')).toBeNull();
     expect(element('.settings-feedback-info').textContent).toContain('Save LLM');
   });
@@ -950,7 +1064,7 @@ describe('SettingsPanel', () => {
     await openRelaySource();
     const pending = deferredResult();
     f.execute.mockReturnValueOnce(pending.promise);
-    await click('Test', rows()[0]);
+    await modelAction('Test model', 0);
     f.state.connected = false;
     await flush();
     pending.resolve(f.reply('test_llm_model'));
@@ -964,7 +1078,7 @@ describe('SettingsPanel', () => {
     expect(element<HTMLButtonElement>('.settings-savebar button').disabled).toBe(false);
   });
 
-  it('keeps the fixed footer outside the sidebar grid and groups model actions separately', async () => {
+  it('keeps the fixed footer outside the sidebar grid and groups model actions in a popover', async () => {
     await mount();
     await openRelaySource();
     const footer = element('.settings-footer');
@@ -972,7 +1086,21 @@ describe('SettingsPanel', () => {
     expect(element('.settings-layout').contains(footer)).toBe(false);
     expect(footer.querySelectorAll('.settings-savebar button')).toHaveLength(1);
     expect(element('.settings-content').querySelector('.settings-savebar')).toBeNull();
-    expect([...element('.settings-actions', rows()[0]).querySelectorAll('button')].map((button) => button.textContent?.trim()))
-      .toEqual(['Test', 'Set default', 'Delete']);
+    expect([...rows()[0].querySelectorAll('button')].map((button) => button.getAttribute('aria-label')))
+      .toEqual(['Actions for first', 'Edit first']);
+    const trigger = element<HTMLButtonElement>('[aria-label="Actions for first"]');
+    await click('Actions for first');
+    const menu = element('.settings-model-menu');
+    element('.settings-content').dispatchEvent(new Event('scroll'));
+    await flush();
+    expect(menu.matches(':popover-open')).toBe(true);
+    expect([...menu.querySelectorAll('button')].map((button) => button.textContent?.trim()))
+      .toEqual(['Test model', 'Delete model']);
+    expect(document.activeElement).toBe(menu.querySelector('button'));
+    menu.querySelector('button')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await flush();
+    expect(menu.matches(':popover-open')).toBe(false);
+    expect(element<HTMLDialogElement>('dialog').open).toBe(true);
+    expect(document.activeElement).toBe(trigger);
   });
 });
