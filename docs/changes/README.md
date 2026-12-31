@@ -18,6 +18,8 @@ retaining a Change record.
 
 ## Archived
 
+- [Settings Optimization](archive/settings-optimization/design.md) — **Archived on 2026-12-31** with owner approval. Unifies Runtime Section routing without changing Section IDs or save boundaries, and makes Settings navigation and Built-in model editing clearer. See the [validation and closeout record](archive/settings-optimization/design.md#validation-and-closeout), including the conditional Windows drive skip.
+
 - [Tool Output Streaming](archive/tool-output-streaming/plan.md) — **Archived on 2026-12-30** with owner approval. Bounded live `exec` output stays on the original WebSocket Tool Card, including through the Turn-end History refresh after Yield. The persisted terminal result replaces the preview independently of continuation. See the [stable Channel contract](../specifications/channel.md#tool-output-presentation) and [browser and shared regression evidence](archive/tool-output-streaming/plan.md#browser-acceptance-evidence-2026-12-30), including the accepted Windows `D:\` environment exception.
 
 - [Background Tools Panel](archive/background-tools-panel/specification.md) — **Archived on 2026-12-29** with owner approval. BTP-1 delivers exact-Session snapshots of live yielded `exec` executions, single-execution Stop, and a bounded live preview above the WebSocket composer. See the [stable Channel contract](../specifications/channel.md#websocket-background-tools) and [validation record](archive/background-tools-panel/specification.md#validation-and-closeout), including the accepted Windows `D:\` environment exception.

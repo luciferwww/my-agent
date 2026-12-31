@@ -19,6 +19,11 @@ import { matchesAny } from './glob-match.js';
 export const SHARED_AGENT_TOOLS_SECTION = 'agents:defaults';
 export const DEFAULT_AGENT_SKILLS_SECTION = 'agents:skills';
 
+export type AgentPolicyTarget =
+  | { readonly kind: 'agent-defaults' }
+  | { readonly kind: 'agent-skills' }
+  | { readonly kind: 'agent'; readonly agentId: string };
+
 export interface AppliedAgentState extends SubagentProfileRegistry {
   readonly agents: AgentsConfig;
   readonly rootToolPolicy: ApplicationToolPolicy;
@@ -29,7 +34,7 @@ export class AgentPolicyState {
   private applied: AppliedAgentState;
   private readonly config: AppConfig;
   private readonly rootOptions: ResolveOptions;
-  readonly sectionIds: readonly string[];
+  readonly namedAgentIds: readonly string[];
 
   constructor(
     config: AppConfig,
@@ -40,15 +45,10 @@ export class AgentPolicyState {
     this.config = structuredClone(config);
     this.rootOptions = structuredClone(rootOptions);
     this.applied = this.build(this.config.agents);
-    this.sectionIds = Object.freeze([
-      'agents:execution',
-      SHARED_AGENT_TOOLS_SECTION,
-      DEFAULT_AGENT_SKILLS_SECTION,
-      ...[...new Set([
-        ...definitions.definitions.map(definition => definition.id),
-        ...config.agents.list.map(entry => entry.id),
-      ])].sort().map(id => `agent:${id}`),
-    ]);
+    this.namedAgentIds = Object.freeze([...new Set([
+      ...definitions.definitions.map(definition => definition.id),
+      ...config.agents.list.map(entry => entry.id),
+    ])].sort());
   }
 
   capture(): AppliedAgentState { return this.applied; }
@@ -72,9 +72,9 @@ export class AgentPolicyState {
     return () => { this.applied = prepared; };
   }
 
-  section(id: string, document: AgentConfigDocument) {
+  section(id: string, target: AgentPolicyTarget, document: AgentConfigDocument) {
     const applied = this.applied;
-    if (id === DEFAULT_AGENT_SKILLS_SECTION) {
+    if (target.kind === 'agent-skills') {
       return {
         id, kind: 'agent-skills', agentId: 'general-purpose', builtIn: true,
         name: 'Default Skills', description: 'Shared Skill selection for subsequent Root and Child Turns.',
@@ -85,7 +85,7 @@ export class AgentPolicyState {
         ) ? 'current' : 'not_applied',
       };
     }
-    if (id === SHARED_AGENT_TOOLS_SECTION) {
+    if (target.kind === 'agent-defaults') {
       return {
         id, kind: 'agent-defaults', agentId: 'general-purpose', builtIn: true,
         name: 'Default Tool permissions', description: 'Shared Tool defaults for subsequent Root and Child Turns.',
@@ -97,7 +97,7 @@ export class AgentPolicyState {
         ) ? 'current' : 'not_applied',
       };
     }
-    const agentId = id.slice('agent:'.length);
+    const { agentId } = target;
     const definition = this.definitions.definitions.find(item => item.id === agentId);
     const saved = document.agents?.list?.find(entry => entry.id === agentId);
     const current = applied.agents.list.find(entry => entry.id === agentId);

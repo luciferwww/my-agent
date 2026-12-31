@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -107,7 +108,8 @@ describe('filesystem plan', () => {
       && key(grant.root) === 'c:\\workspace')).toBe(false);
   });
 
-  it('expands explicit strict Windows volume roots without adding implicit reads', async () => {
+  // Volume enumeration is stubbed, but path canonicalization still uses the real drive.
+  it.skipIf(process.platform === 'win32' && !existsSync('D:\\'))('expands explicit strict Windows volume roots without adding implicit reads', async () => {
     const plan = await deriveEffectiveFilesystemPlan({
       config: windowsConfig({ mode: 'strict', read: ['C:\\'], write: ['D:\\'] }),
       platform: 'win32',

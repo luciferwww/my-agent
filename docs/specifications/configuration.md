@@ -186,7 +186,18 @@ as ordinary editable settings. Literal Extension credentials satisfy declared
 constraints; legal exact references defer resolved-value constraints until startup.
 Unknown credential paths and read-only/unsupported field edits are rejected.
 Existing unsupported/read-only Extension values remain intact. Deleted model rows
-are not restored; retained model IDs preserve omitted limit/reasoning fields.
+are not restored. By default, retained Built-in model IDs preserve omitted
+limit and reasoning fields. An LLM `update` that submits Built-in settings
+may include `builtinModelFields: "replace"` in its input, and `test_llm_model`
+accepts the same marker inside its `builtin` candidate. With the marker, the
+submitted model values are authoritative for `maximumContextTokens`,
+`maximumPromptTokens`, `maximumOutputTokens`, `outputTokenLimit`, and
+`reasoning`: omitted fields are not copied from the old model. Other marker
+values and use of the marker outside a Built-in submission are invalid.
+The bundled Settings form uses replacement submissions. A new or changed Max
+output sets `maximumOutputTokens` and `outputTokenLimit` to the same value;
+clearing it omits both. An unchanged Max output preserves the two loaded
+values independently.
 
 Restoration reads the current file and restores only the captured target, including
 an originally absent LLM section. Unrelated current values remain untouched.

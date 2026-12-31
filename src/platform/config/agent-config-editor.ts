@@ -27,6 +27,7 @@ export type ConfigSectionEdit =
       readonly settings: unknown;
       readonly credentials?: unknown;
       readonly sourceIdRenames?: unknown;
+      readonly builtinModelFields?: unknown;
     }
   | {
       readonly kind: 'extension';
@@ -134,6 +135,10 @@ export function editAgentConfigSection(
   }
   if (edit.kind === 'llm') {
     onlyKeys(settings, ['builtin', 'defaultModel'], '/settings');
+    const replaceModelFields = edit.builtinModelFields === 'replace';
+    if (edit.builtinModelFields !== undefined && (!replaceModelFields || settings['builtin'] === undefined)) {
+      throw new ConfigEditError('/builtinModelFields', 'Use "replace" only when submitting Built-in model settings.');
+    }
     const previous: ConfigSectionPreimage = { kind: 'llm', value: document.llm };
     const llm = { ...document.llm };
     delete llm.builtin;
@@ -171,7 +176,7 @@ export function editAgentConfigSection(
         const next: Record<string, unknown> = {
           ...(old ?? {}),
           ...source,
-          models: mergeBuiltinModels(old, source['models']),
+          models: replaceModelFields ? source['models'] : mergeBuiltinModels(old, source['models']),
         };
         applyCredential(next, 'apiKey', changes[builtinCredentialPath(id)]);
         return next;

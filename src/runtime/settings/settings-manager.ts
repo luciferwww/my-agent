@@ -20,7 +20,8 @@ import type { RuntimeReloadResult } from '../composition/runtime-composition.js'
 import type { RuntimeDeadlineBudget, RuntimeDeadlineDriver } from '../runtime-deadline.js';
 import type { RuntimeSnapshotAccess } from '../composition/composition-coordinator.js';
 import type { RuntimeShutdownReport } from '../types.js';
-import { SHARED_AGENT_TOOLS_SECTION, DEFAULT_AGENT_SKILLS_SECTION, type AgentPolicyState } from '../policy/agent-policy-state.js';
+import { SHARED_AGENT_TOOLS_SECTION, DEFAULT_AGENT_SKILLS_SECTION } from '../policy/agent-policy-state.js';
+import type { AgentPolicyState, AgentPolicyTarget } from '../policy/agent-policy-state.js';
 import { discoverSkills, SkillLibraryError } from '../../core/skills/index.js';
 import { ModelTestRunner } from './model-test.js';
 import {
@@ -62,11 +63,22 @@ interface QueuedUpdate {
   readonly resolve: (result: SettingsActionResult) => void;
 }
 
+type SectionTarget =
+  | { readonly kind: 'llm' | 'memory' | 'sandbox' }
+  | { readonly kind: 'extension'; readonly descriptor: ExtensionDescriptorV1 }
+  | ((AgentPolicyTarget | { readonly kind: 'agent-execution' }) & { readonly policy: AgentPolicyState });
+
+interface SettingsSection {
+  readonly id: string;
+  readonly target: SectionTarget;
+  revision: string;
+}
+
 export class SettingsManager implements SettingsCapability {
   private document: AgentConfigDocument;
   private readonly baseline: AgentConfigDocument;
-  private readonly descriptors = new Map<string, ExtensionDescriptorV1>();
-  private readonly revisions = new Map<string, string>();
+  // Insertion order is the client list order; reads and writes share the same targets.
+  private readonly sections = new Map<string, SettingsSection>();
   private readonly queued = new Set<QueuedUpdate>();
   private tail: Promise<void> = Promise.resolve();
   private closing = false;
@@ -84,23 +96,36 @@ export class SettingsManager implements SettingsCapability {
     this.baseline = structuredClone(options.document);
     this.startupSandboxConfig = resolveSandboxConfig(options.startupSandboxConfig ?? options.document.agents?.sandbox);
     this.environment = Object.freeze({ ...options.environment });
+    const llm = this.addSection('llm', { kind: 'llm' });
+    this.addSection('agents:memory', { kind: 'memory' });
+    this.addSection('agents:sandbox', { kind: 'sandbox' });
+    const policy = options.agentPolicies;
+    if (policy) {
+      this.addSection('agents:execution', { kind: 'agent-execution', policy });
+      this.addSection(SHARED_AGENT_TOOLS_SECTION, { kind: 'agent-defaults', policy });
+      this.addSection(DEFAULT_AGENT_SKILLS_SECTION, { kind: 'agent-skills', policy });
+      for (const agentId of policy.namedAgentIds) {
+        this.addSection(`agent:${agentId}`, { kind: 'agent', agentId, policy });
+      }
+    }
+    for (const { descriptor } of options.extensionMetadata?.discovery.candidates ?? []) {
+      this.addSection(`extension:${descriptor.id}`, { kind: 'extension', descriptor });
+    }
     this.modelTests = new ModelTestRunner({
       getSavedState: () => ({
-        document: this.document, revision: this.revisions.get('llm'), fileStateUnknown: this.fileStateUnknown,
+        document: this.document, revision: llm.revision, fileStateUnknown: this.fileStateUnknown,
       }),
       environment: this.environment,
       snapshotAccess: options.snapshotAccess,
       createBuiltinProviderUnit: options.createBuiltinProviderUnit,
       deadlineDriver: options.deadlineDriver,
     });
-    this.revisions.set('llm', randomUUID());
-    this.revisions.set('agents:memory', randomUUID());
-    this.revisions.set('agents:sandbox', randomUUID());
-    for (const id of options.agentPolicies?.sectionIds ?? []) this.revisions.set(id, randomUUID());
-    for (const candidate of options.extensionMetadata?.discovery.candidates ?? []) {
-      this.descriptors.set(`extension:${candidate.descriptor.id}`, candidate.descriptor);
-      this.revisions.set(`extension:${candidate.descriptor.id}`, randomUUID());
-    }
+  }
+
+  private addSection(id: string, target: SectionTarget): SettingsSection {
+    const section = { id, target, revision: randomUUID() };
+    this.sections.set(id, section);
+    return section;
   }
 
   async execute(request: SettingsActionRequest): Promise<SettingsActionResult> {
@@ -114,6 +139,7 @@ export class SettingsManager implements SettingsCapability {
       }
     }
     if (request.action === 'load') {
+      // Do not show a saved candidate as settled while application or rollback is in progress.
       await this.tail;
       try {
         const input = object(request.input, '/input');
@@ -124,7 +150,7 @@ export class SettingsManager implements SettingsCapability {
         const catalog = await this.readSkillCatalog(request);
         const modelCatalog = await this.modelCatalog();
         return success(request, {
-          sections: [...this.revisions.keys()].map((id) => this.section(id, modelCatalog)),
+          sections: [...this.sections.values()].map((section) => this.sectionView(section, modelCatalog)),
           modelCatalog,
           toolCatalog: (this.options.snapshotAccess?.currentSnapshot().tools.definitions ?? [])
             .map(tool => ({ name: tool.name, description: tool.description })),
@@ -226,58 +252,55 @@ export class SettingsManager implements SettingsCapability {
 
   private async update(request: SettingsActionRequest): Promise<SettingsActionResult> {
     const input = object(request.input, '/input');
-    onlyKeys(input, ['sectionId', 'expectedRevision', 'settings', 'credentials', 'sourceIdRenames']);
+    onlyKeys(input, ['sectionId', 'expectedRevision', 'settings', 'credentials', 'sourceIdRenames', 'builtinModelFields']);
     const id = input['sectionId'];
-    if (typeof id !== 'string' || !this.revisions.has(id)) throw new ConfigEditError('/sectionId', 'Unknown Settings section.');
+    const section = typeof id === 'string' ? this.sections.get(id) : undefined;
+    if (!section) throw new ConfigEditError('/sectionId', 'Unknown Settings section.');
     if (typeof input['expectedRevision'] !== 'string') throw new ConfigEditError('/expectedRevision');
-    if (input['expectedRevision'] !== this.revisions.get(id)) {
+    // The revision detects stale client edits, not changes made directly to the file.
+    if (input['expectedRevision'] !== section.revision) {
       return settingsFailure(request, 'revision_conflict', 'Reload and re-edit this section before saving.');
     }
-    const descriptor = this.descriptors.get(id);
-    const agentSection = id === SHARED_AGENT_TOOLS_SECTION || id === DEFAULT_AGENT_SKILLS_SECTION || id.startsWith('agent:');
-    const executionSection = id === 'agents:execution';
-    const memorySection = id === 'agents:memory';
-    const sandboxSection = id === 'agents:sandbox';
-    if ((agentSection || executionSection || memorySection || sandboxSection) && input['credentials'] !== undefined) throw new ConfigEditError('/credentials');
-    if (id !== 'llm' && input['sourceIdRenames'] !== undefined) throw new ConfigEditError('/sourceIdRenames');
-    const edit: ConfigSectionEdit = sandboxSection
-      ? { kind: 'sandbox', settings: input['settings'] }
-      : memorySection
-      ? { kind: 'memory', settings: input['settings'] }
-      : executionSection
-      ? { kind: 'agent-execution', settings: input['settings'] }
-      : agentSection
-      ? id === DEFAULT_AGENT_SKILLS_SECTION
-        ? { kind: 'agent-skills', settings: input['settings'] }
-      : id === SHARED_AGENT_TOOLS_SECTION
-        ? { kind: 'agent-defaults', settings: input['settings'] }
-        : { kind: 'agent', agentId: id.slice('agent:'.length), settings: input['settings'] }
-      : descriptor
-      ? { kind: 'extension', extensionId: descriptor.id, schema: descriptor.configSchema, settings: input['settings'], credentials: input['credentials'] }
-      : {
-          kind: 'llm', settings: input['settings'], credentials: input['credentials'],
-          sourceIdRenames: input['sourceIdRenames'],
-        };
-    const publishAgentPolicy = edit.kind === 'agent' || edit.kind === 'agent-defaults' || edit.kind === 'agent-skills' || edit.kind === 'agent-execution'
-      ? this.options.agentPolicies!.prepare(edit) : undefined;
+    const { target } = section;
+    const { settings, credentials, sourceIdRenames, builtinModelFields } = input;
+    if (target.kind !== 'llm' && target.kind !== 'extension' && credentials !== undefined) throw new ConfigEditError('/credentials');
+    if (target.kind !== 'llm' && sourceIdRenames !== undefined) throw new ConfigEditError('/sourceIdRenames');
+    if (target.kind !== 'llm' && builtinModelFields !== undefined) throw new ConfigEditError('/builtinModelFields');
+
+    let edit: ConfigSectionEdit;
+    let publishAgentPolicy: (() => void) | undefined;
+    if ('policy' in target) {
+      const { policy, ...agentTarget } = target;
+      edit = { ...agentTarget, settings };
+      // Prepare now, but do not change the live Agent policy until the file write succeeds.
+      publishAgentPolicy = policy.prepare(edit);
+    } else if (target.kind === 'llm') {
+      edit = { kind: 'llm', settings, credentials, sourceIdRenames, builtinModelFields };
+    } else if (target.kind === 'extension') {
+      const { descriptor } = target;
+      edit = { kind: 'extension', extensionId: descriptor.id, schema: descriptor.configSchema, settings, credentials };
+    } else {
+      edit = { kind: target.kind, settings };
+    }
     const previousApplicationState = this.applicationState;
     const catalog = await this.options.getModelCatalog();
     const committed = await (this.options.saveSection ?? saveAgentConfigSection)(
       this.options.agentHome, edit, (candidate) => {
         if (this.closing) throw new SettingsClosingError();
-        if (id === 'llm') this.validateReference(candidate, catalog);
+        if (target.kind === 'llm') this.validateReference(candidate, catalog);
         this.active = { requestId: request.requestId, phase: 'settings-writing' };
       },
     );
     publishAgentPolicy?.();
     this.document = committed.document;
     this.fileStateUnknown = false;
-    this.revisions.set(id, randomUUID());
-    if (sandboxSection) {
+    section.revision = randomUUID();
+    // Sandbox and LLM may already be live if publication is uncertain, so keep the saved file.
+    if (target.kind === 'sandbox') {
       const configuration = resolveSandboxConfig(committed.document.agents?.sandbox);
       this.sandboxApplicationState = 'not_applied';
       if (this.closing) {
-        return this.rollbackSandbox(request, committed.previous, 'runtime_closing');
+        return this.rollbackSandbox(request, section, committed.previous, 'runtime_closing');
       }
       this.active = { requestId: request.requestId, phase: 'settings-applying' };
       let application: Awaited<ReturnType<SettingsManagerOptions['applySandboxConfiguration']>>;
@@ -289,27 +312,28 @@ export class SettingsManager implements SettingsCapability {
           code: errorCode(error),
         });
         return settingsFailure(request, 'application_state_unknown', 'Configuration was saved, but Runtime publication could not be confirmed. No rollback was attempted.', {
-          section: this.section(id), fileState: 'saved', rollback: 'not_attempted', applicationState: 'unknown',
+          section: this.sectionView(section), fileState: 'saved', rollback: 'not_attempted', applicationState: 'unknown',
         });
       }
       if (application.outcome === 'already-equal') {
         this.sandboxApplicationState = 'current';
-        return success(request, { section: this.section(id), applicationOutcome: 'already-equal' });
+        return success(request, { section: this.sectionView(section), applicationOutcome: 'already-equal' });
       }
       if (application.outcome === 'applied') {
         this.sandboxApplicationState = 'current';
         return success(request, {
-          section: this.section(id), applicationOutcome: 'applied', warnings: application.warnings,
+          section: this.sectionView(section), applicationOutcome: 'applied', warnings: application.warnings,
         });
       }
       log.error('Sandbox candidate failed before publication', { code: errorCode(application.error) });
-      return this.rollbackSandbox(request, committed.previous, errorCode(application.error));
+      return this.rollbackSandbox(request, section, committed.previous, errorCode(application.error));
     }
-    if (id !== 'llm') return success(request, {
-      section: this.section(id, catalog),
-      ...(agentSection || executionSection ? {
-        agentSections: this.options.agentPolicies!.sectionIds.map(sectionId => this.section(sectionId, catalog)),
-        agentDiagnostics: this.options.agentPolicies!.diagnostics(),
+    if (target.kind !== 'llm') return success(request, {
+      section: this.sectionView(section, catalog),
+      ...('policy' in target ? {
+        agentSections: [...this.sections.values()]
+          .filter(section => 'policy' in section.target).map(section => this.sectionView(section, catalog)),
+        agentDiagnostics: target.policy.diagnostics(),
       } : {}),
     });
     this.applicationState = 'not_applied';
@@ -318,10 +342,10 @@ export class SettingsManager implements SettingsCapability {
       configuration = validateLlmConfiguration(committed.document.llm, this.environment);
     } catch (error) {
       log.error('Saved LLM configuration could not be materialized', { code: errorCode(error) });
-      return this.rollback(request, committed.previous, previousApplicationState, 'materialization_failed');
+      return this.rollback(request, section, committed.previous, previousApplicationState, 'materialization_failed');
     }
     if (this.closing) {
-      return this.rollback(request, committed.previous, previousApplicationState, 'runtime_closing');
+      return this.rollback(request, section, committed.previous, previousApplicationState, 'runtime_closing');
     }
     this.active = { requestId: request.requestId, phase: 'settings-applying' };
     let application: RuntimeReloadResult;
@@ -331,7 +355,7 @@ export class SettingsManager implements SettingsCapability {
       this.applicationState = 'unknown';
       log.error('LLM application threw without a confirmed publication outcome; file rollback was not attempted', { code: errorCode(error) });
       return settingsFailure(request, 'application_state_unknown', 'Configuration was saved, but Runtime publication could not be confirmed. No rollback was attempted.', {
-        section: this.section(id), fileState: 'saved', rollback: 'not_attempted',
+        section: this.sectionView(section), fileState: 'saved', rollback: 'not_attempted',
       });
     }
     if (application.outcome === 'published' || application.outcome === 'no-op') {
@@ -342,22 +366,23 @@ export class SettingsManager implements SettingsCapability {
       } catch (error) {
         log.error('LLM configuration applied but catalog query failed', { code: errorCode(error) });
         return settingsFailure(request, 'catalog_failed', 'Configuration was saved and applied, but querying models failed.', {
-          section: this.section(id), fileState: 'saved', applicationState: 'current',
+          section: this.sectionView(section), fileState: 'saved', applicationState: 'current',
         });
       }
       return success(request, {
-        section: this.section(id), modelCatalog,
+        section: this.sectionView(section), modelCatalog,
         warnings: application.warnings.map(({ code, unitId }) => ({
           code, ...(unitId === undefined ? {} : { unitId }),
         })),
       });
     }
     log.error('LLM application failed before publication', { outcome: application.outcome });
-    return this.rollback(request, committed.previous, previousApplicationState, application.outcome);
+    return this.rollback(request, section, committed.previous, previousApplicationState, application.outcome);
   }
 
   private async rollback(
     request: SettingsActionRequest,
+    section: SettingsSection,
     previous: Awaited<ReturnType<typeof saveAgentConfigSection>>['previous'],
     previousApplicationState: SettingsApplicationState,
     applicationFailure: string,
@@ -365,7 +390,7 @@ export class SettingsManager implements SettingsCapability {
     if (this.budget && this.budget.remaining() <= 0) {
       log.error('LLM rollback could not start before the shared shutdown deadline', { applicationFailure });
       return settingsFailure(request, 'rollback_deadline_exhausted', 'Configuration was saved but not applied; the shutdown deadline prevented rollback.', {
-        section: this.section('llm'), fileState: 'saved', rollback: 'not_started', applicationFailure,
+        section: this.sectionView(section), fileState: 'saved', rollback: 'not_started', applicationFailure,
       });
     }
 
@@ -374,12 +399,12 @@ export class SettingsManager implements SettingsCapability {
       this.document = await (this.options.restoreSection ?? restoreAgentConfigSection)(this.options.agentHome, previous);
       this.fileStateUnknown = false;
       this.applicationState = previousApplicationState;
-      this.revisions.set('llm', randomUUID());
+      section.revision = randomUUID();
     } catch (error) {
       this.fileStateUnknown = true;
       log.error('LLM file rollback failed after application failed', { applicationFailure, rollbackFailure: errorCode(error) });
       return settingsFailure(request, 'rollback_failed', 'Runtime application failed and restoring the saved file also failed. The file state is unknown; later updates remain allowed.', {
-        sectionId: 'llm', revision: this.revisions.get('llm'),
+        sectionId: section.id, revision: section.revision,
         fileState: 'unknown', rollback: 'failed', applicationFailure, rollbackFailure: 'file_restore_failed',
       });
     }
@@ -389,24 +414,25 @@ export class SettingsManager implements SettingsCapability {
     } catch (error) {
       log.error('LLM rollback completed but catalog query failed', { code: errorCode(error) });
       return settingsFailure(request, 'catalog_failed', 'Runtime application failed and the saved file was restored, but querying models failed.', {
-        section: this.section('llm'), fileState: 'restored', rollback: 'completed', applicationFailure,
+        section: this.sectionView(section), fileState: 'restored', rollback: 'completed', applicationFailure,
       });
     }
     return settingsFailure(request, 'application_failed_rolled_back', 'Runtime application failed; the saved LLM section was restored.', {
-      section: this.section('llm'), modelCatalog,
+      section: this.sectionView(section), modelCatalog,
       fileState: 'restored', rollback: 'completed', applicationFailure,
     });
   }
 
   private async rollbackSandbox(
     request: SettingsActionRequest,
+    section: SettingsSection,
     previous: Awaited<ReturnType<typeof saveAgentConfigSection>>['previous'],
     applicationFailure: string,
   ): Promise<SettingsActionResult> {
     if (this.budget && this.budget.remaining() <= 0) {
       log.error('Sandbox rollback could not start before the shared shutdown deadline', { applicationFailure });
       return settingsFailure(request, 'rollback_deadline_exhausted', 'Configuration was saved but not applied; the shutdown deadline prevented rollback.', {
-        section: this.section('agents:sandbox'), applicationOutcome: 'failed',
+        section: this.sectionView(section), applicationOutcome: 'failed',
         fileState: 'saved', rollback: 'not_started', applicationFailure,
       });
     }
@@ -415,20 +441,20 @@ export class SettingsManager implements SettingsCapability {
       this.document = await (this.options.restoreSection ?? restoreAgentConfigSection)(this.options.agentHome, previous);
       this.fileStateUnknown = false;
       this.sandboxApplicationState = 'current';
-      this.revisions.set('agents:sandbox', randomUUID());
+      section.revision = randomUUID();
     } catch (error) {
       this.fileStateUnknown = true;
       log.error('Sandbox file rollback failed after candidate preparation failed', {
         applicationFailure, rollbackFailure: errorCode(error),
       });
       return settingsFailure(request, 'rollback_failed', 'Runtime application failed and restoring the saved file also failed. The file state is unknown; later updates remain allowed.', {
-        sectionId: 'agents:sandbox', revision: this.revisions.get('agents:sandbox'),
+        sectionId: section.id, revision: section.revision,
         applicationOutcome: 'failed', fileState: 'unknown', rollback: 'failed',
         applicationFailure, rollbackFailure: 'file_restore_failed',
       });
     }
     return settingsFailure(request, 'application_failed_rolled_back', 'Runtime application failed; the saved Sandbox section was restored.', {
-      section: this.section('agents:sandbox'), applicationOutcome: 'failed',
+      section: this.sectionView(section), applicationOutcome: 'failed',
       fileState: 'restored', rollback: 'completed', applicationFailure,
     });
   }
@@ -455,59 +481,54 @@ export class SettingsManager implements SettingsCapability {
         const unitId = this.options.getProviderUnitId?.(provider.providerId);
         const configurationSectionId = provider.providerId === BUILTIN_PROVIDER_ID
           ? 'llm'
-          : unitId !== undefined && this.descriptors.has(`extension:${unitId}`)
+          : unitId !== undefined && this.sections.get(`extension:${unitId}`)?.target.kind === 'extension'
             ? `extension:${unitId}` : undefined;
         return { ...provider, ...(configurationSectionId === undefined ? {} : { configurationSectionId }) };
       }),
     };
   }
 
-  private section(id: string, catalog?: ModelCatalogSnapshot) {
-    if (id === 'agents:sandbox') {
-      return buildSandboxSectionView({
-        revision: this.revisions.get(id), document: this.document,
-        appliedConfig: this.options.getAppliedSandboxConfig?.() ?? this.startupSandboxConfig,
-        applicationState: this.sandboxApplicationState,
-      });
+  private sectionView({ id, revision, target }: SettingsSection, catalog?: ModelCatalogSnapshot): Record<string, unknown> {
+    switch (target.kind) {
+      case 'sandbox':
+        return buildSandboxSectionView({
+          revision, document: this.document,
+          appliedConfig: this.options.getAppliedSandboxConfig?.() ?? this.startupSandboxConfig,
+          applicationState: this.sandboxApplicationState,
+        });
+      case 'memory':
+        return buildMemorySectionView({
+          revision, document: this.document, startupEnabled: this.options.startupMemoryEnabled,
+        });
+      case 'agent-execution':
+        return buildExecutionSectionView({
+          revision, document: this.document, applied: target.policy.capture().agents,
+        });
+      case 'agent':
+      case 'agent-defaults':
+      case 'agent-skills': {
+        const view = target.policy.section(id, target, this.document);
+        const model = 'model' in view ? view.model : undefined;
+        return {
+          ...view, revision, form: { credentials: {} },
+          ...(typeof model !== 'object' ? {} : {
+            modelAvailable: catalog?.providers
+              .some(provider => provider.providerId === model.providerId
+                && provider.models.some(candidate => candidate.modelId === model.modelId)),
+          }),
+        };
+      }
+      case 'llm':
+        return buildLlmSectionView({ id, revision, llm: this.document.llm, applicationStatus: this.applicationState });
+      case 'extension': {
+        const { descriptor } = target;
+        return buildExtensionSectionView({
+          id, revision, descriptor,
+          entry: this.document.extensions?.entries?.[descriptor.id],
+          baseline: this.baseline.extensions?.entries?.[descriptor.id],
+          diagnostics: this.options.extensionMetadata?.diagnostics ?? [],
+        });
+      }
     }
-    if (id === 'agents:memory') {
-      return buildMemorySectionView({
-        revision: this.revisions.get(id), document: this.document,
-        startupEnabled: this.options.startupMemoryEnabled,
-      });
-    }
-    if (id === 'agents:execution' && this.options.agentPolicies) {
-      return buildExecutionSectionView({
-        revision: this.revisions.get(id), document: this.document,
-        applied: this.options.agentPolicies.capture().agents,
-      });
-    }
-    if (id === SHARED_AGENT_TOOLS_SECTION || id === DEFAULT_AGENT_SKILLS_SECTION || id.startsWith('agent:')) {
-      const section = this.options.agentPolicies!.section(id, this.document);
-      const model = 'model' in section ? section.model : undefined;
-      return {
-        ...section,
-        revision: this.revisions.get(id),
-        form: { credentials: {} },
-        ...(typeof model !== 'object' ? {} : {
-          modelAvailable: catalog?.providers
-            .some(provider => provider.providerId === model.providerId
-              && provider.models.some(candidate => candidate.modelId === model.modelId)),
-        }),
-      };
-    }
-    const descriptor = this.descriptors.get(id);
-    if (!descriptor) {
-      return buildLlmSectionView({
-        id, revision: this.revisions.get(id), llm: this.document.llm,
-        applicationStatus: this.applicationState,
-      });
-    }
-    return buildExtensionSectionView({
-      id, revision: this.revisions.get(id), descriptor,
-      entry: this.document.extensions?.entries?.[descriptor.id],
-      baseline: this.baseline.extensions?.entries?.[descriptor.id],
-      diagnostics: this.options.extensionMetadata?.diagnostics ?? [],
-    });
   }
 }

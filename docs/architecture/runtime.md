@@ -232,6 +232,9 @@ owns this boundary decision.
 
 Load uses the saved server-side document and startup discovery metadata, omits
 credentials and unexposed values, and returns current Runtime model facts.
+SettingsManager uses one internal Section lookup for listing, view construction,
+and update routing. Each registered ID has an explicit target and its own
+revision. Unknown IDs are rejected; they do not fall back to `llm`.
 Updates serialize revision checking, current-file preparation, write, application
 and any required rollback. Preparing work rechecks shutdown admission immediately
 before file commit. Loads wait for in-flight updates instead of presenting a

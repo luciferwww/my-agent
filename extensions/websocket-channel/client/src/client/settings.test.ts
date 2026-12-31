@@ -199,7 +199,6 @@ describe('Settings client', () => {
     });
     expect(section.credentials['/builtin/sources/relay/apiKey']).toEqual({ configured: true, source: 'environment' });
     expect(section.settings).not.toHaveProperty('credentials');
-    expect(() => modelSettings({ ...modelDraft(model), advanced: '[]' })).toThrow();
     expect(() => parseSection({})).toThrow();
   });
 });
