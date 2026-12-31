@@ -10,13 +10,13 @@ These documents define durable contracts that must remain true across implementa
 - [Approval Lifecycle](approval-lifecycle.md) — implemented [operation authorization](approval-lifecycle.md#smart-operation-authorization) amendment; bounded validation and delivery acceptance, not all-scenario certification
 - [Attachments Support](attachments-support.md) — superseded by Session-Owned Image Files
 - [Session-Owned Image Files](session-owned-image-files.md) — implemented and validated on the recorded Windows/Linux and browser scope
-- [Channel](channel.md), including [bundled WebSocket tool readability](channel.md#bundled-websocket-tool-readability) and the implemented [Approval protocol](channel.md#approval-protocol)
+- [Channel](channel.md), including [bundled WebSocket tool readability](channel.md#bundled-websocket-tool-readability) and the implemented [Approval protocol](channel.md#approval-protocol) — nested `run_turn.options` and caller input-budget amendment implemented and locally validated
 - [Multi-client User Messages](multi-client-user-messages.md)
 
 ## Execution and delegation
 
 - [Abort](abort.md)
-- [Runner Turn Flow](runner-turn-flow.md)
+- [Runner Turn Flow](runner-turn-flow.md) — caller input-budget amendment implemented and locally validated
 - [Subagent](subagent.md) — operation authorization/deny-only amendment implemented and locally verified; live Child owner workflow unverified
 - [Subagent Model Resolution](subagent-model-resolution.md)
 - [Agent Management](agent-management.md) — discovery/Settings baseline delivered; deny-only amendment implemented and locally verified
@@ -25,7 +25,7 @@ These documents define durable contracts that must remain true across implementa
 
 ## Host, configuration, and composition
 
-- [Configuration](configuration.md) — deny-only/explicit old-allow rejection implemented and locally verified
+- [Configuration](configuration.md) — deny-only/explicit old-allow rejection implemented and locally verified; removal of Built-in `outputTokenLimit` registration default and rejection of that field implemented and locally validated
 - [Extension Acquisition](extension-acquisition.md)
 - [Runtime Composition](runtime-composition.md)
 - [Standalone Service Host](standalone-service-host.md)

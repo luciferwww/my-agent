@@ -243,6 +243,42 @@ describe('BuiltinLlmProvider', () => {
     }, { createClient });
     expect(createClient).toHaveBeenCalledTimes(3);
   });
+
+  it('publishes no output default and sends only an explicit request cap clamped to maximumOutputTokens', async () => {
+    const requests: ModelInvocationRequest[] = [];
+    const provider = new BuiltinLlmProvider({
+      sources: [{
+        id: 'relay', baseURL: 'https://example.test/v1',
+        models: [{
+          modelId: 'model', protocol: 'openai-responses',
+          maximumContextTokens: 128_000, maximumOutputTokens: 1024,
+        }],
+      }],
+    }, {
+      createClient: () => ({
+        ...emptyPort,
+        async chat(request) {
+          requests.push(request);
+          return emptyResponse;
+        },
+      }),
+    });
+    const connection = provider.entry.resolveConnection();
+    if (!connection.ok) throw new Error('Expected connection.');
+    const modelId = builtinCatalogModelId('relay', 'model');
+    const catalog = await provider.entry.getModelCatalog();
+    expect(catalog.resolveModel(modelId, connection.connection))
+      .toMatchObject({ ok: true, descriptor: { facts: { maximumOutputTokens: 1024 } } });
+    const resolved = catalog.resolveModel(modelId, connection.connection);
+    if (!resolved.ok) throw new Error('Expected model resolution.');
+    expect(resolved.descriptor.invocationDefaults).toBeUndefined();
+
+    await providerPort(provider.entry).chat({ model: modelId, messages: [] });
+    await providerPort(provider.entry).chat({ model: modelId, messages: [], outputTokenLimit: 2048 });
+    await providerPort(provider.entry).chat({ model: modelId, messages: [], outputTokenLimit: 256 });
+    expect(requests.map((request) => request.outputTokenLimit))
+      .toEqual([undefined, 1024, 256]);
+  });
 });
 
 const emptyPort: ModelInvocationPort = {

@@ -61,6 +61,7 @@ export interface ChannelRunRequest {
   message: string | InboundContentBlock[];
   modelReference?: ModelReference;
   reasoning?: ReasoningPreference;
+  inputTokenLimit?: number;
   clientId?: string;
 }
 

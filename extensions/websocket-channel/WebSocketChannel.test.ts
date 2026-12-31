@@ -287,8 +287,11 @@ describe('WebSocketChannel', () => {
       type: 'run_turn',
       sessionId: 'main',
       message: 'hello ws',
-      modelReference: { providerId: 'test', modelId },
-      reasoning: { thinking: 'on', effort: 'high' },
+      options: {
+        modelReference: { providerId: 'test', modelId },
+        reasoning: { thinking: 'on', effort: 'high' },
+        inputTokenLimit: 8192,
+      },
     }));
 
     await vi.waitFor(() => {
@@ -298,6 +301,7 @@ describe('WebSocketChannel', () => {
         message: 'hello ws',
         modelReference: { providerId: 'test', modelId },
         reasoning: { thinking: 'on', effort: 'high' },
+        inputTokenLimit: 8192,
       });
     });
     expect(sessionAudience(channel, 'main')).toEqual(['client-1']);
@@ -353,7 +357,7 @@ describe('WebSocketChannel', () => {
       type: 'run_turn',
       sessionId: 'main',
       message: 'empty model id',
-      modelReference: { providerId: 'test', modelId: '' },
+      options: { modelReference: { providerId: 'test', modelId: '' } },
     }));
 
     await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({
@@ -417,7 +421,37 @@ describe('WebSocketChannel', () => {
     await expectMessage(client, {
       type: 'channel_error',
       code: 'INVALID_MESSAGE',
-      message: 'Legacy model/output-token override fields are not supported; use modelReference.',
+      message: 'Legacy model/output-token override fields are not supported; use options.modelReference.',
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { modelReference: { providerId: 'test', modelId: 'model' } },
+    { reasoning: { effort: 'high' } },
+    { inputTokenLimit: 4096 },
+  ])('rejects run_turn fields outside options: %j', async (retiredField) => {
+    const handler = vi.fn(async () => undefined);
+    channel = createChannel({ port: 0 });
+    channel.onMessage(handler);
+    await channel.start();
+
+    const client = await connectClient(channel);
+    client.send(JSON.stringify({ type: 'hello', clientId: 'client-1' }));
+    await expectMessage(client, { type: 'hello_ack', clientId: 'client-1' });
+    client.send(JSON.stringify({
+      type: 'run_turn',
+      sessionId: 'main',
+      message: 'flat fields',
+      ...retiredField,
+    }));
+
+    await expectMessage(client, {
+      type: 'channel_error',
+      code: 'INVALID_MESSAGE',
+      message: 'modelReference' in retiredField || 'reasoning' in retiredField
+        ? 'run_turn.modelReference and run_turn.reasoning are retired top-level fields; use run_turn.options.'
+        : 'run_turn.inputTokenLimit is not supported.',
     });
     expect(handler).not.toHaveBeenCalled();
   });
@@ -466,7 +500,7 @@ describe('WebSocketChannel', () => {
       type: 'run_turn',
       sessionId: 'main',
       message: 'invalid reasoning',
-      reasoning,
+      options: { reasoning },
     }));
 
     await expectMessage(client, {
@@ -477,13 +511,121 @@ describe('WebSocketChannel', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it.each([null, [], 'high', 4096, true])('rejects non-object run_turn options: %j', async (options) => {
+    const handler = vi.fn(async () => undefined);
+    channel = createChannel({ port: 0 });
+    channel.onMessage(handler);
+    await channel.start();
+
+    const client = await connectClient(channel);
+    client.send(JSON.stringify({ type: 'hello', clientId: 'client-1' }));
+    await expectMessage(client, { type: 'hello_ack', clientId: 'client-1' });
+    client.send(JSON.stringify({
+      type: 'run_turn',
+      sessionId: 'main',
+      message: 'bad options',
+      options,
+    }));
+
+    await expectMessage(client, {
+      type: 'channel_error',
+      code: 'INVALID_MESSAGE',
+      message: 'run_turn.options must be a plain object.',
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { model: 'legacy-model' },
+    { maxTokens: 2048 },
+    { maxLlmCalls: 2 },
+    { model_reference: { provider_id: 'test', model_id: 'model' } },
+    { unknownChoice: true },
+  ])('rejects unknown or retired options keys: %j', async (options) => {
+    const handler = vi.fn(async () => undefined);
+    channel = createChannel({ port: 0 });
+    channel.onMessage(handler);
+    await channel.start();
+
+    const client = await connectClient(channel);
+    client.send(JSON.stringify({ type: 'hello', clientId: 'client-1' }));
+    await expectMessage(client, { type: 'hello_ack', clientId: 'client-1' });
+    client.send(JSON.stringify({
+      type: 'run_turn',
+      sessionId: 'main',
+      message: 'unknown options',
+      options,
+    }));
+
+    const key = Object.keys(options)[0];
+    await expectMessage(client, {
+      type: 'channel_error',
+      code: 'INVALID_MESSAGE',
+      message: `run_turn.options.${key} is not supported.`,
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    0, -1, 1.5, '4096', null, true, Number.MAX_SAFE_INTEGER + 1,
+  ])('rejects invalid run_turn.options.inputTokenLimit: %j', async (inputTokenLimit) => {
+    const handler = vi.fn(async () => undefined);
+    channel = createChannel({ port: 0 });
+    channel.onMessage(handler);
+    await channel.start();
+
+    const client = await connectClient(channel);
+    client.send(JSON.stringify({ type: 'hello', clientId: 'client-1' }));
+    await expectMessage(client, { type: 'hello_ack', clientId: 'client-1' });
+    client.send(JSON.stringify({
+      type: 'run_turn',
+      sessionId: 'main',
+      message: 'bad budget',
+      options: { inputTokenLimit },
+    }));
+
+    await expectMessage(client, {
+      type: 'channel_error',
+      code: 'INVALID_MESSAGE',
+      message: 'run_turn.options.inputTokenLimit must be a positive safe integer.',
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('accepts empty options and an oversized positive safe inputTokenLimit', async () => {
+    const handler = vi.fn(async () => undefined);
+    channel = createChannel({ port: 0 });
+    channel.onMessage(handler);
+    await channel.start();
+
+    const client = await connectClient(channel);
+    client.send(JSON.stringify({ type: 'hello', clientId: 'client-1' }));
+    await expectMessage(client, { type: 'hello_ack', clientId: 'client-1' });
+    subscribe(channel, 'client-1', 'main');
+    client.send(JSON.stringify({
+      type: 'run_turn', sessionId: 'main', message: 'empty options', options: {},
+    }));
+    await vi.waitFor(() => expect(handler).toHaveBeenNthCalledWith(1, {
+      clientId: 'client-1', sessionId: 'main', message: 'empty options',
+    }));
+
+    client.send(JSON.stringify({
+      type: 'run_turn', sessionId: 'main', message: 'large budget',
+      options: { inputTokenLimit: Number.MAX_SAFE_INTEGER },
+    }));
+    await vi.waitFor(() => expect(handler).toHaveBeenNthCalledWith(2, {
+      clientId: 'client-1', sessionId: 'main', message: 'large budget',
+      inputTokenLimit: Number.MAX_SAFE_INTEGER,
+    }));
+  });
+
   it.each([
     [{
       model_reference: { provider_id: 'test', model_id: 'model' },
-    }, 'snake_case fields are not supported; use modelReference.'],
+    }, 'snake_case fields are not supported; use options.modelReference.'],
     [{
       request_override: { max_output_tokens: 2048 },
-    }, 'Legacy model/output-token override fields are not supported; use modelReference.'],
+    }, 'Legacy model/output-token override fields are not supported; use options.modelReference.'],
   ] as const)('rejects retired snake_case run_turn fields: %j', async (retiredField, message) => {
     const handler = vi.fn(async () => undefined);
     channel = createChannel({ port: 0 });

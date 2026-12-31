@@ -30,7 +30,7 @@ const hookProjection = {
 
 describe('SubagentExecutor', () => {
   it('prepares the isolated Child request and executes only with the supplied ResolvedModel', async () => {
-    const run = vi.fn(async () => ({
+    const run = vi.fn(async (_params: unknown) => ({
       text: 'done',
       content: [{ type: 'text' as const, text: 'done' }],
       stopReason: 'end_turn',
@@ -88,6 +88,8 @@ describe('SubagentExecutor', () => {
       maxLlmCalls: 9,
       signal,
     }));
+    expect(prepared).not.toHaveProperty('inputTokenLimit');
+    expect(run.mock.calls[0]?.[0]).not.toHaveProperty('inputTokenLimit');
     expect(prepared.systemPrompt).toContain('base');
     expect(prepared.systemPrompt).toContain('Review code');
     expect(getContextFiles).toHaveBeenCalledExactlyOnceWith('reviewer');

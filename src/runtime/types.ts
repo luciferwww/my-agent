@@ -139,6 +139,7 @@ export interface RunTurnParams {
   modelReference?: ModelReference;
   reasoningPreference?: ReasoningPreference;
   reasoningPolicy?: ResolvedReasoningPolicy;
+  inputTokenLimit?: number;
   maxLlmCalls?: number;
   /** Root Channel Turns use full prompts. */
   promptMode: 'full' | 'minimal' | 'none';

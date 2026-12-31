@@ -303,17 +303,43 @@ describe('RuntimeApp intake (PR-6 spec matrix)', () => {
       sessionId: 'main',
       message: 'reason',
       reasoning,
+      inputTokenLimit: 4096,
       clientId: 'c1',
     });
 
     expect(runnerRun).toHaveBeenCalledWith(expect.objectContaining({
       reasoningPreference: reasoning,
       reasoningPolicy: reasoning,
+      inputTokenLimit: 4096,
     }));
     expect(agentEvents).toContainEqual(expect.objectContaining({
       type: 'user_message',
       reasoning,
     }));
+    expect(agentEvents.find((event) => event.type === 'user_message'))
+      .not.toHaveProperty('inputTokenLimit');
+    await app.close();
+  });
+
+  it.each([
+    0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '4096', null, true,
+  ])('rejects invalid inputTokenLimit before media processing and enqueue: %j', async (inputTokenLimit) => {
+    const { app, runnerRun, testChannel, agentEvents } = await buildApp(agentHome);
+
+    await expect(testChannel.dispatch({
+      sessionId: 'main',
+      message: 'invalid budget',
+      inputTokenLimit: inputTokenLimit as never,
+      clientId: 'c1',
+    })).rejects.toMatchObject({
+      name: 'ChannelOperationError',
+      code: 'REQUEST_INVALID',
+      message: 'Inbound message inputTokenLimit must be a positive safe integer.',
+    });
+
+    expect(processInboundMock).not.toHaveBeenCalled();
+    expect(runnerRun).not.toHaveBeenCalled();
+    expect(agentEvents).toEqual([]);
     await app.close();
   });
 
@@ -768,16 +794,19 @@ describe('RuntimeApp handleInboundChannelMessage user_message emit', () => {
     });
 
     processInboundMock.mockResolvedValueOnce({ normalized: 'first', dropped: [] });
-    const first = testChannel.dispatch({ sessionId: 'main', message: 'first' });
+    const first = testChannel.dispatch({
+      sessionId: 'main', message: 'first', inputTokenLimit: 10_000,
+    });
     await vi.waitFor(() => expect(runnerRun).toHaveBeenCalledTimes(1));
 
     processInboundMock.mockResolvedValueOnce({ normalized: 'same', dropped: [] });
-    await testChannel.dispatch({ sessionId: 'main', message: 'same' });
+    await testChannel.dispatch({ sessionId: 'main', message: 'same', inputTokenLimit: 1 });
     processInboundMock.mockResolvedValueOnce({ normalized: 'other', dropped: [] });
     await testChannel.dispatch({
       sessionId: 'main',
       message: 'other',
       modelReference: { providerId: ' test ', modelId: 'other-model' },
+      inputTokenLimit: 20_000,
     });
     processInboundMock.mockResolvedValueOnce({ normalized: 'later', dropped: [] });
     await testChannel.dispatch({ sessionId: 'main', message: 'later' });
@@ -807,6 +836,7 @@ describe('RuntimeApp handleInboundChannelMessage user_message emit', () => {
     expect(runnerRun.mock.calls.map(([params]) => params.message)).toEqual([
       'first',
     ]);
+    expect(runnerRun.mock.calls[0]?.[0].inputTokenLimit).toBe(10_000);
     expect(runtime.messageScheduler.pendingCount('main')).toBe(0);
     expect(runtime.requestGates.size).toBe(0);
     expect(agentEvents.filter((event) => event.type === 'user_message_bound')).toEqual(
@@ -860,6 +890,7 @@ describe('RuntimeApp handleInboundChannelMessage user_message emit', () => {
       sessionId: 'main',
       message: 'first',
       clientId: 'client-A',
+      inputTokenLimit: 50_000,
     });
     await vi.waitFor(() => expect(runnerRun).toHaveBeenCalledTimes(1));
 
@@ -870,12 +901,14 @@ describe('RuntimeApp handleInboundChannelMessage user_message emit', () => {
       message: 'steer one',
       clientId: 'client-B',
       modelReference: { providerId: 'test', modelId: 'test-model' },
+      inputTokenLimit: 4096,
     });
     processInboundMock.mockResolvedValueOnce({ normalized: 'steer two', dropped: [] });
     await testChannel.dispatch({
       sessionId: 'main',
       message: 'steer two',
       clientId: 'client-C',
+      inputTokenLimit: 2048,
     });
 
     const userMsgs = agentEvents.filter((e) => e.type === 'user_message') as Array<
@@ -894,8 +927,10 @@ describe('RuntimeApp handleInboundChannelMessage user_message emit', () => {
     await first;
     await vi.waitFor(() => expect(runnerRun).toHaveBeenCalledTimes(2));
 
+    expect(runnerRun.mock.calls[0]?.[0].inputTokenLimit).toBe(50_000);
     expect(runnerRun.mock.calls[1]![0]).toEqual(expect.objectContaining({
       originMessageId: userMsgs[1]!.messageId,
+      inputTokenLimit: 4096,
       resolvedModel: expect.objectContaining({
         identity: { providerId: 'test', modelId: 'test-model' },
       }),
@@ -918,6 +953,7 @@ describe('RuntimeApp handleInboundChannelMessage user_message emit', () => {
       'steer one',
       'steer two',
     ]);
+    expect(runnerRun.mock.calls[2]?.[0].inputTokenLimit).toBe(2048);
     const starts = runtimeEvents.filter((event) => event.type === 'turn_start');
     expect(starts.map((event) => event.originMessageId)).toEqual([
       userMsgs[0]!.messageId,

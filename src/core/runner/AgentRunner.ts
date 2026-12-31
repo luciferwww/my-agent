@@ -452,11 +452,14 @@ export class AgentRunner {
       ? input
       : { ...input, originMessageId: input.originMessageId ?? randomUUID() };
     const compaction = params.compaction ?? DEFAULT_COMPACTION_CONFIG;
-    const inputBudgetTokens = resolveInputTokenBudget(
+    const modelInputBudgetTokens = resolveInputTokenBudget(
       params.resolvedModel.facts,
       compaction.reserveTokens,
       params.resolvedModel.invocationDefaults.outputTokenLimit,
     );
+    const inputBudgetTokens = params.inputTokenLimit === undefined
+      ? modelInputBudgetTokens
+      : Math.min(modelInputBudgetTokens, params.inputTokenLimit);
 
     // Explicit event context prevents nested or concurrent runs from mixing tags.
     const turnCtx: TurnContext = {
@@ -632,9 +635,16 @@ export class AgentRunner {
         config: compaction,
       });
       let budget = check();
+      if (params.inputTokenLimit !== undefined && budget.route === 'unavailable') {
+        throw new Error(
+          'Cannot enforce the requested input token limit because the model input contains unsizable reasoning replay.',
+        );
+      }
       if (!compaction.enabled) {
         if (budget.overflowTokens > 0) {
-          throw new Error('Model input with required images exceeds the context budget and compaction is disabled.');
+          throw new Error(params.inputTokenLimit === undefined
+            ? 'Model input with required images exceeds the context budget and compaction is disabled.'
+            : 'Model input exceeds the effective input token limit and compaction is disabled.');
         }
         return;
       }
@@ -676,7 +686,7 @@ export class AgentRunner {
       params.resolvedModel.protocol,
     ).count;
     // Keep the initiating input outside persisted history until preflight fits.
-    if (compaction.enabled || preflightImageCount > 0) {
+    if (compaction.enabled || preflightImageCount > 0 || params.inputTokenLimit !== undefined) {
       applyContextBudget(
         visibleTools(),
         currentPrompt,
@@ -745,7 +755,12 @@ export class AgentRunner {
         const imageUsage = assertModelImageBudget(messages, params.resolvedModel.protocol);
         if (compaction.enabled && llmCallCount > 0 && !toolFramework.hasUnsettledWork()) {
           applyContextBudget(tools, undefined, Math.floor(inputBudgetTokens * INNER_LOOP_OVERFLOW_THRESHOLD));
-        } else if (!compaction.enabled && llmCallCount > 0 && imageUsage.count > 0) {
+        } else if (
+          !compaction.enabled
+          && llmCallCount > 0
+          && (imageUsage.count > 0
+            || (params.inputTokenLimit !== undefined && !toolFramework.hasUnsettledWork()))
+        ) {
           applyContextBudget(tools);
         }
         let requestMessages = messages;

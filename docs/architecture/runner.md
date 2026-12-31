@@ -143,14 +143,32 @@ input budget directly. Otherwise, a known total Context limit reserves the
 smallest of configured headroom, ten percent of Context, and known maximum
 output, preferring a resolved invocation output limit when one exists. If
 neither raw limit is known, Runner uses the Provider effective fallback
-directly. The resolved limit is passed to normal and summary-Compaction model
-calls. Budgeting runs before current-message persistence; only summary
-Compaction makes another Model call.
+directly. The model-derived input budget bounds normal calls; any resolved
+invocation output limit is passed separately to normal and summary-Compaction
+model calls. Built-in now publishes no invocation output default, so its
+reserve uses the known `maximumOutputTokens` capability fallback when needed.
+Budgeting runs before current-message persistence; only summary Compaction
+makes another Model call.
 
-Preflight uses the full input budget. Continuations use the existing 90% input
-threshold, but check only before another Model call, after steering has been
-included, and never while the Framework has unsettled work. A completed answer
-or exhausted Model-call quota does not trigger a speculative Compaction.
+When the initiating message supplies `inputTokenLimit`, a Root Turn resolves
+its effective budget once as `min(model-derived input budget, inputTokenLimit)`.
+The value can only tighten the model-derived budget and the same effective
+budget governs preflight, tool-round continuations, and Compaction retries. It
+bounds each prepared main-model input, is not cumulative, is not forwarded to a
+Provider as a generation parameter, and changes no output cap. The Compaction
+summary invocation and Child or Host-origin invocations are outside the caller
+budget. With Compaction disabled, an active caller budget is checked at
+preflight even for text-only input and at eligible continuations; overflow
+fails explicitly before persistence or invocation.
+
+Preflight uses the full input budget. With Compaction enabled, continuations
+use the existing 90% input threshold; with Compaction disabled, an active
+caller budget still checks eligible continuations at the full effective budget.
+Continuation budgeting checks only before another Model call, after steering
+has been included, and never while the Framework has unsettled work. A
+completed answer or exhausted Model-call quota does not trigger a speculative
+Compaction. Caller-budget overflow after exhausted bounded retries fails
+without sending the over-budget request.
 
 Within an attempt, Runner captures the actual logical request before invocation.
 Positive reported input usage anchors that request; only appended content is
@@ -164,9 +182,12 @@ Tool definitions change. It is local to the attempt and Turn-bound Model; retry,
 Compaction, and a new Turn start without it. Persisted invocation usage alone is
 not reused because it lacks the corresponding request snapshot. Missing/zero
 input usage falls back to heuristic estimation. Complete Thinking not covered by
-a valid anchor makes the estimate unavailable, including in continuations;
-Runner logs that condition and defers acceptance to the Provider. These remain
-budget predictions, not exact tokenizer counts.
+a valid anchor makes the estimate unavailable, including in continuations.
+Without a caller budget, Runner logs that condition and defers acceptance to
+the Provider. With an active caller budget, Runner fails explicitly before the
+model call with an unsizable-reasoning-replay error because the Provider does
+not receive the caller's number. These remain budget predictions, not exact
+tokenizer counts.
 
 A `ContextOverflowError` can come from predictive budgeting (`preemptive`) or a
 Provider-neutral invocation Port that canonicalizes a Provider context overflow.

@@ -370,8 +370,9 @@ Do not create a Session, Subagent, autonomous loop or lookup tools.
 Prefer low effort only if capability facts explicitly support it; otherwise
 omit optional reasoning controls and use Provider defaults. Do not inherit
 the main Agent's high effort or force thinking switches. Omission is not
-proof of no thinking. Pass the existing configured outputTokenLimit or use
-Provider default; maximumOutputTokens is not a per-invocation limit.
+proof of no thinking. Pass any existing invocation-default `outputTokenLimit`
+published for the resolved model, or use the Provider default;
+`maximumOutputTokens` is not a per-invocation limit.
 Unsupported declared parameters/service refusal is review failure, not
 parameter experimentation or Model retry.
 

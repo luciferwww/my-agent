@@ -72,8 +72,11 @@ type ClientMessage =
       type: 'run_turn';
       sessionId: string;
       message: string | InboundContentBlock[];
-      modelReference?: ChannelRunRequest['modelReference'];
-      reasoning?: ReasoningPreference;
+      options?: {
+        modelReference?: ChannelRunRequest['modelReference'];
+        reasoning?: ReasoningPreference;
+        inputTokenLimit?: ChannelRunRequest['inputTokenLimit'];
+      };
     }
   | {
       type: 'approval_resolve';
@@ -700,18 +703,18 @@ export class WebSocketChannel implements Channel {
           type,
           clientId: readNonEmptyString(parsed.clientId, 'clientId'),
         };
-      case 'run_turn':
+      case 'run_turn': {
         if ('model_reference' in parsed) {
           throw new ProtocolError(
             'INVALID_MESSAGE',
-            'snake_case fields are not supported; use modelReference.',
+            'snake_case fields are not supported; use options.modelReference.',
           );
         }
         if ('model' in parsed || 'maxTokens' in parsed || 'requestOverride' in parsed
           || 'request_override' in parsed) {
           throw new ProtocolError(
             'INVALID_MESSAGE',
-            'Legacy model/output-token override fields are not supported; use modelReference.',
+            'Legacy model/output-token override fields are not supported; use options.modelReference.',
           );
         }
         if ('maxLlmCalls' in parsed) {
@@ -720,13 +723,20 @@ export class WebSocketChannel implements Channel {
             'maxLlmCalls is execution policy and is not accepted on run_turn.',
           );
         }
+        if ('modelReference' in parsed || 'reasoning' in parsed) {
+          throw new ProtocolError(
+            'INVALID_MESSAGE',
+            'run_turn.modelReference and run_turn.reasoning are retired top-level fields; use run_turn.options.',
+          );
+        }
+        assertOnlyKeys(parsed, ['type', 'sessionId', 'message', 'options'], 'run_turn');
         return {
           type,
           sessionId: readNonEmptyString(parsed.sessionId, 'sessionId'),
           message: readRunTurnMessage(parsed.message),
-          modelReference: readOptionalModelReference(parsed.modelReference),
-          reasoning: readOptionalReasoningPreference(parsed.reasoning),
+          ...(parsed.options === undefined ? {} : { options: readRunTurnOptions(parsed.options) }),
         };
+      }
       case 'approval_resolve': {
         const decision = parsed.decision;
         if (decision !== 'allow' && decision !== 'deny') {
@@ -899,11 +909,12 @@ export class WebSocketChannel implements Channel {
       );
     }
 
+    const options = message.options ?? {};
     this.logger.info('run_turn received', {
       channelId: this.id,
       clientId,
       sessionId: message.sessionId,
-      hasModelOverride: message.modelReference !== undefined,
+      hasModelOverride: options.modelReference !== undefined,
       messageLength: typeof message.message === 'string' ? message.message.length : undefined,
       blockCount: Array.isArray(message.message) ? message.message.length : undefined,
     });
@@ -911,8 +922,11 @@ export class WebSocketChannel implements Channel {
       clientId,
       sessionId: message.sessionId,
       message: message.message,
-      ...(message.modelReference ? { modelReference: message.modelReference } : {}),
-      ...(message.reasoning ? { reasoning: message.reasoning } : {}),
+      ...(options.modelReference ? { modelReference: options.modelReference } : {}),
+      ...(options.reasoning ? { reasoning: options.reasoning } : {}),
+      ...(options.inputTokenLimit === undefined
+        ? {}
+        : { inputTokenLimit: options.inputTokenLimit }),
     });
   }
 
@@ -1723,11 +1737,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 function readNonEmptyString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
     throw new ProtocolError('INVALID_MESSAGE', `${field} must be a non-empty string.`);
   }
   return value;
+}
+
+function readRunTurnOptions(value: unknown): NonNullable<Extract<ClientMessage, { type: 'run_turn' }>['options']> {
+  if (!isPlainRecord(value)) {
+    throw new ProtocolError('INVALID_MESSAGE', 'run_turn.options must be a plain object.');
+  }
+  assertOnlyKeys(value, ['modelReference', 'reasoning', 'inputTokenLimit'], 'run_turn.options');
+  const inputTokenLimit = value.inputTokenLimit;
+  if (
+    inputTokenLimit !== undefined
+    && (typeof inputTokenLimit !== 'number' || !Number.isSafeInteger(inputTokenLimit) || inputTokenLimit <= 0)
+  ) {
+    throw new ProtocolError(
+      'INVALID_MESSAGE',
+      'run_turn.options.inputTokenLimit must be a positive safe integer.',
+    );
+  }
+  return {
+    ...(value.modelReference === undefined
+      ? {}
+      : { modelReference: readOptionalModelReference(value.modelReference) }),
+    ...(value.reasoning === undefined
+      ? {}
+      : { reasoning: readOptionalReasoningPreference(value.reasoning) }),
+    ...(inputTokenLimit === undefined ? {} : { inputTokenLimit }),
+  };
 }
 
 function readOptionalModelReference(

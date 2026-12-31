@@ -462,7 +462,7 @@ function parseAgentView(section: Record<string, unknown>): AgentSettingsView {
 export const MODEL_TOKEN_FIELDS = [
   { field: 'maximumPromptTokens', label: 'Max input', placeholder: 'Input only' },
   { field: 'maximumContextTokens', label: 'Max context window', placeholder: 'Input + output' },
-  { field: 'maximumOutputTokens', label: 'Max output', placeholder: 'Also sets request default' },
+  { field: 'maximumOutputTokens', label: 'Max output', placeholder: 'Output only' },
 ] as const;
 export const MODEL_THINKING_OPTIONS = ['on', 'off'] as const satisfies NonNullable<ReasoningCapabilities['thinking']>;
 export const MODEL_EFFORT_OPTIONS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const satisfies NonNullable<ReasoningCapabilities['efforts']>;
@@ -474,8 +474,6 @@ export interface ModelDraft {
   displayName: string;
   endpoint: string;
   limits: Record<ModelTokenField, string>;
-  readonly originalMaximumOutputTokens?: number;
-  readonly outputTokenLimit?: number;
   thinking?: Array<(typeof MODEL_THINKING_OPTIONS)[number]>;
   efforts?: Array<(typeof MODEL_EFFORT_OPTIONS)[number]>;
 }
@@ -499,20 +497,17 @@ export function builtinCatalogModelId(sourceId: string, upstreamModelId: string)
 }
 
 export function modelDraft(value: unknown): ModelDraft {
-  const { modelId, protocol, displayName, endpoint, maximumPromptTokens, maximumContextTokens, maximumOutputTokens, outputTokenLimit, reasoning } = object(value);
+  const { modelId, protocol, displayName, endpoint, maximumPromptTokens, maximumContextTokens, maximumOutputTokens, reasoning } = object(value);
   if (typeof modelId !== 'string' || typeof protocol !== 'string') throw new Error('Malformed Built-in model.');
   const capabilities = reasoning === undefined ? {} : object(reasoning);
-  const maxOutput = configuredModelLimit(maximumOutputTokens);
   return {
     modelId, protocol, displayName: typeof displayName === 'string' ? displayName : '',
     endpoint: typeof endpoint === 'string' ? endpoint : '',
     limits: {
       maximumPromptTokens: String(configuredModelLimit(maximumPromptTokens) ?? ''),
       maximumContextTokens: String(configuredModelLimit(maximumContextTokens) ?? ''),
-      maximumOutputTokens: String(maxOutput ?? ''),
+      maximumOutputTokens: String(configuredModelLimit(maximumOutputTokens) ?? ''),
     },
-    originalMaximumOutputTokens: maxOutput,
-    outputTokenLimit: configuredModelLimit(outputTokenLimit),
     thinking: configuredModelCapabilities(capabilities['thinking'], MODEL_THINKING_OPTIONS),
     efforts: configuredModelCapabilities(capabilities['efforts'], MODEL_EFFORT_OPTIONS),
   };
@@ -567,14 +562,11 @@ export function modelSettings(model: ModelDraft): Record<string, unknown> {
   for (const { field, label } of MODEL_TOKEN_FIELDS) {
     if (errors[field]) throw new ModelTokenLimitError(`${label}: ${errors[field]}`);
   }
-  const outputTokenLimit = values.maximumOutputTokens === model.originalMaximumOutputTokens
-    ? model.outputTokenLimit : values.maximumOutputTokens;
   return {
     modelId: model.modelId, protocol: model.protocol,
     ...(model.displayName ? { displayName: model.displayName } : {}),
     ...(model.endpoint ? { endpoint: model.endpoint } : {}),
     ...values,
-    ...(outputTokenLimit === undefined ? {} : { outputTokenLimit }),
     ...(model.thinking || model.efforts ? { reasoning: {
       ...(model.thinking ? { thinking: model.thinking } : {}),
       ...(model.efforts ? { efforts: model.efforts } : {}),

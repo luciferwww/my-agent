@@ -2543,6 +2543,221 @@ describe('AgentRunner', () => {
     });
   });
 
+  describe('caller input budget', () => {
+    const disabledCompaction = {
+      enabled: false, reserveTokens: 0, keepRecentTurns: 1,
+      toolResultContextShare: 0.5, toolResultHeadChars: 100, toolResultTailChars: 100,
+      timeoutSeconds: 30,
+    };
+    const enabledCompaction = {
+      enabled: true, reserveTokens: 0, keepRecentTurns: 1,
+      toolResultContextShare: 0.5, toolResultHeadChars: 100, toolResultTailChars: 100,
+      timeoutSeconds: 30,
+    };
+
+    function successfulClient(requests: ModelInvocationRequest[], text = 'Done.'): ModelInvocationPort {
+      return {
+        async *chatStream(request) {
+          requests.push({ ...request, messages: structuredClone(request.messages) });
+          yield { type: 'message_start' };
+          yield { type: 'text_delta', text };
+          yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 5, outputTokens: 2 } };
+        },
+        async chat() { throw new Error('Not used'); },
+      };
+    }
+
+    it('tightens the model-derived input budget and leaves rejected input unpersisted', async () => {
+      const requests: ModelInvocationRequest[] = [];
+      const runner = new AgentRunner({ llmClient: successfulClient(requests), sessionManager });
+      const message = 'x'.repeat(400);
+
+      await expect(runner.run({
+        sessionId: MAIN_SESSION_ID, message, model: 'test', systemPrompt: '',
+        turnId: 'tight-budget', inputTokenLimit: 50, compaction: disabledCompaction,
+      })).rejects.toThrow('Model input exceeds the effective input token limit and compaction is disabled.');
+      expect(requests).toHaveLength(0);
+      expect(sessionManager.getMessages(MAIN_SESSION_ID)).toHaveLength(0);
+
+      const result = await runner.run({
+        sessionId: MAIN_SESSION_ID, message, model: 'test', systemPrompt: '',
+        turnId: 'no-caller-budget', compaction: disabledCompaction,
+      });
+      expect(result.text).toBe('Done.');
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).not.toHaveProperty('inputTokenLimit');
+      expect(requests[0]).not.toHaveProperty('outputTokenLimit');
+    });
+
+    it('does not let an oversized caller cap enlarge the model-derived input budget', async () => {
+      const requests: ModelInvocationRequest[] = [];
+      const runner = new AgentRunner({ llmClient: successfulClient(requests), sessionManager });
+
+      await expect(runner.run({
+        sessionId: MAIN_SESSION_ID, message: 'x'.repeat(4000), model: 'test', systemPrompt: '',
+        turnId: 'oversized-budget', contextWindowTokens: 1000,
+        inputTokenLimit: 500_000, compaction: disabledCompaction,
+      })).rejects.toThrow('Model input exceeds the effective input token limit and compaction is disabled.');
+      expect(requests).toHaveLength(0);
+      expect(sessionManager.getMessages(MAIN_SESSION_ID)).toHaveLength(0);
+    });
+
+    it('enforces the caller budget before a tool-round continuation', async () => {
+      const requests: ModelInvocationRequest[] = [];
+      const delegate = createMockLLMClient([
+        [
+          { type: 'message_start' },
+          { type: 'tool_use', id: 'tool_01', name: 'search', input: {} },
+          { type: 'message_end', stopReason: 'tool_use', usage: { inputTokens: 20, outputTokens: 5 } },
+        ],
+        [
+          { type: 'message_start' },
+          { type: 'text_delta', text: 'Should not be requested.' },
+          { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 2 } },
+        ],
+      ]);
+      const llmClient: ModelInvocationPort = {
+        async *chatStream(request) {
+          requests.push({ ...request, messages: structuredClone(request.messages) });
+          yield* delegate.chatStream(request);
+        },
+        async chat() { throw new Error('Not used'); },
+      };
+      const toolExecutor = vi.fn(async () => ({ content: 'R'.repeat(4000) }));
+      const runner = new AgentRunner({ llmClient, sessionManager, toolExecutor });
+
+      await expect(runner.run({
+        sessionId: MAIN_SESSION_ID, message: 'start', model: 'test', systemPrompt: '',
+        turnId: 'tool-budget', inputTokenLimit: 200, compaction: disabledCompaction,
+        tools: [{ name: 'search', description: 'Search', inputSchema: { type: 'object' } }],
+      })).rejects.toThrow('Model input exceeds the effective input token limit and compaction is disabled.');
+      expect(toolExecutor).toHaveBeenCalledTimes(1);
+      expect(requests).toHaveLength(1);
+      expect(sessionManager.getMessages(MAIN_SESSION_ID).filter(record => record.message.role === 'assistant'))
+        .toHaveLength(1);
+    });
+
+    it('reuses the effective budget after preemptive Compaction without limiting the summary call', async () => {
+      await appendPersistedMessage(sessionManager, { role: 'user', content: 'A'.repeat(800) });
+      await appendPersistedMessage(sessionManager, { role: 'assistant', content: 'B'.repeat(800) });
+      await appendPersistedMessage(sessionManager, { role: 'user', content: 'recent question' });
+      await appendPersistedMessage(sessionManager, { role: 'assistant', content: 'recent answer' });
+      const requests: ModelInvocationRequest[] = [];
+      const base = createMockLLMClient([
+        [
+          { type: 'message_start' },
+          { type: 'text_delta', text: 'Condensed summary.' },
+          { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 20, outputTokens: 5 } },
+        ],
+        [
+          { type: 'message_start' },
+          { type: 'text_delta', text: 'Done after summary.' },
+          { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 15, outputTokens: 5 } },
+        ],
+      ]);
+      const llmClient: ModelInvocationPort = {
+        async *chatStream(request) {
+          requests.push({ ...request, messages: structuredClone(request.messages) });
+          yield* base.chatStream(request);
+        },
+        chat: base.chat.bind(base),
+      };
+      const runner = new AgentRunner({ llmClient, sessionManager });
+
+      const result = await runner.run({
+        sessionId: MAIN_SESSION_ID, message: 'Continue', model: 'test', systemPrompt: '',
+        turnId: 'compaction-budget', inputTokenLimit: 300, compaction: enabledCompaction,
+      });
+
+      expect(result).toMatchObject({ text: 'Done after summary.', compacted: true });
+      expect(requests).toHaveLength(2);
+      expect(requests[0]?.messages).toEqual([{
+        role: 'user', content: expect.stringContaining('Please provide a concise summary'),
+      }]);
+      expect(JSON.stringify(requests[0]?.messages).length).toBeGreaterThan(1000);
+      expect(requests[0]).not.toHaveProperty('inputTokenLimit');
+      expect(requests[0]).not.toHaveProperty('outputTokenLimit');
+      expect(requests[1]?.messages).toContainEqual({
+        role: 'user', content: expect.stringContaining('[Previous conversation summary]'),
+      });
+      expect(requests[1]).not.toHaveProperty('inputTokenLimit');
+    });
+
+    it('fails after bounded Compaction retries without sending an over-budget request', async () => {
+      await appendPersistedMessage(sessionManager, { role: 'user', content: 'A'.repeat(800) });
+      await appendPersistedMessage(sessionManager, { role: 'assistant', content: 'B'.repeat(800) });
+      await appendPersistedMessage(sessionManager, { role: 'user', content: 'recent question' });
+      await appendPersistedMessage(sessionManager, { role: 'assistant', content: 'recent answer' });
+      const requests: ModelInvocationRequest[] = [];
+      const responses = Array.from({ length: 3 }, () => [
+        { type: 'message_start' as const },
+        { type: 'text_delta' as const, text: 'Condensed summary.' },
+        { type: 'message_end' as const, stopReason: 'end_turn', usage: { inputTokens: 20, outputTokens: 5 } },
+      ]);
+      const base = createMockLLMClient(responses);
+      const llmClient: ModelInvocationPort = {
+        async *chatStream(request) {
+          requests.push({ ...request, messages: structuredClone(request.messages) });
+          yield* base.chatStream(request);
+        },
+        chat: base.chat.bind(base),
+      };
+      const runner = new AgentRunner({ llmClient, sessionManager });
+
+      const failure = await runner.run({
+        sessionId: MAIN_SESSION_ID, message: 'Continue', model: 'test',
+        systemPrompt: 'S'.repeat(2000), turnId: 'exhausted-budget',
+        inputTokenLimit: 300, compaction: enabledCompaction,
+      }).catch((error: unknown) => error);
+
+      expect(failure).toBeInstanceOf(ContextOverflowError);
+      expect((failure as Error).message).toContain('Preemptive compaction required');
+      expect(requests).toHaveLength(3);
+      expect(requests.every(request => JSON.stringify(request.messages)
+        .includes('Please provide a concise summary'))).toBe(true);
+      expect(sessionManager.getMessages(MAIN_SESSION_ID).map(record => record.message.role))
+        .toEqual(['user', 'assistant', 'user', 'assistant']);
+    });
+
+    it('fails unsizable reasoning replay under a caller budget and keeps deferring without one', async () => {
+      await appendPersistedMessage(sessionManager, {
+        role: 'assistant',
+        content: [
+          {
+            type: 'thinking', id: 'reasoning-1', status: 'complete', text: 'opaque',
+            replay: { format: 'test.replay.v1', payload: { state: 'opaque' } },
+          },
+          { type: 'text', text: 'prior answer' },
+        ],
+        invocation: {
+          id: 'invoke-prior',
+          source: {
+            providerId: 'test', connectionId: 'test', requestModelId: 'test', wireProtocol: 'openai-responses',
+          },
+          completion: {
+            status: 'complete', stopReason: 'end_turn', usage: { inputTokens: 100, outputTokens: 10 },
+          },
+        },
+      });
+      const requests: ModelInvocationRequest[] = [];
+      const runner = new AgentRunner({ llmClient: successfulClient(requests, 'Deferred answer.'), sessionManager });
+
+      await expect(runner.run({
+        sessionId: MAIN_SESSION_ID, message: 'Continue', model: 'test', systemPrompt: '',
+        turnId: 'unsizable-caller', inputTokenLimit: 100_000,
+      })).rejects.toThrow('unsizable reasoning replay');
+      expect(requests).toHaveLength(0);
+      expect(sessionManager.getMessages(MAIN_SESSION_ID)).toHaveLength(1);
+
+      const result = await runner.run({
+        sessionId: MAIN_SESSION_ID, message: 'Continue', model: 'test', systemPrompt: '',
+        turnId: 'unsizable-provider',
+      });
+      expect(result).toMatchObject({ text: 'Deferred answer.', stopReason: 'end_turn' });
+      expect(requests).toHaveLength(1);
+    });
+  });
+
   // ── Hook on() API ───────────────────────────────────────
 
   describe('hooks', () => {

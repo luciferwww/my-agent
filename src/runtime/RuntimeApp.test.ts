@@ -2816,7 +2816,11 @@ describe('RuntimeApp', () => {
           const realRunner = new AgentRunner(config);
           return {
             async run(params: RunParams): Promise<RunResult> {
+              if (params.turnId === 'initial-turn') {
+                expect(params.inputTokenLimit).toBe(50_000);
+              }
               if (params.hostCompletion) {
+                expect(params).not.toHaveProperty('inputTokenLimit');
                 hostTurns.push({
                   requestId: params.requestId, turnId: params.turnId, model: params.resolvedModel.identity,
                 });
@@ -2864,7 +2868,8 @@ describe('RuntimeApp', () => {
     try {
       const { sessionId } = await app.application.createSession();
       await runRootTurnForTest(app, {
-        sessionId, turnId: 'initial-turn', message: 'start', promptMode: 'full', modelReference: selectedModel,
+        sessionId, turnId: 'initial-turn', message: 'start', promptMode: 'full',
+        modelReference: selectedModel, inputTokenLimit: 50_000,
       });
       await vi.waitFor(() => expect(messageSchedulerForTest(app).isRunning(sessionId)).toBe(false));
       const firstParent = sessions.getMessages(sessionId).at(-1)?.id;
@@ -4673,7 +4678,7 @@ describe('RuntimeApp', () => {
 
   it.each<{
     name: string;
-    overrides: Pick<ChannelRunRequest, 'modelReference' | 'reasoning'>;
+    overrides: Pick<ChannelRunRequest, 'modelReference' | 'reasoning' | 'inputTokenLimit'>;
   }>([
     { name: 'omitted settings', overrides: {} },
     {
@@ -4684,11 +4689,13 @@ describe('RuntimeApp', () => {
       },
     },
     { name: 'different reasoning', overrides: { reasoning: { effort: 'low' } } },
+    { name: 'a tighter budget', overrides: { inputTokenLimit: 128 } },
     {
-      name: 'a different model and reasoning',
+      name: 'a different model, reasoning and budget',
       overrides: {
         modelReference: { providerId: 'other', modelId: 'other-model' },
         reasoning: { effort: 'low' },
+        inputTokenLimit: 64,
       },
     },
   ])('steering with $name does not affect the active Turn settings', async ({ overrides }) => {
@@ -4713,6 +4720,7 @@ describe('RuntimeApp', () => {
           modelId: 'test-model',
         });
         expect(params.reasoningPolicy).toEqual({ effort: 'high' });
+        expect(params.inputTokenLimit).toBe(50_000);
       }
       return makeResult(currentRun === 0 ? 'first' : 'second');
     });
@@ -4735,6 +4743,7 @@ describe('RuntimeApp', () => {
       sessionId: 'main',
       message: 'first',
       reasoning: { effort: 'high' },
+      inputTokenLimit: 50_000,
       clientId: 'client-1',
     });
     await vi.waitFor(() => expect(runnerRun).toHaveBeenCalledTimes(1));

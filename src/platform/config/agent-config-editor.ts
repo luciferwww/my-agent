@@ -463,7 +463,7 @@ function mergeBuiltinModels(previous: unknown, input: unknown): unknown {
   const retained = new Map(
     models.filter(isObject).map((model) => [model['modelId'], model]),
   );
-  const unopenedFields = ['maximumContextTokens', 'maximumPromptTokens', 'maximumOutputTokens', 'outputTokenLimit', 'reasoning'];
+  const unopenedFields = ['maximumContextTokens', 'maximumPromptTokens', 'maximumOutputTokens', 'reasoning'];
   return input.map((model: unknown) => {
     if (!isObject(model)) return model;
     const old = retained.get(model['modelId']);

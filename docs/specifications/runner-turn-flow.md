@@ -1,8 +1,8 @@
 # Runner Turn Flow Specification
 
 > Status: Stable Authority
-> Contract status: Implemented and Validated
-> Verified: 2026-10-02
+> Contract status: Existing contract implemented and validated; caller input-budget amendment accepted on 2027-01-01, implemented and locally validated on 2027-01-01
+> Verified: 2026-10-02 (existing contract); 2027-01-01 (caller input-budget amendment)
 > Authority: Stable Runner Turn-flow contract
 
 ## Scope
@@ -42,10 +42,13 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
   initiating input after it.
 - Persistence metadata such as `abortMeta` is omitted from Provider history.
 - One Turn uses one Resolved Model binding through Tool rounds and Compaction retries; Runner never selects Providers or infers facts.
-- One Turn also uses one resolved reasoning policy. Runtime snapshots the
-  initiating message's policy before enqueue. Message `modelReference` and
-  `reasoning` apply only when that message starts a new Turn; steering neither
-  compares them with nor changes the active Turn's Model or reasoning policy.
+- One Turn also uses one resolved reasoning policy and one effective input
+  budget. Runtime snapshots the initiating message's options before enqueue.
+  Message `modelReference`, `reasoning`, and `inputTokenLimit` apply only when
+  that message starts a new Turn; steering neither compares them with nor
+  changes the active Turn's Model, reasoning policy, or input budget. Child
+  Turns and idle Host continuations inherit no caller `inputTokenLimit`; an
+  active Turn's budget is unchanged when it claims a Host completion.
   Compaction omits user reasoning controls and does not request readable Thinking.
 - Every actual Model call receives a fresh invocation identity. Runner uses the
   shared stream collector to preserve text/Tool/Thinking order, persists the
@@ -77,11 +80,33 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
   only uncovered content. It does not substitute cumulative usage or blindly
   add output/reasoning usage. Covered request changes invalidate the anchor;
   retries and new Turns do not reuse it.
+- When the initiating message supplies `inputTokenLimit`, Runner resolves the
+  Turn's effective input budget once as
+  `min(model-derived input budget, inputTokenLimit)`; the caller value can only
+  tighten. The same effective budget governs preflight, tool-round
+  continuations, and Compaction retries. It bounds each main-model request's
+  prepared input, is not cumulative across model calls, is not forwarded to a
+  Provider as a generation parameter, and changes no output cap. It covers only
+  the Root Turn's main model calls; internal invocations such as the Compaction
+  summary call, Smart Approval or Reviewer evaluations, Model Test, and Child
+  or Host-origin invocations are outside it.
+- Overflow of the effective budget follows the existing pruning and bounded
+  Compaction retry routes. Input still over budget after exhausted retries
+  fails explicitly without sending the request and without altering output
+  caps; a preflight failure leaves current input unpersisted. A caller budget is
+  also checked at preflight when Compaction is disabled and input has no images;
+  overflow then fails explicitly before persistence or invocation with an error
+  stating that Compaction is disabled.
 - Complete Provider replay not covered by a valid usage anchor makes local token
   sizing unavailable rather than falsely fitting at zero, both in preflight and
-  continuations. Runner records a content-free warning and lets the Provider
-  enforce the request; normalized overflow continues through the existing
-  bounded Compaction retry path.
+  continuations. Without a caller `inputTokenLimit`, Runner records a
+  content-free warning and lets the Provider enforce the request; normalized
+  overflow continues through the existing bounded Compaction retry path. With
+  an active caller budget, Runner instead fails explicitly before the model call
+  with an error identifying unsizable reasoning replay, because the Provider
+  does not receive that budget and cannot enforce it. The caller budget remains
+  a predictive estimate, not tokenizer-exact enforcement; the Provider continues
+  to enforce the real context window.
 - Continuation budgeting runs only before another eligible Model call, after
   steering injection and with no unsettled Framework work. A completed answer or
   exhausted Model-call quota is not a reason to compact.
@@ -128,7 +153,7 @@ result.
 
 ## Acceptance scenarios
 
-Cover empty Session, normal Turn, omitted and explicit Model-call limits with completion reserve, preflight overflow, post-persistence overflow and sanitation, multiple bounded retries, trailing-user idempotence, lifecycle recovery without replay, Layer 1 and aggregate pruning, compatible-prefix steering batches, invalid/unknown/denied/unavailable/failed/aborted Tools, ordered hooks plus concurrent multi-Tool settlement, pending sibling Approval, Abort at each phase, quarantine/late settlement, Usage after Abort/failure, Compaction persistence and next-Turn loading, and complete call/execution correlation.
+Cover empty Session, normal Turn, omitted and explicit Model-call limits with completion reserve, preflight overflow, post-persistence overflow and sanitation, multiple bounded retries, trailing-user idempotence, lifecycle recovery without replay, Layer 1 and aggregate pruning, compatible-prefix steering batches, invalid/unknown/denied/unavailable/failed/aborted Tools, ordered hooks plus concurrent multi-Tool settlement, pending sibling Approval, Abort at each phase, quarantine/late settlement, Usage after Abort/failure, Compaction persistence and next-Turn loading, and complete call/execution correlation. For the accepted caller input-budget amendment, also cover budget tightening and non-enlargement, reuse across tool rounds and Compaction retries, steering/Child/Host non-application, unsizable replay failure under an active caller budget, disabled-Compaction overflow, exhausted-retry failure without an over-budget request, and unaffected internal summary invocations.
 
 ## Related authority
 
