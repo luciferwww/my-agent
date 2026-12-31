@@ -1,6 +1,6 @@
 # Settings Optimization
 
-> Status: Implemented; pending acceptance
+> Status: Implemented, validated, owner-accepted, and archived on 2026-12-31
 > Date: 2026-12-30
 > Design scope: Phase 1 single-Section save and separate dialog improvements
 
@@ -289,3 +289,17 @@ loaded values. Verify that Built-in Model Test interprets the same draft as
 Save LLM and that untouched empty reasoning lists survive saving.
 Verify that an unmarked request omitting an existing Advanced value
 preserves it, while the same marked submission clears it.
+
+## Validation and closeout
+
+- The final Settings-focused run passed 222 tests across seven files. Runtime
+  and Vue client type checks passed, and the WebSocket client build verified
+  its bundled assets. Browser checks with fixture data covered the responsive
+  Source editor, model menu, danger colors, and Agent tabs.
+- On Windows, `npm test -- --maxWorkers=2` passed all 159 test files: 2,403
+  tests passed and 13 were skipped. One skip is conditional on Windows not
+  having `D:\`; other volume-path tests still ran. The earlier default-worker
+  run timed out on one environment test that passed when rerun separately.
+- The owner accepted delivery and authorized this archive on 2026-12-31.
+  Settings implementation is in `ab8b6c4`; test portability is in `74f6250`.
+  This closeout does not authorize a commit, push, or merge.
