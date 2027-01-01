@@ -12,6 +12,7 @@ export type {
   ModelResolutionInput,
   ProviderConnection,
   ProviderConnectionResult,
+  ProviderCatalogBudgetFacts,
   ProviderCatalogModel,
   ProviderModelDescriptor,
   ProviderModelFacts,

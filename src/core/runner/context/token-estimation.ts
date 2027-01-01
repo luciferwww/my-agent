@@ -1,8 +1,9 @@
 /**
  * Token 估算工具。
  *
- * chars/4 is a heuristic, not a model tokenizer. The safety margin cannot
- * guarantee a fit, especially for dense text, media, or opaque Provider replay.
+ * chars/4 is a heuristic, not a model tokenizer. Complete Thinking replay is
+ * opaque, so it receives a denser conservative character estimate. The safety
+ * margin cannot guarantee a fit, especially for dense text or media.
  *
  * 参考 OpenClaw compaction.ts 中的 estimateTokens / SAFETY_MARGIN 设计。
  */
@@ -26,6 +27,9 @@ export const ANTHROPIC_PATCH_SIZE = 28;
 
 /** chars / CHARS_PER_TOKEN = 粗略 token 数 */
 const CHARS_PER_TOKEN = 4;
+
+/** Serialized opaque replay is charged more densely than visible text. */
+const REPLAY_CHARS_PER_TOKEN = 3;
 
 // ── 内部工具 ────────────────────────────────────────────────
 
@@ -59,21 +63,15 @@ function estimateBlockTokens(block: ChatContentBlock): number {
         Math.ceil(block.dimensions.height / ANTHROPIC_PATCH_SIZE)
       );
     case 'thinking':
-      // This is only a lower bound. Complete blocks may carry Provider-owned
-      // replay state whose wire-token cost cannot be inferred by Core.
-      return block.status === 'complete' ? estimateTextTokens(block.text) : 0;
+      // Partial Thinking has no replay state. Complete Thinking carries visible
+      // text plus serialized Provider replay, which is estimated without
+      // interpreting its payload.
+      return block.status === 'complete'
+        ? estimateTextTokens(block.text) + Math.ceil(JSON.stringify(block.replay).length / REPLAY_CHARS_PER_TOKEN)
+        : 0;
     default:
       return 0;
   }
-}
-
-export function containsUnestimableReplayState(
-  messages: readonly ChatMessage[],
-): boolean {
-  return messages.some((message) =>
-    Array.isArray(message.content)
-    && message.content.some((block) =>
-      block.type === 'thinking' && block.status === 'complete'));
 }
 
 // ── 公共 API ────────────────────────────────────────────────

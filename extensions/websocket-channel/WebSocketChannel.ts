@@ -1685,6 +1685,10 @@ function toWireModelCatalog(snapshot: ModelCatalogSnapshot): Record<string, unkn
       models: provider.models.map((model) => ({
         modelId: model.modelId,
         displayName: model.displayName,
+        ...(model.inputTokenBudget !== undefined
+          && Number.isSafeInteger(model.inputTokenBudget) && model.inputTokenBudget > 0
+          ? { inputTokenBudget: model.inputTokenBudget }
+          : {}),
         ...(model.capabilities
           ? {
               capabilities: {

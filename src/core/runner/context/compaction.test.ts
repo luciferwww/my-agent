@@ -1,9 +1,26 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { ChatMessage } from '../../model-invocation/index.js';
-import { splitForCompaction, compactMessages } from './compaction.js';
+import { ContextOverflowError } from '../../model-invocation/index.js';
+import {
+  compactMessages,
+  CompactionVerificationError,
+  type CompactionBudgetContext,
+} from './compaction.js';
+import { CompactionPlanError, wrapCompactionSummary } from './compaction-plan.js';
+import { estimatePromptTokens } from './token-estimation.js';
+import { SummaryInvocationCounter, SummaryWorkError } from './summary-work.js';
 import type { CompactionConfig } from '../compaction-config.js';
 
 // ── 测试用常量 ────────────────────────────────────────────
+
+function testBudget(): CompactionBudgetContext {
+  return {
+    mainBudgetTokens: 1_000_000,
+    summaryInputBudgetTokens: 1_000_000,
+    summaryOutputTokenLimit: 2048,
+    invocations: new SummaryInvocationCounter(),
+  };
+}
 
 const BASE_CONFIG: CompactionConfig = {
   enabled: true,
@@ -24,159 +41,6 @@ function userMsg(content: string): ChatMessage {
 function assistantMsg(content: string): ChatMessage {
   return { role: 'assistant', content: [{ type: 'text', text: content }] };
 }
-
-/** 构造一条 assistant tool_use 消息 */
-function assistantToolUseMsg(toolId: string, toolName: string): ChatMessage {
-  return {
-    role: 'assistant',
-    content: [{ type: 'tool_use', id: toolId, name: toolName, input: {} }],
-  };
-}
-
-/** 构造一条 tool_result 消息（role='user'，content 为数组） */
-function toolResultMsg(toolUseId: string, content: string): ChatMessage {
-  return {
-    role: 'user',
-    content: [{ type: 'tool_result', tool_use_id: toolUseId, content, status: 'success' }],
-  };
-}
-
-// ── splitForCompaction ────────────────────────────────────
-
-describe('splitForCompaction', () => {
-  it('keeps the last N user turns in toKeep', () => {
-    const messages: ChatMessage[] = [
-      userMsg('turn 1'),
-      assistantMsg('reply 1'),
-      userMsg('turn 2'),
-      assistantMsg('reply 2'),
-      userMsg('turn 3'),
-      assistantMsg('reply 3'),
-    ];
-
-    // keepRecentTurns=2 → 保留最后 2 个用户轮次（turn 2, turn 3 及其回复）
-    const { toCompress, toKeep } = splitForCompaction(messages, 2);
-
-    expect(toKeep).toHaveLength(4);
-    expect((toKeep[0] as any).content).toBe('turn 2');
-    expect(toCompress).toHaveLength(2);
-    expect((toCompress[0] as any).content).toBe('turn 1');
-  });
-
-  it('returns toCompress=[] when messages are fewer than keepRecentTurns', () => {
-    const messages: ChatMessage[] = [
-      userMsg('only turn'),
-      assistantMsg('reply'),
-    ];
-
-    // 只有 1 轮，keepRecentTurns=2 → 无法压缩
-    const { toCompress, toKeep } = splitForCompaction(messages, 2);
-
-    expect(toCompress).toHaveLength(0);
-    expect(toKeep).toHaveLength(2);
-  });
-
-  it('keeps all messages in toKeep when keepRecentTurns equals total turns', () => {
-    const messages: ChatMessage[] = [
-      userMsg('turn 1'),
-      assistantMsg('reply 1'),
-      userMsg('turn 2'),
-      assistantMsg('reply 2'),
-    ];
-
-    const { toCompress, toKeep } = splitForCompaction(messages, 2);
-
-    expect(toCompress).toHaveLength(0);
-    expect(toKeep).toHaveLength(4);
-  });
-
-  it('does not count tool_result messages as user turns', () => {
-    // tool_result 虽然 role='user'，但 content 是数组，不算新轮次
-    const messages: ChatMessage[] = [
-      userMsg('turn 1'),
-      assistantToolUseMsg('tu_1', 'read_file'),
-      toolResultMsg('tu_1', 'file content'),
-      userMsg('turn 2'),
-      assistantMsg('reply 2'),
-    ];
-
-    // keepRecentTurns=1 → 只保留最后 1 个用户轮次（turn 2 + reply）
-    const { toCompress, toKeep } = splitForCompaction(messages, 1);
-
-    expect(toKeep).toHaveLength(2);
-    expect((toKeep[0] as any).content).toBe('turn 2');
-    expect(toCompress).toHaveLength(3); // turn 1 + tool_use + tool_result
-  });
-
-  it('does not count trusted Host completions as user turns', () => {
-    const accepted: ChatMessage = {
-      role: 'user',
-      content: [{
-        type: 'execution_accepted',
-        tool_use_id: 'tu_1',
-        execution_id: 'execution-1',
-      }],
-    };
-    const completion: ChatMessage = {
-      role: 'user',
-      origin: 'host',
-      content: '<host_task_completion>done</host_task_completion>',
-    };
-    const messages: ChatMessage[] = [
-      userMsg('old turn'),
-      assistantMsg('old reply'),
-      userMsg('pending turn'),
-      assistantToolUseMsg('tu_1', 'read_file'),
-      accepted,
-      completion,
-    ];
-
-    const { toCompress, toKeep } = splitForCompaction(messages, 1);
-
-    expect(toCompress).toEqual(messages.slice(0, 2));
-    expect(toKeep).toEqual(messages.slice(2));
-  });
-
-  it('moves split point before assistant(tool_use) to protect tool_use/tool_result pairing', () => {
-    // 如果拆分点落在 assistant(tool_use) 之后、tool_result 之前，
-    // 应向前移动到 assistant 之前，避免配对被拆散
-    const messages: ChatMessage[] = [
-      userMsg('turn 1'),
-      assistantMsg('reply 1'),
-      // 拆分点本来会落在这里（保留 turn 2 起）
-      assistantToolUseMsg('tu_1', 'read_file'), // 这条如果在压缩区末尾会不安全
-      toolResultMsg('tu_1', 'file content'),
-      userMsg('turn 2'),
-      assistantMsg('reply 2'),
-    ];
-
-    const { toKeep } = splitForCompaction(messages, 1);
-
-    // toKeep 应该包含 turn 2 及其之前（保护 tool_use/tool_result 配对）
-    // turn 2 之前的 tool_result 不算用户轮次，所以保留区起点还是 turn 2
-    expect((toKeep[0] as any).content).toBe('turn 2');
-    // tool_use 之前没有裸露的配对问题（tool_result 已在 turn 2 之前）
-    // 这里主要验证 toKeep 不会从 tool_result 中间开始
-    expect(toKeep.every((m) =>
-      m.role !== 'user' ||
-      typeof m.content === 'string' ||
-      (m.content as any[])[0]?.type !== 'tool_use'
-    )).toBe(true);
-  });
-
-  it('handles messages with no user turns', () => {
-    const messages: ChatMessage[] = [
-      assistantMsg('autonomous reply 1'),
-      assistantMsg('autonomous reply 2'),
-    ];
-
-    const { toCompress, toKeep } = splitForCompaction(messages, 2);
-
-    // 没有用户消息，全部保留
-    expect(toCompress).toHaveLength(0);
-    expect(toKeep).toHaveLength(2);
-  });
-});
 
 // ── compactMessages ───────────────────────────────────────
 
@@ -203,7 +67,7 @@ describe('compactMessages', () => {
 
   it('returns compacted messages with summary + kept messages', async () => {
     const messages: ChatMessage[] = [
-      userMsg('turn 1'), assistantMsg('reply 1'),
+      userMsg('turn 1 '.repeat(100)), assistantMsg('reply 1 '.repeat(100)),
       userMsg('turn 2'), assistantMsg('reply 2'),
       userMsg('turn 3'), assistantMsg('reply 3'),
     ];
@@ -215,6 +79,7 @@ describe('compactMessages', () => {
       llmClient: llmClient as any,
       model: 'claude-test',
       trigger: 'preemptive',
+      budget: testBudget(),
     });
 
     // 结果消息：[摘要消息, turn 2 及之后的消息（共 4 条）]
@@ -239,6 +104,7 @@ describe('compactMessages', () => {
       llmClient: llmClient as any,
       model: 'claude-test',
       trigger: 'overflow',
+      budget: testBudget(),
     });
 
     expect(result.stats.tokensBefore).toBeGreaterThan(0);
@@ -249,8 +115,8 @@ describe('compactMessages', () => {
 
   it('records droppedMessages count correctly', async () => {
     const messages: ChatMessage[] = [
-      userMsg('turn 1'), assistantMsg('reply 1'),  // 压缩区（2 条）
-      userMsg('turn 2'), assistantMsg('reply 2'),  // 保留区（2 条）
+      userMsg('turn 1 '.repeat(100)), assistantMsg('reply 1 '.repeat(100)),
+      userMsg('turn 2'), assistantMsg('reply 2'),
     ];
 
     const llmClient = makeMockLLMClient('Short summary.');
@@ -260,14 +126,15 @@ describe('compactMessages', () => {
       llmClient: llmClient as any,
       model: 'claude-test',
       trigger: 'preemptive',
+      budget: testBudget(),
     });
 
     expect(result.stats.droppedMessages).toBe(2); // turn 1 + reply 1
   });
 
-  it('passes the session ID and output-token limit to summary generation', async () => {
+  it('passes the session ID and the computed explicit summary output bound', async () => {
     const messages: ChatMessage[] = [
-      userMsg('turn 1'), assistantMsg('reply 1'),
+      userMsg('turn 1 '.repeat(100)), assistantMsg('reply 1 '.repeat(100)),
       userMsg('turn 2'), assistantMsg('reply 2'),
     ];
     let capturedLimit: number | undefined;
@@ -285,18 +152,18 @@ describe('compactMessages', () => {
       config: { ...BASE_CONFIG, keepRecentTurns: 1 },
       llmClient: llmClient as any,
       model: 'claude-test',
-      outputTokenLimit: 8192,
       sessionId: 'summary-session',
       trigger: 'preemptive',
+      budget: testBudget(),
     });
 
-    expect(capturedLimit).toBe(8192);
+    expect(capturedLimit).toBe(2048);
     expect(capturedSession).toBe('summary-session');
   });
 
   it('falls back to placeholder summary when LLM fails', async () => {
     const messages: ChatMessage[] = [
-      userMsg('turn 1'), assistantMsg('reply 1'),
+      userMsg('turn 1 '.repeat(100)), assistantMsg('reply 1 '.repeat(100)),
       userMsg('turn 2'), assistantMsg('reply 2'),
     ];
 
@@ -308,6 +175,7 @@ describe('compactMessages', () => {
       llmClient: llmClient as any,
       model: 'claude-test',
       trigger: 'overflow',
+      budget: testBudget(),
     });
 
     expect(result.messages[0]).toBeDefined();
@@ -332,13 +200,14 @@ describe('compactMessages', () => {
         llmClient: llmClient as any,
         model: 'claude-test',
         trigger: 'preemptive',
+        budget: { ...testBudget(), protectedMessageIndexes: [0, 1] },
       }),
     ).rejects.toThrow('Cannot compact');
   });
 
   it('record has correct type and trigger', async () => {
     const messages: ChatMessage[] = [
-      userMsg('turn 1'), assistantMsg('reply 1'),
+      userMsg('turn 1 '.repeat(100)), assistantMsg('reply 1 '.repeat(100)),
       userMsg('turn 2'), assistantMsg('reply 2'),
     ];
 
@@ -349,6 +218,7 @@ describe('compactMessages', () => {
       llmClient: llmClient as any,
       model: 'claude-test',
       trigger: 'manual',
+      budget: testBudget(),
     });
 
     expect(result.record.type).toBe('compaction');
@@ -394,6 +264,7 @@ describe('compactMessages', () => {
       llmClient: llmClient as any,
       model: 'claude-test',
       trigger: 'preemptive',
+      budget: testBudget(),
     });
 
     // ceil(200/28) * ceil(200/28) = 8 * 8 = 64
@@ -417,11 +288,11 @@ describe('compactMessages', () => {
     };
 
     const messages: ChatMessage[] = [
-      userMsg('turn 1'),
+      userMsg('turn 1 '.repeat(100)),
       {
         role: 'assistant',
         content: [
-          { type: 'text', text: 'hello' },
+          { type: 'text', text: `hello ${'context '.repeat(100)}` },
           // Unknown block type — must be silently skipped, no throw.
           { type: 'mystery' } as any,
           // tool_result with falsy content — falsy guard skips it (no throw).
@@ -438,9 +309,341 @@ describe('compactMessages', () => {
       llmClient: llmClient as any,
       model: 'claude-test',
       trigger: 'preemptive',
+      budget: testBudget(),
     });
 
     expect(capturedPrompt).toContain('hello');
     expect(capturedPrompt).not.toContain('mystery');
+  });
+});
+
+describe('budget-aware compactMessages', () => {
+  function budget(overrides: Partial<CompactionBudgetContext> = {}): CompactionBudgetContext {
+    return {
+      mainBudgetTokens: 10_000,
+      summaryInputBudgetTokens: 5_000,
+      summaryOutputTokenLimit: 2048,
+      invocations: new SummaryInvocationCounter(),
+      ...overrides,
+    };
+  }
+
+  function clientFrom(handler: (request: { outputTokenLimit?: number; messages: ChatMessage[]; model: string }) =>
+    AsyncGenerator<unknown>) {
+    return {
+      chatStream: vi.fn(handler),
+      chat: vi.fn(async () => { throw new Error('Not used'); }),
+    } as any;
+  }
+
+  it('sends one explicit output bound and verifies against the actual composed main prompt', async () => {
+    const messages = [
+      userMsg('old question '.repeat(30)),
+      assistantMsg('old answer '.repeat(30)),
+      userMsg('recent question'),
+      assistantMsg('recent answer'),
+    ];
+    const requests: Array<{ outputTokenLimit?: number; messages: ChatMessage[]; model: string }> = [];
+    const llmClient = clientFrom(async function* (request) {
+      requests.push(request);
+      yield { type: 'text_delta', text: 'Short verified summary.' };
+      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    });
+    const shared = budget({ systemPrompt: 'System instructions', tools: [], currentPrompt: 'Pending input' });
+
+    const result = await compactMessages({
+      messages,
+      config: { ...BASE_CONFIG, keepRecentTurns: 1 },
+      llmClient,
+      model: 'target-model',
+      trigger: 'preemptive',
+      budget: shared,
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.outputTokenLimit).toBe(2048);
+    expect(result.messages[0]?.content).toContain('Short verified summary.');
+    expect(result.messages.slice(1)).toEqual(messages.slice(2));
+    expect(result.stats.droppedMessages).toBe(2);
+    expect(result.stats.tokensAfter).toBeLessThanOrEqual(10_000);
+    expect(result.stats.tokensBefore).toBeGreaterThan(result.stats.tokensAfter);
+    expect(shared.invocations.used).toBe(1);
+  });
+
+  it('keeps the legacy placeholder for request failures, counting the spent call', async () => {
+    const messages = [
+      userMsg('old question '.repeat(200)),
+      assistantMsg('old answer '.repeat(200)),
+      userMsg('recent question'),
+      assistantMsg('recent answer'),
+    ];
+    const llmClient = clientFrom(async function* () {
+      throw new Error('Provider request failed');
+    });
+    const shared = budget();
+
+    const result = await compactMessages({
+      messages,
+      config: { ...BASE_CONFIG, keepRecentTurns: 1 },
+      llmClient,
+      model: 'target-model',
+      trigger: 'overflow',
+      budget: shared,
+    });
+
+    expect(String(result.messages[0]?.content)).toContain('[Conversation summary unavailable.');
+    expect(result.record.summary).toContain('[Conversation summary unavailable.');
+    expect(shared.invocations.used).toBe(1);
+  });
+
+  it('propagates pre-call planning failures without calling the model or using fallback', async () => {
+    const messages = [userMsg('protected current'), assistantMsg('protected answer')];
+    const llmClient = clientFrom(async function* () {
+      yield { type: 'text_delta', text: 'must not run' };
+    });
+    const shared = budget({ protectedMessageIndexes: [0, 1], mainBudgetTokens: 1 });
+
+    await expect(compactMessages({
+      messages,
+      config: { ...BASE_CONFIG, keepRecentTurns: 1 },
+      llmClient,
+      model: 'target-model',
+      trigger: 'preemptive',
+      budget: shared,
+    })).rejects.toBeInstanceOf(CompactionPlanError);
+    expect(llmClient.chatStream).not.toHaveBeenCalled();
+    expect(shared.invocations.used).toBe(0);
+  });
+
+  it('propagates shared allowance exhaustion instead of hiding it in the placeholder', async () => {
+    const messages = [
+      userMsg('old history '.repeat(200)),
+      assistantMsg('old answer '.repeat(200)),
+    ];
+    let calls = 0;
+    const llmClient = clientFrom(async function* () {
+      calls++;
+      throw new ContextOverflowError('summary input overflow');
+    });
+    const shared = budget({ invocations: new SummaryInvocationCounter(1) });
+
+    let caught: unknown;
+    try {
+      await compactMessages({
+        messages,
+        config: { ...BASE_CONFIG, keepRecentTurns: 0 },
+        llmClient,
+        model: 'target-model',
+        trigger: 'overflow',
+        budget: shared,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(SummaryWorkError);
+    expect((caught as SummaryWorkError).code).toBe('invocation-limit');
+    expect(calls).toBe(1);
+    expect(shared.invocations.used).toBe(1);
+  });
+
+  it('fails a repeatedly verbose candidate once no tighter positive rewrite bound remains', async () => {
+    const messages = [userMsg('old question '.repeat(20)), assistantMsg('old answer '.repeat(20))];
+    const limits: Array<number | undefined> = [];
+    const llmClient = clientFrom(async function* (request) {
+      limits.push(request.outputTokenLimit);
+      yield { type: 'text_delta', text: 'V'.repeat(4000) };
+      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    });
+    const shared = budget({ mainBudgetTokens: 200, invocations: new SummaryInvocationCounter(24) });
+
+    let caught: unknown;
+    try {
+      await compactMessages({
+        messages,
+        config: { ...BASE_CONFIG, keepRecentTurns: 0 },
+        llmClient,
+        model: 'target-model',
+        trigger: 'preemptive',
+        budget: shared,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(CompactionVerificationError);
+    expect((caught as CompactionVerificationError).failures).toContain('exceeds-main-budget');
+    expect(limits).toHaveLength(2);
+    expect(limits[0]).toBeGreaterThan(1);
+    expect(limits[1]).toBe(1);
+    expect(shared.invocations.used).toBe(2);
+  });
+
+  it('rewrites a rejected final summary with a tighter bound and only the prior summary as input', async () => {
+    const messages = [userMsg('old question '.repeat(20)), assistantMsg('old answer '.repeat(20))];
+    const requests: Array<{ outputTokenLimit?: number; messages: ChatMessage[] }> = [];
+    const llmClient = clientFrom(async function* (request) {
+      requests.push(request);
+      yield {
+        type: 'text_delta',
+        text: requests.length === 1 ? 'V'.repeat(1600) : 'Tight final summary.',
+      };
+      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    });
+    const shared = budget({
+      mainBudgetTokens: 200,
+      summaryOutputTokenLimit: 512,
+      invocations: new SummaryInvocationCounter(24),
+    });
+
+    const result = await compactMessages({
+      messages,
+      config: { ...BASE_CONFIG, keepRecentTurns: 0, customInstructions: 'Keep identifiers exact.' },
+      llmClient,
+      model: 'target-model',
+      trigger: 'preemptive',
+      budget: shared,
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.outputTokenLimit).toBeGreaterThan(1);
+    expect(requests[1]?.outputTokenLimit).toBe(1);
+    const rewritePrompt = requests[1]?.messages[0]?.content;
+    expect(typeof rewritePrompt).toBe('string');
+    expect(String(rewritePrompt)).toContain('[Prior Summary]: VVVVV');
+    expect(String(rewritePrompt)).toContain('Rewrite the prior summary into a shorter, tighter final summary.');
+    expect(String(rewritePrompt)).toContain('Keep identifiers exact.');
+    expect(String(rewritePrompt)).not.toContain('old question');
+    expect(result.record.summary).toBe('Tight final summary.');
+    expect(result.messages).toHaveLength(1);
+    expect(result.stats.droppedMessages).toBe(2);
+    expect(result.stats.tokensAfter).toBeLessThanOrEqual(200);
+    expect(shared.invocations.used).toBe(2);
+  });
+
+  it('folds the rejected tail before rewriting, then tightens only the folded summary', async () => {
+    const messages = [
+      userMsg('old question '.repeat(20)),
+      assistantMsg('old answer '.repeat(20)),
+      userMsg('recent question'),
+      assistantMsg('recent answer'),
+    ];
+    const requests: Array<{ outputTokenLimit?: number; messages: ChatMessage[] }> = [];
+    const llmClient = clientFrom(async function* (request) {
+      requests.push(request);
+      yield {
+        type: 'text_delta',
+        text: requests.length === 1
+          ? `V`.repeat(1600)
+          : requests.length === 2 ? `W`.repeat(1600) : 'Condensed final summary.',
+      };
+      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    });
+    const shared = budget({
+      mainBudgetTokens: 200,
+      summaryOutputTokenLimit: 512,
+      invocations: new SummaryInvocationCounter(24),
+    });
+
+    const result = await compactMessages({
+      messages,
+      config: { ...BASE_CONFIG, keepRecentTurns: 1 },
+      llmClient,
+      model: 'target-model',
+      trigger: 'preemptive',
+      budget: shared,
+    });
+
+    expect(requests).toHaveLength(3);
+    const foldPrompt = String(requests[1]?.messages[0]?.content);
+    expect(foldPrompt).toContain('[Prior Summary]: VVVVV');
+    expect(foldPrompt).toContain('recent question');
+    const rewritePrompt = String(requests[2]?.messages[0]?.content);
+    expect(rewritePrompt).toContain('[Prior Summary]: WWWWW');
+    expect(rewritePrompt).not.toContain('recent question');
+    expect(requests[2]?.outputTokenLimit).toBe(1);
+    expect(requests[2]?.outputTokenLimit).toBeLessThan(requests[1]?.outputTokenLimit ?? 0);
+    expect(result.record.summary).toBe('Condensed final summary.');
+    expect(result.messages).toHaveLength(1);
+    expect(result.stats.droppedMessages).toBe(4);
+    expect(shared.invocations.used).toBe(3);
+  });
+
+  it('counts rejected rewrites against the shared allowance and stops before another call', async () => {
+    const messages = [userMsg('old question '.repeat(20)), assistantMsg('old answer '.repeat(20))];
+    let calls = 0;
+    const limits: Array<number | undefined> = [];
+    const llmClient = clientFrom(async function* (request) {
+      calls++;
+      limits.push(request.outputTokenLimit);
+      // Only slightly over budget: a tighter positive bound still exists.
+      yield { type: 'text_delta', text: 'V'.repeat(600) };
+      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    });
+    const shared = budget({ mainBudgetTokens: 200, invocations: new SummaryInvocationCounter(2) });
+
+    const caught = await compactMessages({
+      messages,
+      config: { ...BASE_CONFIG, keepRecentTurns: 0 },
+      llmClient,
+      model: 'target-model',
+      trigger: 'preemptive',
+      budget: shared,
+    }).catch((error: unknown) => error);
+
+    expect(caught).toBeInstanceOf(SummaryWorkError);
+    expect((caught as SummaryWorkError).code).toBe('invocation-limit');
+    expect(calls).toBe(2);
+    expect(limits[1]).toBeGreaterThan(1);
+    expect(limits[1]).toBeLessThan(limits[0] ?? 0);
+    expect(shared.invocations.used).toBe(2);
+    expect(shared.invocations.remaining).toBe(0);
+  });
+
+  it('folds a rejected verbose summary together with the next tail turn, then verifies the shorter result', async () => {
+    const messages = [
+      userMsg('a'.repeat(200)),
+      assistantMsg('b'.repeat(200)),
+      userMsg('c'.repeat(200)),
+      assistantMsg('d'.repeat(200)),
+      userMsg('e'.repeat(100)),
+      assistantMsg('f'.repeat(100)),
+    ];
+    const emptyWrapper: ChatMessage = { role: 'user', content: wrapCompactionSummary('') };
+    const keepTwoBase = estimatePromptTokens({ messages: [emptyWrapper, ...messages.slice(2)] });
+    const mainBudgetTokens = keepTwoBase + 180;
+    const requests: Array<{ outputTokenLimit?: number; messages: ChatMessage[] }> = [];
+    const llmClient = clientFrom(async function* (request) {
+      requests.push(request);
+      yield {
+        type: 'text_delta',
+        text: requests.length === 1 ? `V`.repeat(1600) : 'Tight final summary.',
+      };
+      yield { type: 'message_end', stopReason: 'end_turn', usage: { inputTokens: 1, outputTokens: 1 } };
+    });
+    const shared = budget({ mainBudgetTokens, summaryInputBudgetTokens: 5000 });
+
+    const result = await compactMessages({
+      messages,
+      config: { ...BASE_CONFIG, keepRecentTurns: 2 },
+      llmClient,
+      model: 'target-model',
+      trigger: 'preemptive',
+      budget: shared,
+    });
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.outputTokenLimit).toBe(180);
+    const secondPrompt = requests[1]?.messages[0]?.content;
+    expect(typeof secondPrompt).toBe('string');
+    expect(String(secondPrompt)).toContain('[Prior Summary]: VVVVV');
+    // The fold adds the next retained complete turn, not the original prefix.
+    expect(String(secondPrompt)).toContain('c'.repeat(200));
+    expect(String(secondPrompt)).toContain('d'.repeat(200));
+    expect(String(secondPrompt)).not.toContain('a'.repeat(200));
+    expect(String(secondPrompt)).not.toContain('e'.repeat(100));
+    expect(result.record.summary).toBe('Tight final summary.');
+    expect(result.messages).toHaveLength(3);
+    expect(result.messages.slice(1)).toEqual(messages.slice(4));
+    expect(result.stats.droppedMessages).toBe(4);
+    expect(shared.invocations.used).toBe(2);
   });
 });

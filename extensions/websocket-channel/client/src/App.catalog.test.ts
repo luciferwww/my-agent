@@ -75,7 +75,7 @@ async function selectSession(title: string) {
   await nextTick();
 }
 
-async function prepareApprovalSession(models = [{ modelId: 'model', capabilities: {
+async function prepareApprovalSession(models: Array<Record<string, unknown>> = [{ modelId: 'model', capabilities: {
   reasoning: { thinking: ['on', 'off'], efforts: ['low', 'high'] },
 } }]) {
   vi.setSystemTime(60_000);
@@ -126,7 +126,7 @@ async function selectModel(modelId: string) {
 }
 
 async function selectReasoning(thinking: string, effort: string) {
-  for (const [prefix, value] of [['Reasoning effort:', effort], ['Thinking:', thinking]]) {
+  for (const [prefix, value] of [['Reasoning and context:', effort], ['Thinking:', thinking]]) {
     const trigger = [...host.querySelectorAll<HTMLButtonElement>('.reasoning-picker-trigger')]
       .find(candidate => candidate.getAttribute('aria-label')?.startsWith(prefix));
     if (!trigger) throw new Error(`Missing ${prefix} picker.`);
@@ -140,7 +140,10 @@ async function selectReasoning(thinking: string, effort: string) {
 function expectSelection(modelId: string, thinking: string, effort: string) {
   expect(host.querySelector('.composer .model-picker-trigger')?.textContent).toContain(modelId);
   expect(host.querySelector(`.composer [aria-label="Thinking: ${thinking}"]`)).not.toBeNull();
-  expect(host.querySelector(`.composer [aria-label="Reasoning effort: ${effort}"]`)).not.toBeNull();
+  if (effort !== 'Default') {
+    expect(host.querySelector('.composer [aria-label^="Reasoning and context:"]')
+      ?.getAttribute('aria-label')).toContain(effort);
+  }
 }
 
 async function startNewSession() {
@@ -361,12 +364,12 @@ describe('approval composer mode', () => {
     await nextTick();
     expect(host.querySelector('.composer textarea')).not.toBeNull();
     expect(host.querySelector<HTMLButtonElement>('.composer .model-picker-trigger')?.disabled).toBe(false);
-    host.querySelector<HTMLButtonElement>('[aria-label="Reasoning effort: Default"]')!.click();
+    host.querySelector<HTMLButtonElement>('[aria-label^="Reasoning and context:"]')!.click();
     await nextTick();
-    expect(document.querySelector('[aria-label="Reasoning effort options"]')).not.toBeNull();
+    expect(document.querySelector('[aria-label="Effort and context size options"]')).not.toBeNull();
     approval('a');
     await nextTick();
-    expect(document.querySelector('[aria-label="Reasoning effort options"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Effort and context size options"]')).toBeNull();
     expect([...host.querySelectorAll<HTMLButtonElement>('.session-select-button')]
       .every(trigger => !trigger.disabled)).toBe(true);
     await selectSession('Other Session');
@@ -485,6 +488,116 @@ describe('session-scoped composer preferences', () => {
         reasoning: { thinking: 'on', effort: 'high' },
       },
     });
+  });
+
+  it('defaults per model and sends the exact selected input token limit', async () => {
+    await prepareApprovalSession([
+      { modelId: 'alpha', inputTokenBudget: 1_000_000, capabilities: { reasoning: { thinking: [], efforts: ['low', 'high'] } } },
+      { modelId: 'beta', inputTokenBudget: 300 * 1024, capabilities: { reasoning: { thinking: [], efforts: ['low'] } } },
+    ]);
+    expect(host.querySelector('[aria-label^="Reasoning and context:"]')?.getAttribute('aria-label'))
+      .toContain('512K');
+    await selectModel('beta');
+    expect(host.querySelector('[aria-label^="Reasoning and context:"]')?.getAttribute('aria-label'))
+      .toContain('300K');
+    expect(host.querySelector<HTMLButtonElement>('[aria-label^="Reasoning and context:"]')?.getAttribute('aria-label'))
+      .not.toContain('256K');
+    await selectModel('alpha');
+    host.querySelector<HTMLButtonElement>('[aria-label^="Reasoning and context:"]')!.click();
+    await nextTick();
+    const option = [...document.querySelectorAll<HTMLButtonElement>('.composer-picker-panel .segment')]
+      .find(button => button.textContent?.trim() === '128K');
+    if (!option) throw new Error('Missing 128K preset.');
+    option.click();
+    await nextTick();
+    expect(document.querySelector('.composer-picker-panel')).not.toBeNull();
+    expect(host.querySelector('[aria-label^="Reasoning and context:"]')?.getAttribute('aria-label'))
+      .toContain('128K');
+    const textarea = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    textarea.value = 'Exact budget';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    button('.composer button', 'Send').click();
+    await nextTick();
+    expect(socket.send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'run_turn', sessionId: 'root',
+      options: expect.objectContaining({ inputTokenLimit: 131072 }),
+    }));
+  });
+
+  it('shows built-in model names with one compact K-or-M subtitle and no capability labels', async () => {
+    await prepareApprovalSession([{
+      modelId: 'llm-relay:deepseek-v4.1',
+      displayName: 'llm-relay / DeepSeek V4.1 Flash 1017',
+      inputTokenBudget: 980_000,
+      capabilities: {
+        toolUse: true,
+        mediaKinds: ['image'],
+        reasoning: { thinking: ['on', 'off'], efforts: ['low', 'high'] },
+      },
+    }]);
+    const trigger = host.querySelector('.composer-model-picker .model-picker-trigger');
+    expect(trigger?.textContent?.trim()).toBe('DeepSeek V4.1 Flash 1017');
+    expect(host.querySelector('[aria-label^="Reasoning and context:"]')?.textContent).toContain('512K');
+    await togglePicker();
+    const option = document.querySelector<HTMLButtonElement>('[aria-label="Select model"] [role="option"]');
+    expect(option?.querySelector('.model-picker-option-name')?.textContent).toBe('DeepSeek V4.1 Flash 1017');
+    const subtitles = option ? [...option.querySelectorAll('.model-picker-option-copy > span')].slice(1) : [];
+    expect(subtitles.map(subtitle => subtitle.textContent?.trim())).toEqual(['957K']);
+    expect(option?.textContent).not.toContain('llm-relay');
+    expect(option?.textContent).not.toContain('input budget');
+    expect(option?.textContent).not.toContain('Effort');
+  });
+
+  it('shows a known model-default budget as a compact number while still omitting the request cap', async () => {
+    await prepareApprovalSession([{
+      modelId: 'alpha',
+      inputTokenBudget: 980_000,
+      capabilities: { reasoning: { thinking: [], efforts: ['low', 'high'] } },
+    }]);
+    host.querySelector<HTMLButtonElement>('[aria-label^="Reasoning and context:"]')!.click();
+    await nextTick();
+    const labels = [...document.querySelectorAll<HTMLButtonElement>('.effort-picker-panel .segment')]
+      .map(button => button.textContent?.trim());
+    expect(labels).toEqual(['Default', 'Low', 'High', '128K', '256K', '512K', '957K']);
+    const modelDefault = [...document.querySelectorAll<HTMLButtonElement>('.effort-picker-panel .segment')]
+      .find(button => button.textContent?.trim() === '957K');
+    if (!modelDefault) throw new Error('Missing numeric model-default option.');
+    modelDefault.click();
+    await nextTick();
+    expect(host.querySelector('[aria-label^="Reasoning and context:"]')?.getAttribute('aria-label'))
+      .toBe('Reasoning and context: 957K');
+    const textarea = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    textarea.value = 'Uncapped known budget';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    button('.composer button', 'Send').click();
+    await nextTick();
+    const sent = lastRequest('run_turn') as { options?: Record<string, unknown> };
+    expect(sent.options).not.toHaveProperty('inputTokenLimit');
+  });
+
+  it('defaults a model switch to the full small budget or the 512K cap', async () => {
+    await prepareApprovalSession([
+      { modelId: 'alpha', inputTokenBudget: 1_000_000 },
+      { modelId: 'beta', inputTokenBudget: 300 * 1024 },
+    ]);
+    const contextLabel = () => host.querySelector('[aria-label^="Reasoning and context:"]')?.getAttribute('aria-label');
+    expect(contextLabel()).toContain('512K');
+    await selectModel('beta');
+    expect(contextLabel()).toBe('Reasoning and context: 300K');
+    await selectModel('alpha');
+    expect(contextLabel()).toBe('Reasoning and context: 512K');
+    await selectModel('beta');
+    expect(contextLabel()).toBe('Reasoning and context: 300K');
+    const textarea = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    textarea.value = 'Use the full small-model budget';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    button('.composer button', 'Send').click();
+    await nextTick();
+    const sent = lastRequest('run_turn') as { options?: Record<string, unknown> };
+    expect(sent.options).not.toHaveProperty('inputTokenLimit');
   });
 
   it('waits for draft permission validation before changing mode or sending', async () => {

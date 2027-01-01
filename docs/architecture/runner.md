@@ -182,12 +182,14 @@ Tool definitions change. It is local to the attempt and Turn-bound Model; retry,
 Compaction, and a new Turn start without it. Persisted invocation usage alone is
 not reused because it lacks the corresponding request snapshot. Missing/zero
 input usage falls back to heuristic estimation. Complete Thinking not covered by
-a valid anchor makes the estimate unavailable, including in continuations.
-Without a caller budget, Runner logs that condition and defers acceptance to
-the Provider. With an active caller budget, Runner fails explicitly before the
-model call with an unsizable-reasoning-replay error because the Provider does
-not receive the caller's number. These remain budget predictions, not exact
-tokenizer counts.
+a valid anchor is charged locally: visible text at `chars/4` plus serialized
+Provider replay at `chars/3`, then the overall safety margin. Core measures
+serialization length without interpreting the opaque payload; this is a
+predictive heuristic, not an exact tokenizer count. Replay follows the ordinary
+fits, pruning and Compaction routes with or without a caller budget. There is
+no unavailable state, warning-and-defer bypass, or replay-specific rejection.
+The Provider still enforces the real context window and its normalized overflow
+uses the existing recovery path.
 
 A `ContextOverflowError` can come from predictive budgeting (`preemptive`) or a
 Provider-neutral invocation Port that canonicalizes a Provider context overflow.

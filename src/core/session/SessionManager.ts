@@ -13,6 +13,7 @@ import {
   resolveLinearPath,
   appendToTranscript,
   findLastCompaction,
+  resolveCompactedMessages,
   replaceTranscript,
   assertSessionImageFileBlock,
   assertPresentationBody,
@@ -34,6 +35,7 @@ import type {
   MessageRecord,
   SessionRecord,
   CompactionRecord,
+  CompactionBoundary,
   ContentBlock,
   SessionHistoryPage,
   SessionHistoryQuery,
@@ -71,7 +73,7 @@ import { ATTACHMENT_RAW_MAX_BYTES, SUPPORTED_IMAGE_MIME } from '../media/constan
 
 const SESSIONS_DIR = 'sessions';
 const STORE_FILE = 'sessions.json';
-const TRANSCRIPT_VERSION = 3;
+const TRANSCRIPT_VERSION = 4;
 const DEFAULT_HISTORY_LIMIT = 50;
 const MAX_HISTORY_LIMIT = 100;
 const SUBAGENT_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -1366,44 +1368,76 @@ export class SessionManager {
 
   /**
    * Appends a Compaction marker without moving the active message leaf.
-   * parentId records the leaf at Compaction time, while firstKeptEntryId marks
-   * the retained-history boundary used by loadHistory().
+   * The captured leaf is the marker parent. A retained boundary must name a
+   * message on that branch; `none` explicitly retains no message through it.
    */
   async appendCompactionRecord(
     sessionId: string,
-    record: Omit<CompactionRecord, 'parentId' | 'firstKeptEntryId'>,
-    firstKeptEntryId: string,
+    record: Omit<CompactionRecord, 'parentId' | 'boundary'>,
+    boundary: CompactionBoundary,
   ): Promise<void> {
     await this.withTranscriptWrite(sessionId, async () => {
       const state = this.ensureTranscriptLoaded(sessionId);
-      const filePath = this.resolveTranscriptPath(sessionId);
-
+      if (!state.leafId || state.byId.get(state.leafId)?.type !== 'message') {
+        throw new SessionError(
+          'SESSION_DATA_INVALID',
+          'A Compaction boundary requires an active message leaf.',
+        );
+      }
+      let normalizedBoundary: CompactionBoundary;
+      if (boundary.kind === 'none') {
+        normalizedBoundary = { kind: 'none' };
+      } else if (boundary.kind === 'messages') {
+        const activeIds = new Set(this.getMessages(sessionId).map(message => message.id));
+        if (!activeIds.has(boundary.firstKeptEntryId)) {
+          throw new SessionError(
+            'SESSION_DATA_INVALID',
+            'A retained Compaction boundary must name a message on the active branch.',
+          );
+        }
+        normalizedBoundary = {
+          kind: 'messages',
+          firstKeptEntryId: boundary.firstKeptEntryId,
+        };
+      } else {
+        throw new SessionError('SESSION_DATA_INVALID', 'Unknown Compaction boundary.');
+      }
       const fullRecord: CompactionRecord = {
         ...record,
         parentId: state.leafId,
-        firstKeptEntryId,
+        boundary: normalizedBoundary,
       };
-
-      await appendToTranscript(filePath, fullRecord);
-
-      state.byId.set(fullRecord.id, fullRecord);
+      await this.appendVersionedRecord(
+        this.resolveTranscriptPath(sessionId),
+        state,
+        fullRecord,
+        4,
+      );
 
       // Compaction statistics remain authoritative in the Transcript record.
       await this.touchSession(sessionId);
     });
   }
 
-  /** Returns the latest Compaction summary, or null when none exists. */
+  /** Returns the latest applicable Compaction summary, or null when none exists. */
   getLastCompactionSummary(key: string): string | null {
     const state = this.ensureTranscriptLoaded(key);
     const record = findLastCompaction(state);
     return record?.summary ?? null;
   }
 
-  /** Returns the latest Compaction record used to rebuild model history. */
+  /** Returns the latest Compaction marker applicable to the active branch. */
   getLastCompactionRecord(key: string): CompactionRecord | null {
     const state = this.ensureTranscriptLoaded(key);
     return findLastCompaction(state);
+  }
+
+  /** Active-branch messages surviving the latest applicable Compaction marker. */
+  getCompactedMessages(key: string): {
+    record: CompactionRecord;
+    messages: MessageRecord[];
+  } | null {
+    return resolveCompactedMessages(this.ensureTranscriptLoaded(key));
   }
 
   // Internal helpers.
@@ -1521,7 +1555,7 @@ export class SessionManager {
     filePath: string,
     state: TranscriptState,
     record: TranscriptEntry,
-    requiredVersion: 1 | 2 | 3,
+    requiredVersion: 1 | 2 | 3 | 4,
   ): Promise<void> {
     if ((state.version ?? 1) < requiredVersion) {
       const entries = [...state.byId.values()];

@@ -16,6 +16,7 @@ import { prepareModelImage } from '../media/model-image.js';
 import type { ResolvedModel } from '../model-resolution/index.js';
 import type { SessionManager } from '../session/SessionManager.js';
 import type {
+  CompactionBoundary,
   ContentBlock,
   ImageFileReference,
   MessageRecord,
@@ -55,7 +56,11 @@ import {
   checkContextBudget,
   type PromptUsageAnchor,
 } from './context/context-budget.js';
-import { resolveInputTokenBudget } from './context/input-budget.js';
+import {
+  resolveInputTokenBudget,
+  resolveSummaryInputTokenBudget,
+  resolveSummaryOutputTokenLimit,
+} from './context/input-budget.js';
 import {
   assertModelImageBudget,
   modelImageEncodedBytes,
@@ -66,7 +71,8 @@ import {
 import { estimatePromptTokens } from './context/token-estimation.js';
 import { filterIncompatibleThinking } from './context/filter-incompatible-thinking.js';
 import { ContextOverflowError } from './errors.js';
-import { compactMessages } from './context/compaction.js';
+import { compactMessages, type CompactionBudgetContext } from './context/compaction.js';
+import { SummaryInvocationCounter } from './context/summary-work.js';
 import { Logger } from '../../platform/logger/index.js';
 import {
   DefaultAsyncToolExecutionFramework,
@@ -109,6 +115,14 @@ interface InternalRunResult extends Omit<RunResult, 'content'> {
  */
 const MAX_COMPACTION_RETRIES = 3;
 const DEFAULT_YIELD_AFTER_MS = 300_000;
+
+/** Provenance for target-prepared history, used to keep pending/Host inputs out of summaries. */
+interface LoadedMessageOrigin {
+  readonly kind: 'summary' | 'host' | 'record' | 'tool-pair';
+  readonly recordId?: string;
+  readonly turnId?: string;
+  readonly role?: string;
+}
 
 /**
  * Continuation threshold, checked only before another Model call at a settled
@@ -460,6 +474,18 @@ export class AgentRunner {
     const inputBudgetTokens = params.inputTokenLimit === undefined
       ? modelInputBudgetTokens
       : Math.min(modelInputBudgetTokens, params.inputTokenLimit);
+    // B_summary and the invocation counter are Root-Turn scoped. Lowering the
+    // caller's main cap must not shrink how much history the model can read.
+    const summaryOutputTokenLimit = resolveSummaryOutputTokenLimit(
+      params.resolvedModel.facts,
+      params.resolvedModel.invocationDefaults.outputTokenLimit,
+    );
+    const summaryInputBudgetTokens = resolveSummaryInputTokenBudget(
+      params.resolvedModel.facts,
+      compaction.reserveTokens,
+      params.resolvedModel.invocationDefaults.outputTokenLimit,
+    );
+    const summaryInvocations = new SummaryInvocationCounter();
 
     // Explicit event context prevents nested or concurrent runs from mixing tags.
     const turnCtx: TurnContext = {
@@ -520,7 +546,12 @@ export class AgentRunner {
           });
           // Persist an LLM summary, then retry against the reloaded compacted history.
           try {
-            await this.compactHistory(turnCtx, params, compaction, err.trigger, pendingSteering);
+            await this.compactHistory(turnCtx, params, compaction, err.trigger, pendingSteering, {
+              mainBudgetTokens: inputBudgetTokens,
+              summaryInputBudgetTokens,
+              summaryOutputTokenLimit,
+              invocations: summaryInvocations,
+            });
           } catch (compactErr) {
             // An abort during compaction returns cleanly under the section 4 contract.
             if (this.isAbortError(compactErr, params.signal)) {
@@ -530,7 +561,11 @@ export class AgentRunner {
               this.emit(turnCtx, { type: 'run_end', result: finalResult });
               return finalResult;
             }
-            throw compactErr;
+            // Throwing from inside this catch bypasses the normal outer error
+            // path, so a propagated Compaction failure must emit it here first.
+            const compactionError = compactErr instanceof Error ? compactErr : new Error(String(compactErr));
+            this.emit(turnCtx, { type: 'error', error: compactionError });
+            throw compactionError;
           }
           compacted = true;
           compactionAttempts++;
@@ -635,11 +670,6 @@ export class AgentRunner {
         config: compaction,
       });
       let budget = check();
-      if (params.inputTokenLimit !== undefined && budget.route === 'unavailable') {
-        throw new Error(
-          'Cannot enforce the requested input token limit because the model input contains unsizable reasoning replay.',
-        );
-      }
       if (!compaction.enabled) {
         if (budget.overflowTokens > 0) {
           throw new Error(params.inputTokenLimit === undefined
@@ -661,16 +691,6 @@ export class AgentRunner {
         estimatedTokens: budget.estimatedTokens,
         availableTokens: budget.availableTokens,
       });
-
-      if (budget.route === 'unavailable') {
-        logger.warn('context budget estimate unavailable for Provider replay state; deferring to Provider', {
-          sessionKey: params.sessionId,
-          turnId: params.turnId,
-          estimateSource: budget.estimateSource,
-          estimatedKnownTokens: budget.estimatedTokens,
-          availableTokens: budget.availableTokens,
-        });
-      }
 
       if (budget.route === 'compact' || budget.route === 'truncate_tool_results_only') {
         throw new ContextOverflowError(
@@ -1174,7 +1194,7 @@ export class AgentRunner {
    * Loads current history, creates a summary, persists a CompactionRecord,
    * and emits compaction_start and compaction_end.
    *
-   * The next loadHistory call truncates at firstKeptEntryId and injects the summary.
+   * The next loadHistory call applies the persisted retained boundary and injects the summary.
    *
    * @param trigger Compaction cause.
    */
@@ -1184,12 +1204,71 @@ export class AgentRunner {
     compaction: CompactionConfig,
     trigger: 'preemptive' | 'overflow' | 'manual',
     pendingSteering: ReadonlyMap<string, ChatMessage>,
+    sharedBudget: Pick<
+      CompactionBudgetContext,
+      'mainBudgetTokens' | 'summaryInputBudgetTokens' | 'summaryOutputTokenLimit' | 'invocations'
+    >,
   ): Promise<void> {
     this.sanitizeSessionTail(turnCtx, pendingSteering);
 
-    const messages = await this.loadHistory(params.sessionId, compaction, pendingSteering);
-    const estimatedTokens = estimatePromptTokens({ messages });
     const turnSignal = params.signal ?? new AbortController().signal;
+    // Provenance is collected before model compatibility filtering so pending
+    // inputs can still be protected by their persisted identity afterwards.
+    const origins: LoadedMessageOrigin[] = [];
+    const rawHistory = await this.loadHistory(
+      params.sessionId,
+      compaction,
+      pendingSteering,
+      undefined,
+      undefined,
+      turnSignal,
+      origins,
+    );
+    // Model compatibility is resolved here, before Compaction sees history.
+    // Compaction never inspects model identity or decides about Thinking replay.
+    const messages = filterIncompatibleThinking(rawHistory, params.resolvedModel);
+    const protectedMessages = new Set<ChatMessage>();
+    for (let index = 0; index < rawHistory.length; index++) {
+      const message = rawHistory[index]!;
+      const origin = origins[index];
+      if (!origin) continue;
+      if (origin.kind === 'host') {
+        // Delivery of persisted Host facts is not proven by a position alone.
+        protectedMessages.add(message);
+      } else if (
+        origin.kind === 'record'
+        && origin.role === 'user'
+        && (pendingSteering.has(origin.recordId ?? '') || origin.turnId === params.turnId)
+      ) {
+        // The initiating input and claimed steering are fixed, never summarized.
+        protectedMessages.add(message);
+      } else if (origin.kind === 'tool-pair' && origin.turnId === params.turnId) {
+        protectedMessages.add(message);
+      }
+    }
+    const protectedMessageIndexes = messages.flatMap((message, index) =>
+      protectedMessages.has(message) ? [index] : []);
+
+    // Preflight Compaction happens before the initiating input is persisted;
+    // include its prepared projection in fit checks without making it history.
+    let currentPrompt: string | ChatContentBlock[] | undefined;
+    if (params.message !== undefined) {
+      const persisted = this.sessionManager.getMessages(params.sessionId).some(record =>
+        record.turnId === params.turnId
+        && record.messageId === params.originMessageId
+        && record.message.role === 'user');
+      if (!persisted) {
+        currentPrompt = await this.projectRequiredImages(params.userPrompt ?? params.message, turnSignal);
+      }
+    }
+    const tools = [...params.toolProjection.visibleDefinitions(params.toolPolicy)]
+      .filter(tool => tool.name !== 'read_image' || supportsModelReadImage(params));
+    const estimatedTokens = estimatePromptTokens({
+      messages,
+      ...(params.systemPrompt === undefined ? {} : { systemPrompt: params.systemPrompt }),
+      tools,
+      ...(currentPrompt === undefined ? {} : { currentPrompt }),
+    });
 
     if (params.hookProjection.beforeCompaction.length > 0) {
       await runBeforeCompaction(params.hookProjection.beforeCompaction, {
@@ -1203,9 +1282,8 @@ export class AgentRunner {
       }
     }
 
-    this.emit(turnCtx, { type: 'compaction_start', trigger, estimatedTokens });
-
-    // Generate the LLM summary.
+    // Generate the LLM summary. Start is emitted only after pre-call planning
+    // succeeds; planning rejection therefore cannot look like started work.
     const compactResult = await compactMessages({
       sessionId: turnCtx.sessionId,
       messages,
@@ -1219,28 +1297,46 @@ export class AgentRunner {
       },
       llmClient: params.resolvedModel.invocationPort,
       model: params.resolvedModel.identity.modelId,
-      outputTokenLimit: params.resolvedModel.invocationDefaults.outputTokenLimit,
       trigger,
+      budget: {
+        ...sharedBudget,
+        signal: turnSignal,
+        ...(params.systemPrompt === undefined ? {} : { systemPrompt: params.systemPrompt }),
+        tools,
+        ...(currentPrompt === undefined ? {} : { currentPrompt }),
+        protectedMessageIndexes,
+      },
+      onPlanReady: () => this.emit(turnCtx, { type: 'compaction_start', trigger, estimatedTokens }),
     });
+    if (turnSignal.aborted) throw new DOMException('Aborted', 'AbortError');
 
-    // Locate the first retained Session message, excluding the generated summary.
+    // Locate the retained Session message, excluding the generated summary.
     const keptCount = compactResult.messages.length - 1;
+    if (keptCount === 0) {
+      // The Transcript can represent zero retention, but Runner must not use it
+      // until post-marker Host facts and commit settlement are wired too.
+      throw new Error(
+        'Compaction produced no retained messages; durable zero-retained commit is not enabled yet.',
+      );
+    }
     const allMessages = this.sessionManager.getMessages(params.sessionId);
-    const firstKeptIndex = Math.max(0, allMessages.length - keptCount);
-    const firstKeptEntryId = allMessages[firstKeptIndex]?.id ?? allMessages[0]?.id ?? '';
+    const boundary: CompactionBoundary = {
+      kind: 'messages',
+      firstKeptEntryId: allMessages[Math.max(0, allMessages.length - keptCount)]!.id,
+    };
 
     // Persist the Compaction record in the Transcript.
     await this.sessionManager.appendCompactionRecord(
       params.sessionId,
       compactResult.record,
-      firstKeptEntryId,
+      boundary,
     );
 
     logger.info('compaction wrote record', {
       sessionKey: params.sessionId,
       turnId: params.turnId,
       trigger,
-      firstKeptEntryId,
+      ...(boundary.kind === 'messages' ? { firstKeptEntryId: boundary.firstKeptEntryId } : { boundary: 'none' }),
       tokensBefore: compactResult.stats.tokensBefore,
       tokensAfter: compactResult.stats.tokensAfter,
       droppedMessages: compactResult.stats.droppedMessages,
@@ -1271,8 +1367,8 @@ export class AgentRunner {
   /**
    * Load Session history in the LLM client's ChatMessage format.
    *
-   * With a Compaction record, retain messages from firstKeptEntryId onward and
-   * prepend the summary.
+   * With an applicable Compaction record, retain messages from its explicit
+   * boundary onward and prepend the summary.
    *
    * toolResult records become user-role messages for the Anthropic API.
    */
@@ -1283,21 +1379,15 @@ export class AgentRunner {
     requiredTurnId?: string,
     historyImages?: { currentTurnId: string; candidates: Map<ChatContentBlock, ModelImageReference> },
     signal?: AbortSignal,
+    origins?: LoadedMessageOrigin[],
   ): Promise<ChatMessage[]> {
-    const records = this.sessionManager.getMessages(sessionKey);
     const lifecycleRecords = this.sessionManager.getAsyncToolRecords(sessionKey);
-
-    // Read the latest Compaction record, if any.
-    const compactionRecord = this.sessionManager.getLastCompactionRecord(sessionKey);
-
-    let effectiveRecords = records;
-    if (compactionRecord) {
-      // Keep history from the recorded boundary onward.
-      const keptIndex = records.findIndex((r) => r.id === compactionRecord.firstKeptEntryId);
-      if (keptIndex >= 0) {
-        effectiveRecords = records.slice(keptIndex);
-      }
-    }
+    // Session resolves the latest marker on the active branch and applies its
+    // explicit retained or zero-retained boundary before Runner projects text.
+    const compacted = this.sessionManager.getCompactedMessages(sessionKey);
+    const compactionRecord = compacted?.record ?? null;
+    const effectiveRecords = compacted?.messages
+      ?? this.sessionManager.getMessages(sessionKey);
 
     // Preserve old empty aborted-assistant records on disk but omit their invalid
     // content from Provider input.
@@ -1327,18 +1417,21 @@ export class AgentRunner {
     if (!compactionRecord) {
       // Facts written before the first message are anchored to the Session root.
       const rootParent = effectiveRecords[0]?.parentId ?? this.sessionManager.getLeafId(sessionKey);
-      if (rootParent) this.appendPersistedHostCompletions(messages, completionsByParent.get(rootParent), compaction);
+      if (rootParent) this.appendPersistedHostCompletions(messages, completionsByParent.get(rootParent), compaction, origins);
     }
     for (let index = 0; index < effectiveRecords.length; index++) {
       const record = effectiveRecords[index]!;
       if (isEmptyAbortedAssistant(record)) {
-        this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction);
+        this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction, origins);
         continue;
       }
       if (record.message.role === 'toolResult') {
         const content = this.projectHistoryBaseline(record.message.content);
-        if (content.length > 0) messages.push({ role: 'user', content });
-        this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction);
+        if (content.length > 0) {
+          messages.push({ role: 'user', content });
+          origins?.push({ kind: 'record', recordId: record.id, turnId: record.turnId, role: 'toolResult' });
+        }
+        this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction, origins);
         continue;
       }
 
@@ -1356,7 +1449,10 @@ export class AgentRunner {
           ? { invocation: record.message.invocation }
           : {}),
       };
-      if (typeof message.content === 'string' || message.content.length > 0) messages.push(message);
+      if (typeof message.content === 'string' || message.content.length > 0) {
+        messages.push(message);
+        origins?.push({ kind: 'record', recordId: record.id, turnId: record.turnId, role: message.role });
+      }
 
       const accepted = acceptedByParent.get(record.id)?.filter(
         (candidate) => candidate.type === 'tool_execution_accepted',
@@ -1401,13 +1497,16 @@ export class AgentRunner {
           const immediate = immediateByCallId.get(toolUse.id);
           if (immediate) paired.push(immediate);
         }
-        if (paired.length > 0) messages.push({ role: 'user', content: paired });
+        if (paired.length > 0) {
+          messages.push({ role: 'user', content: paired });
+          origins?.push({ kind: 'tool-pair', recordId: record.id, turnId: record.turnId });
+        }
         if (immediateBlocks.length > 0) {
           index++;
-          this.appendPersistedHostCompletions(messages, completionsByParent.get(next!.id), compaction);
+          this.appendPersistedHostCompletions(messages, completionsByParent.get(next!.id), compaction, origins);
         }
       }
-      this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction);
+      this.appendPersistedHostCompletions(messages, completionsByParent.get(record.id), compaction, origins);
     }
 
     // Prepend the summary so the LLM retains compacted context.
@@ -1416,6 +1515,7 @@ export class AgentRunner {
         role: 'user',
         content: `[Previous conversation summary]\n\n${compactionRecord.summary}\n\n[End of summary. The conversation continues below.]`,
       });
+      origins?.unshift({ kind: 'summary' });
     }
 
     return messages;
@@ -1425,11 +1525,13 @@ export class AgentRunner {
     messages: ChatMessage[],
     records: ReturnType<SessionManager['getAsyncToolRecords']> | undefined,
     compaction: CompactionConfig,
+    origins?: LoadedMessageOrigin[],
   ): void {
     const completions = records?.filter(
       (record) => record.type === 'host_task_completion' || record.type === 'turn_aborted',
     ) ?? [];
     if (completions.length === 0) return;
+    origins?.push({ kind: 'host' });
     messages.push({
       role: 'user',
       origin: 'host',

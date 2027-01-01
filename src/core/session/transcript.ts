@@ -7,7 +7,12 @@ import { isToolAuthorizationMetadata } from '../approval/index.js';
 import { captureToolAuthorizationRequest } from '../tools/operation-authorization.js';
 import { hostCompletionMatchesTerminal } from '../tools/execution.js';
 import { ATTACHMENT_RAW_MAX_BYTES, SUPPORTED_IMAGE_MIME } from '../media/constants.js';
-import type { CompactionRecord, TranscriptEntry, TranscriptState } from './types.js';
+import type {
+  CompactionRecord,
+  MessageRecord,
+  TranscriptEntry,
+  TranscriptState,
+} from './types.js';
 import {
   normalizeReasoningPreference,
   ReasoningPreferenceValidationError,
@@ -64,7 +69,7 @@ export async function loadTranscriptForMaintenance(filePath: string, signal: Abo
 function parseTranscript(raw: string, filePath: string): TranscriptState {
   const byId = new Map<string, TranscriptEntry>();
   let leafId: string | null = null;
-  let version: 1 | 2 | 3 | undefined;
+  let version: 1 | 2 | 3 | 4 | undefined;
   const lines = raw.split('\n');
   for (const line of lines) {
     const trimmed = line.trim();
@@ -80,7 +85,7 @@ function parseTranscript(raw: string, filePath: string): TranscriptState {
     }
     assertTranscriptEntry(parsed, byId.size === 0, byId, version);
     const entry = parsed;
-    if (entry.type === 'session') version = entry.version as 1 | 2 | 3;
+    if (entry.type === 'session') version = entry.version as 1 | 2 | 3 | 4;
     byId.set(entry.id, entry);
     if (entry.type === 'session' || entry.type === 'message') {
       leafId = entry.id;
@@ -98,7 +103,7 @@ function assertTranscriptEntry(
   value: unknown,
   first: boolean,
   priorEntries: ReadonlyMap<string, TranscriptEntry>,
-  version: 1 | 2 | 3 | undefined,
+  version: 1 | 2 | 3 | 4 | undefined,
 ): asserts value is TranscriptEntry {
   if (!isRecord(value) || typeof value.id !== 'string' || !value.id) {
     throw new SessionDataError('Session Transcript contains an invalid record identity.');
@@ -112,7 +117,7 @@ function assertTranscriptEntry(
     if (
       entry.type !== 'session'
       || entry.parentId !== null
-      || (entry.version !== 1 && entry.version !== 2 && entry.version !== 3)
+      || (entry.version !== 1 && entry.version !== 2 && entry.version !== 3 && entry.version !== 4)
     ) {
       throw new SessionDataError('Session Transcript must begin with a supported root record.');
     }
@@ -127,7 +132,7 @@ function assertTranscriptEntry(
 
   switch (entry.type) {
     case 'presentation':
-      if (version !== 3 || priorEntries.get(entry.parentId)?.type !== 'message') {
+      if ((version ?? 0) < 3 || priorEntries.get(entry.parentId)?.type !== 'message') {
         throw new SessionDataError(`Session presentation "${id}" requires v3 and a message anchor.`);
       }
       if (typeof entry.sourceSessionId !== 'string' || !isCanonicalSessionId(entry.sourceSessionId)) {
@@ -153,7 +158,7 @@ function assertTranscriptEntry(
     case 'message':
       assertTurnId(entry.turnId, `message "${entry.id}"`);
       if (entry.messageId !== undefined) {
-        if (version !== 3) {
+        if ((version ?? 0) < 3) {
           throw new SessionDataError(
             `Session Transcript message "${entry.id}" requires v3 for messageId.`,
           );
@@ -162,7 +167,7 @@ function assertTranscriptEntry(
       }
       assertMessage(entry.message, id);
       if (entry.llmRound !== undefined && (
-        version !== 3 || !isNonNegativeInteger(entry.llmRound)
+        (version ?? 0) < 3 || !isNonNegativeInteger(entry.llmRound)
         || !isRecord(entry.message) || entry.message.role !== 'assistant'
       )) {
         throw new SessionDataError(`Session Transcript message "${entry.id}" has an invalid llmRound.`);
@@ -241,7 +246,7 @@ function assertTranscriptEntry(
             }
             assertThinkingBlock(block, entryId);
           } else if (block.type === 'image_file') {
-            if (version !== 3) {
+            if ((version ?? 0) < 3) {
               throw new SessionDataError(
                 `Session Transcript v${version} message "${entryId}" contains a Session image file.`,
               );
@@ -257,6 +262,7 @@ function assertTranscriptEntry(
       }
       return;
     case 'compaction':
+      assertCompactionRecord(entry, version, priorEntries);
       return;
     case 'tool_execution_accepted':
       assertTurnId(entry.turnId, `accepted execution "${entry.id}"`);
@@ -453,6 +459,68 @@ function assertTranscriptEntry(
           `Session Transcript Turn-aborted record "${entry.id}" duplicates an existing fact.`,
         );
       }
+  }
+}
+
+function assertCompactionRecord(
+  entry: Record<string, unknown>,
+  version: 1 | 2 | 3 | 4 | undefined,
+  priorEntries: ReadonlyMap<string, TranscriptEntry>,
+): void {
+  const id = String(entry.id);
+  const parentId = entry.parentId as string;
+  if (version !== 4) {
+    throw new SessionDataError(`Session Transcript compaction "${id}" requires v4.`);
+  }
+  if (
+    typeof entry.summary !== 'string'
+    || typeof entry.tokensBefore !== 'number'
+    || !Number.isFinite(entry.tokensBefore)
+    || entry.tokensBefore < 0
+    || typeof entry.tokensAfter !== 'number'
+    || !Number.isFinite(entry.tokensAfter)
+    || entry.tokensAfter < 0
+    || !isNonNegativeInteger(entry.droppedMessages)
+    || !['preemptive', 'overflow', 'manual'].includes(String(entry.trigger))
+  ) {
+    throw new SessionDataError(`Session Transcript compaction "${id}" has invalid metadata.`);
+  }
+  // The marker is anchored to a message leaf, but never becomes a message itself.
+  if (priorEntries.get(parentId)?.type !== 'message') {
+    throw new SessionDataError(`Session Transcript compaction "${id}" must be anchored to a message.`);
+  }
+  const boundary = entry.boundary;
+  if (!isRecord(boundary) || boundary.kind !== 'messages' && boundary.kind !== 'none') {
+    throw new SessionDataError(`Session Transcript compaction "${id}" has no explicit boundary.`);
+  }
+  if (boundary.kind === 'none') {
+    if (Object.keys(boundary).some(key => key !== 'kind')) {
+      throw new SessionDataError(`Session Transcript compaction "${id}" has an invalid empty boundary.`);
+    }
+    return;
+  }
+  if (
+    Object.keys(boundary).some(key => key !== 'kind' && key !== 'firstKeptEntryId')
+    || typeof boundary.firstKeptEntryId !== 'string'
+    || !boundary.firstKeptEntryId
+  ) {
+    throw new SessionDataError(`Session Transcript compaction "${id}" has an invalid retained boundary.`);
+  }
+  let ancestorId: string | null = parentId;
+  let found = false;
+  while (ancestorId !== null) {
+    if (ancestorId === boundary.firstKeptEntryId) {
+      found = true;
+      break;
+    }
+    const ancestor = priorEntries.get(ancestorId);
+    if (ancestor?.type !== 'message') break;
+    ancestorId = ancestor.parentId;
+  }
+  if (!found) {
+    throw new SessionDataError(
+      `Session Transcript compaction "${id}" retained boundary is not on its captured branch.`,
+    );
   }
 }
 
@@ -775,22 +843,40 @@ export async function replaceTranscript(
 }
 
 /**
- * Returns the newest Compaction record by ISO timestamp. Compaction markers
- * are excluded from the active message path but remain available to
- * AgentRunner.loadHistory() for history truncation and summary injection.
+ * Latest Compaction marker applicable to the active branch, in Transcript
+ * append order. A marker from another branch never truncates this one.
  */
 export function findLastCompaction(state: TranscriptState): CompactionRecord | null {
+  const activeIds = new Set(
+    resolveLinearPath(state, state.leafId).map(message => message.id),
+  );
   let last: CompactionRecord | null = null;
-
   for (const entry of state.byId.values()) {
-    if (entry.type !== 'compaction') continue;
-
-    const record = entry as CompactionRecord;
-    // ISO 8601 timestamps sort chronologically as strings.
-    if (!last || record.timestamp > last.timestamp) {
-      last = record;
-    }
+    if (entry.type === 'compaction' && activeIds.has(entry.parentId as string)) last = entry;
   }
-
   return last;
+}
+
+/** Messages after the latest applicable Compaction boundary, in branch order. */
+export function resolveCompactedMessages(
+  state: TranscriptState,
+): { record: CompactionRecord; messages: MessageRecord[] } | null {
+  const record = findLastCompaction(state);
+  if (!record) return null;
+  const messages = resolveLinearPath(state, state.leafId) as MessageRecord[];
+  const boundary = record.boundary;
+  if (boundary.kind === 'none') {
+    const anchorIndex = messages.findIndex(message => message.id === record.parentId);
+    if (anchorIndex < 0) {
+      throw new SessionDataError(`Compaction "${record.id}" anchor is not on the active branch.`);
+    }
+    return { record, messages: messages.slice(anchorIndex + 1) };
+  }
+  const keptIndex = messages.findIndex(
+    message => message.id === boundary.firstKeptEntryId,
+  );
+  if (keptIndex < 0) {
+    throw new SessionDataError(`Compaction "${record.id}" boundary is not on the active branch.`);
+  }
+  return { record, messages: messages.slice(keptIndex) };
 }

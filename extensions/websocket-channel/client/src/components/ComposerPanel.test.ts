@@ -26,6 +26,13 @@ async function mount() {
     connected: true,
     showThinking: true,
     showEffort: true,
+    showContext: true,
+    inputBudgetSelection: 'model-default' as string | number,
+    inputBudgetOptions: [
+      { value: 'model-default', label: 'Model default', title: 'Use model default' },
+      { value: 131072, label: '128K', title: '131,072 input tokens' },
+      { value: 262144, label: '256K', title: '262,144 input tokens' },
+    ],
     reasoning: { thinking: 'default', effort: 'none' } as Record<string, string>,
   });
   const modelSelected = vi.fn();
@@ -63,6 +70,11 @@ async function mount() {
         modelControlsDisabled: state.disabled,
         showThinkingControl: state.showThinking,
         showEffortControl: state.showEffort,
+        showContextControl: state.showContext,
+        inputBudgetSelection: state.inputBudgetSelection,
+        inputBudgetTriggerLabel: typeof state.inputBudgetSelection === 'number' ? '128K' : 'Model default',
+        inputBudgetOptions: state.inputBudgetOptions,
+        onSelectInputBudget: (value: string | number) => { state.inputBudgetSelection = value; },
         reasoningSelection: state.reasoning,
         reasoningConstraintNotice: '',
         isConnected: state.connected,
@@ -121,7 +133,7 @@ describe('Composer model controls', () => {
     attach.click();
     expect(filePicker).toHaveBeenCalledOnce();
     expect([...tools.querySelectorAll('.model-picker-trigger')].map(button => button.textContent?.trim()))
-      .toEqual(['Fast model', 'default', 'none']);
+      .toEqual(['Fast model', 'default', 'none · Model default']);
     expect(element<HTMLTextAreaElement>('textarea').placeholder).toBe('Message my-agent… (Shift+Enter for a new line)');
     expect(host.querySelector('.composer-hint')).toBeNull();
     expect([...element('.composer-actions').querySelectorAll('button')].map(button => button.textContent?.trim()))
@@ -170,7 +182,7 @@ describe('Composer model controls', () => {
     expect(element('[aria-label="Thinking: off"]')).toBe(document.activeElement);
     state.showEffort = false;
     await nextTick();
-    expect(host.querySelector('[aria-label^="Reasoning effort:"]')).toBeNull();
+    expect(host.querySelector('[aria-label^="Reasoning and context:"]')?.textContent?.trim()).toBe('Model default');
     await click('.composer-model-picker button');
     state.disabled = true;
     await nextTick();
@@ -200,6 +212,20 @@ describe('Composer model controls', () => {
     await nextTick();
     expect(panel.style.top).toBe('246px');
     expect(panel.style.bottom).toBe('auto');
+  });
+
+  it('sizes the effort and context popup from its groups and remeasures after rendering', async () => {
+    await mount();
+    await click('[aria-label^="Reasoning and context:"]');
+    const panel = element('.composer-picker-panel.effort-picker-panel');
+    expect(panel.style.width).toBe('344px');
+    expect(panel.style.maxHeight).toBe('520px');
+    expect(panel.querySelector('.preset-note svg')).not.toBeNull();
+    const group = element('.segmented');
+    Object.defineProperty(group, 'scrollWidth', { value: 420, configurable: true });
+    window.dispatchEvent(new Event('resize'));
+    await nextTick();
+    expect(Number.parseFloat(panel.style.width)).toBeGreaterThanOrEqual(420);
   });
 
   it('fully replaces the composer and any open popup with the existing approval card/actions', async () => {

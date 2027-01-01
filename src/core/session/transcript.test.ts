@@ -2,7 +2,13 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtemp, rm, writeFile, readFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { loadTranscript, resolveLinearPath, appendToTranscript, findLastCompaction } from './transcript.js';
+import {
+  loadTranscript,
+  resolveLinearPath,
+  resolveCompactedMessages,
+  appendToTranscript,
+  findLastCompaction,
+} from './transcript.js';
 import { SessionDataError } from './store.js';
 import type { MessageRecord, SessionRecord, CompactionRecord, TranscriptEntry } from './types.js';
 
@@ -532,112 +538,116 @@ describe('transcript', () => {
     });
   });
 
-  // ── findLastCompaction ────────────────────────────────────
-
-  describe('findLastCompaction', () => {
-    function makeCompactionRecord(id: string, timestamp: string): CompactionRecord {
-      return {
-        type: 'compaction',
-        id,
-        parentId: null,
-        timestamp,
-        summary: `Summary from ${id}`,
-        firstKeptEntryId: 'm1',
-        tokensBefore: 1000,
-        tokensAfter: 200,
-        trigger: 'overflow',
-        droppedMessages: 5,
-      };
-    }
-
-    it('returns null when byId contains no compaction records', () => {
-      const session: SessionRecord = {
-        type: 'session', id: 's1', parentId: null,
-        timestamp: '2026-04-01T00:00:00Z', version: 1,
-      };
-      const m1: MessageRecord = {
-        type: 'message', id: 'm1', parentId: 's1',
-        timestamp: '2026-04-01T00:00:01Z',
-        turnId: 'turn-1',
-        message: { role: 'user', content: 'hi' },
-      };
-      const state = {
-        byId: new Map<string, TranscriptEntry>([['s1', session], ['m1', m1]]),
-        leafId: 'm1',
-      };
-
-      expect(findLastCompaction(state)).toBeNull();
+  describe('Compaction boundaries', () => {
+    const root: SessionRecord = {
+      type: 'session', id: 's1', parentId: null,
+      timestamp: '2026-04-01T00:00:00Z', version: 4,
+    };
+    const message = (id: string, parentId: string, content: string): MessageRecord => ({
+      type: 'message', id, parentId, timestamp: '2026-04-01T00:00:01Z',
+      turnId: 'turn-1', message: { role: 'user', content },
+    });
+    const marker = (
+      id: string,
+      parentId: string,
+      boundary: CompactionRecord['boundary'],
+      timestamp = '2026-04-01T10:00:00Z',
+    ): CompactionRecord => ({
+      type: 'compaction', id, parentId, timestamp, summary: 'Summary for ' + id,
+      boundary, tokensBefore: 1000, tokensAfter: 200, trigger: 'overflow', droppedMessages: 5,
+    });
+    const stateOf = (records: TranscriptEntry[], leafId: string | null) => ({
+      version: 4 as const,
+      byId: new Map(records.map(record => [record.id, record])),
+      leafId,
     });
 
-    it('returns the single compaction record when only one exists', () => {
-      const c1 = makeCompactionRecord('c1', '2026-04-01T10:00:00Z');
-      const state = { byId: new Map([['c1', c1]]), leafId: null };
-
-      const result = findLastCompaction(state);
-      expect(result).not.toBeNull();
-      expect(result!.id).toBe('c1');
-      expect(result!.summary).toBe('Summary from c1');
+    it('returns null before any applicable marker', () => {
+      expect(findLastCompaction(stateOf([root, message('m1', 's1', 'one')], 'm1'))).toBeNull();
     });
 
-    it('returns the most recent compaction record when multiple exist', () => {
-      const c1 = makeCompactionRecord('c1', '2026-04-01T08:00:00Z');
-      const c2 = makeCompactionRecord('c2', '2026-04-01T12:00:00Z');
-      const state = { byId: new Map([['c1', c1], ['c2', c2]]), leafId: null };
-
-      const result = findLastCompaction(state);
-      expect(result!.id).toBe('c2');
+    it('uses append order for applicable markers rather than timestamps', () => {
+      const records: TranscriptEntry[] = [root, message('m1', 's1', 'one'), message('m2', 'm1', 'two')];
+      records.push(
+        marker('c1', 'm2', { kind: 'messages', firstKeptEntryId: 'm1' }, '2026-04-01T12:00:00Z'),
+        marker('c2', 'm2', { kind: 'messages', firstKeptEntryId: 'm1' }, '2026-04-01T08:00:00Z'),
+      );
+      expect(findLastCompaction(stateOf(records, 'm2'))?.id).toBe('c2');
     });
 
-    it('uses ISO 8601 string comparison (lexicographic order)', () => {
-      const c1 = makeCompactionRecord('c1', '2026-04-01T23:59:59Z');
-      const c2 = makeCompactionRecord('c2', '2026-04-02T00:00:01Z');
-      const state = { byId: new Map([['c1', c1], ['c2', c2]]), leafId: null };
-
-      expect(findLastCompaction(state)!.id).toBe('c2');
+    it('ignores markers from another branch and resumes the active branch marker', () => {
+      const records: TranscriptEntry[] = [
+        root, message('m1', 's1', 'shared'), message('a1', 'm1', 'branch A'),
+        marker('cA', 'a1', { kind: 'none' }),
+        message('b1', 'm1', 'branch B'),
+        marker('cB', 'b1', { kind: 'messages', firstKeptEntryId: 'b1' }),
+      ];
+      expect(findLastCompaction(stateOf(records, 'a1'))?.id).toBe('cA');
+      expect(findLastCompaction(stateOf(records, 'b1'))?.id).toBe('cB');
+      expect(findLastCompaction(stateOf(records, 'm1'))).toBeNull();
     });
 
-    it('ignores non-compaction records (message, session)', () => {
-      const session: SessionRecord = {
-        type: 'session', id: 's1', parentId: null,
-        timestamp: '2026-04-01T00:00:00Z', version: 1,
-      };
-      const m1: MessageRecord = {
-        type: 'message', id: 'm1', parentId: 's1',
-        timestamp: '2026-04-01T00:00:01Z',
-        turnId: 'turn-1',
-        message: { role: 'user', content: 'hi' },
-      };
-      const c1 = makeCompactionRecord('c1', '2026-04-01T10:00:00Z');
-      const state = {
-        byId: new Map<string, TranscriptEntry>([['s1', session], ['m1', m1], ['c1', c1]]),
-        leafId: 'm1',
-      };
-
-      const result = findLastCompaction(state);
-      expect(result!.id).toBe('c1');
-      expect(result!.type).toBe('compaction');
+    it('retains from the explicit first kept message through later appends', () => {
+      const records: TranscriptEntry[] = [
+        root, message('m1', 's1', 'one'), message('m2', 'm1', 'two'), message('m3', 'm2', 'three'),
+        marker('c1', 'm2', { kind: 'messages', firstKeptEntryId: 'm1' }),
+      ];
+      const resolved = resolveCompactedMessages(stateOf(records, 'm3'));
+      expect(resolved?.record.id).toBe('c1');
+      expect(resolved?.messages.map(item => item.id)).toEqual(['m1', 'm2', 'm3']);
     });
 
-    it('persists compaction record to JSONL and can be reloaded', async () => {
+    it('resolves an explicit zero boundary to messages after its captured leaf only', () => {
+      const records: TranscriptEntry[] = [
+        root, message('m1', 's1', 'one'), message('m2', 'm1', 'two'), message('m3', 'm2', 'three'),
+        marker('c1', 'm2', { kind: 'none' }),
+      ];
+      expect(resolveCompactedMessages(stateOf(records, 'm2'))?.messages).toEqual([]);
+      expect(resolveCompactedMessages(stateOf(records, 'm3'))?.messages.map(item => item.id)).toEqual(['m3']);
+    });
+
+    it('rejects legacy or malformed boundaries instead of inferring one', async () => {
+      const cases: Array<[string, TranscriptEntry, RegExp]> = [
+        ['legacy-v3', { ...root, version: 3 }, /requires v4/],
+        ['missing', marker('c1', 'm1', undefined as never), /no explicit boundary/],
+        ['off-branch', marker('c1', 'm2', { kind: 'messages', firstKeptEntryId: 'other' }), /not on its captured branch/],
+        ['root-anchor', marker('c1', 's1', { kind: 'none' }), /anchored to a message/],
+        ['bad-trigger', { ...marker('c1', 'm1', { kind: 'none' }), trigger: 'other' as never }, /invalid metadata/],
+        ['extra-none-field', marker('c1', 'm1', { kind: 'none', firstKeptEntryId: 'm1' } as never), /invalid empty boundary/],
+      ];
+      for (const [name, invalid, expected] of cases) {
+        const path = join(dir, name + '.jsonl');
+        const records: TranscriptEntry[] = [
+          root, message('m1', 's1', 'one'), message('m2', 'm1', 'two'), invalid,
+        ];
+        if (name === 'legacy-v3') {
+          records[0] = { ...root, version: 3 };
+          records[3] = marker('c1', 'm1', { kind: 'none' });
+        } else if (name === 'root-anchor') {
+          records[3] = { ...invalid, parentId: 's1' } as CompactionRecord;
+        } else if (name === 'missing') {
+          const record = { ...(invalid as CompactionRecord) } as unknown as Record<string, unknown>;
+          delete record.boundary;
+          records[3] = record as never;
+        } else if (name === 'extra-none-field') {
+          const record = { ...(invalid as unknown as Record<string, unknown>) };
+          record.boundary = { kind: 'none', firstKeptEntryId: 'm1' };
+          records[3] = record as never;
+        }
+        await writeFile(path, records.map(record => JSON.stringify(record)).join('\n') + '\n', 'utf8');
+        expect(() => loadTranscript(path), name).toThrow(expected);
+      }
+    });
+
+    it('persists and reloads valid boundary records in complete JSONL', async () => {
       const filePath = join(dir, 'with-compaction.jsonl');
-      const session: SessionRecord = {
-        type: 'session', id: 's1', parentId: null,
-        timestamp: '2026-04-01T00:00:00Z', version: 1,
-      };
-      const c1 = {
-        ...makeCompactionRecord('c1', '2026-04-01T10:00:00Z'),
-        parentId: 's1',
-      };
-
-      await appendToTranscript(filePath, session);
-      await appendToTranscript(filePath, c1);
-
+      await appendToTranscript(filePath, root);
+      await appendToTranscript(filePath, message('m1', 's1', 'one'));
+      await appendToTranscript(filePath, marker('c1', 'm1', { kind: 'none' }));
       const loaded = loadTranscript(filePath);
-      const result = findLastCompaction(loaded);
-      expect(result).not.toBeNull();
-      expect(result!.id).toBe('c1');
-      expect(result!.trigger).toBe('overflow');
-      expect(result!.droppedMessages).toBe(5);
+      expect(findLastCompaction(loaded)).toMatchObject({
+        id: 'c1', boundary: { kind: 'none' }, trigger: 'overflow', droppedMessages: 5,
+      });
     });
   });
 });

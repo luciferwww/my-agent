@@ -99,12 +99,12 @@ describe('filterIncompatibleThinking', () => {
   it('lets budgeting inspect exactly the projected replay state', () => {
     const budget = (messages: ChatMessage[]) => checkContextBudget({
       messages,
-      inputBudgetTokens: 1000,
+      inputBudgetTokens: 20,
       config: { toolResultHeadChars: 200, toolResultTailChars: 100 },
     });
     const incompatible = assistant({ providerId: 'other' });
-    expect(budget([incompatible]).route).toBe('unavailable');
+    expect(budget([incompatible]).route).toBe('compact');
     expect(budget(filterIncompatibleThinking([incompatible], target)).route).toBe('fits');
-    expect(budget(filterIncompatibleThinking([assistant()], target)).route).toBe('unavailable');
+    expect(budget(filterIncompatibleThinking([assistant()], target)).route).toBe('compact');
   });
 });

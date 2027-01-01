@@ -97,16 +97,17 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
   also checked at preflight when Compaction is disabled and input has no images;
   overflow then fails explicitly before persistence or invocation with an error
   stating that Compaction is disabled.
-- Complete Provider replay not covered by a valid usage anchor makes local token
-  sizing unavailable rather than falsely fitting at zero, both in preflight and
-  continuations. Without a caller `inputTokenLimit`, Runner records a
-  content-free warning and lets the Provider enforce the request; normalized
-  overflow continues through the existing bounded Compaction retry path. With
-  an active caller budget, Runner instead fails explicitly before the model call
-  with an error identifying unsizable reasoning replay, because the Provider
-  does not receive that budget and cannot enforce it. The caller budget remains
-  a predictive estimate, not tokenizer-exact enforcement; the Provider continues
-  to enforce the real context window.
+- Complete Provider replay not covered by a valid usage anchor is charged
+  locally rather than making token sizing unavailable. Its visible Thinking
+  text uses `chars/4`; its serialized Provider replay uses the denser `chars/3`
+  heuristic. The overall safety margin then applies to the combined estimate,
+  both in preflight and continuations. Core measures serialized length without
+  interpreting the opaque payload; this predicts cost and is not
+  tokenizer-exact. Every request uses the same fits, pruning and Compaction
+  routes with or without a caller `inputTokenLimit`; there is no unavailable
+  route, warning-and-defer bypass, or replay-specific rejection. The Provider
+  continues to enforce the real context window, and normalized overflow
+  continues through the existing bounded Compaction retry path.
 - Continuation budgeting runs only before another eligible Model call, after
   steering injection and with no unsettled Framework work. A completed answer or
   exhausted Model-call quota is not a reason to compact.
@@ -153,7 +154,7 @@ result.
 
 ## Acceptance scenarios
 
-Cover empty Session, normal Turn, omitted and explicit Model-call limits with completion reserve, preflight overflow, post-persistence overflow and sanitation, multiple bounded retries, trailing-user idempotence, lifecycle recovery without replay, Layer 1 and aggregate pruning, compatible-prefix steering batches, invalid/unknown/denied/unavailable/failed/aborted Tools, ordered hooks plus concurrent multi-Tool settlement, pending sibling Approval, Abort at each phase, quarantine/late settlement, Usage after Abort/failure, Compaction persistence and next-Turn loading, and complete call/execution correlation. For the accepted caller input-budget amendment, also cover budget tightening and non-enlargement, reuse across tool rounds and Compaction retries, steering/Child/Host non-application, unsizable replay failure under an active caller budget, disabled-Compaction overflow, exhausted-retry failure without an over-budget request, and unaffected internal summary invocations.
+Cover empty Session, normal Turn, omitted and explicit Model-call limits with completion reserve, preflight overflow, post-persistence overflow and sanitation, multiple bounded retries, trailing-user idempotence, lifecycle recovery without replay, Layer 1 and aggregate pruning, compatible-prefix steering batches, invalid/unknown/denied/unavailable/failed/aborted Tools, ordered hooks plus concurrent multi-Tool settlement, pending sibling Approval, Abort at each phase, quarantine/late settlement, Usage after Abort/failure, Compaction persistence and next-Turn loading, and complete call/execution correlation. For the accepted caller input-budget amendment, also cover budget tightening and non-enlargement, reuse across tool rounds and Compaction retries, steering/Child/Host non-application, conservative local replay charging and normal routing under an active caller budget, disabled-Compaction overflow, exhausted-retry failure without an over-budget request, and unaffected internal summary invocations.
 
 ## Related authority
 

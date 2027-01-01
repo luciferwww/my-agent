@@ -35,6 +35,7 @@ import {
   normalizeModelReference,
   readProviderModelCatalog,
 } from '../core/model-resolution/index.js';
+import { resolveInputTokenBudget } from '../core/runner/context/input-budget.js';
 import { TurnInteractionManager } from './turn-interaction/index.js';
 import type {
   ApprovalInteractionRequest,
@@ -482,9 +483,18 @@ export class RuntimeApp {
       return Object.freeze({
       providerId: provider.id,
       displayName: provider.displayName ?? provider.id,
-      models: Object.freeze(catalog.models.map((model) => Object.freeze({
+      models: Object.freeze(catalog.models.map((model) => {
+        const budget = model.budgetFacts === undefined ? undefined : resolveInputTokenBudget(
+          model.budgetFacts,
+          this.resources.resolvedConfig.compaction.reserveTokens,
+          model.budgetFacts.outputTokenLimit,
+        );
+        return Object.freeze({
         modelId: model.modelId,
         displayName: model.displayName ?? model.modelId,
+        ...(budget !== undefined && Number.isSafeInteger(budget) && budget > 0
+          ? { inputTokenBudget: budget }
+          : {}),
         ...(model.capabilities
           ? {
               capabilities: Object.freeze({
@@ -517,7 +527,8 @@ export class RuntimeApp {
               }),
             }
           : {}),
-      }))),
+        });
+      })),
       });
     })));
     const configured = snapshot.defaultModel;
