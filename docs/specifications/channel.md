@@ -1,8 +1,8 @@
 # Channel Specification
 
 > Status: Stable Authority
-> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; nested `run_turn.options` and caller `inputTokenLimit` implemented and locally validated on 2027-01-01
-> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (nested options and caller input budget)
+> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; nested `run_turn.options` and caller `inputTokenLimit` implemented and locally validated on 2027-01-01; selectable input-budget presentation and deny-only/Skills Settings contracts synchronized on 2027-01-02
+> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (nested options and caller input budget); 2027-01-02 (selectable input budget owner-confirmed for UI requirements and locally validated)
 > Authority: Stable Channel contract
 
 ## Scope
@@ -49,6 +49,8 @@ explicitly return `unavailable/delivery_failed`. Missing interaction methods
 are startup validation failures, not an implicitly accepting fallback.
 
 `ChannelRunRequest` carries the server-issued `sessionId`, text or structured blocks, optional caller Turn choices (`modelReference`, `reasoning`, and `inputTokenLimit`), and optional client ID. There is no `requestOverride` or LLM-call limit on the request (accepted 2027-01-01; implemented and locally validated). A Channel never treats an omitted or unknown ID as an implicit Session create.
+
+The public `ModelCatalogEntry` may also carry optional `inputTokenBudget`, the Runner-derived prepared-input budget under the catalog's captured configuration generation. It is neither model identity nor a claim about the Provider-native maximum; an unknown budget is absent. Runtime computes it from internal Provider budget facts without publishing raw facts, reserve configuration or invocation output defaults. [Model Resolution](model-resolution.md) owns that calculation; bundled presentation consumes the optional public number.
 
 ## Lifecycle invariants
 
@@ -143,7 +145,9 @@ capabilities; Channel does not own model facts or lifecycle state.
 capability with unknown domain input/output and correlated success/error results.
 RuntimeApplication exposes the same capability for embedding. SettingsManager,
 not Channel, owns section parsing, credentials, revisions, saving and rollback.
-Current actions are `load`, `update` and `test_llm_model`. Bundled WebSocket uses
+Current actions are `load`, `update`, `test_llm_model` and `skills_catalog`.
+`skills_catalog` is the read-only on-demand Skill catalog scan: it does not
+replace loaded sections or change their revisions. Bundled WebSocket uses
 `settings_action` / `settings_action_result` with the same correlated generic
 envelope; only its request discriminator is transport-owned. Hello is required,
 results are unicast to the originating socket, and the existing 15 MiB frame
@@ -172,7 +176,7 @@ reports restored/completed rollback state rather than a failed restoration.
 Settings load also includes a `toolCatalog` projection of registered Tool names
 and descriptions only, without schemas or implementations. It is not filtered
 by Agent Tool policy: denied Tools remain visible for policy editing. Runtime
-owns this projection and the Agent views' current shared allow, shared deny and
+owns this projection and the Agent views' current shared deny and
 wildcard-matched shared-denied names; the client does not infer execution
 permissions from catalog membership.
 
@@ -200,15 +204,7 @@ Agents separates Global settings from Agent list. Global settings has independen
 Execution policy, Sandbox, Memory, Default Tool permissions and Skills
 editors. Execution views preserve sparse overrides and show module defaults and
 resolved saved values, including no count limit when omitted.
-Agent list shows discovered definitions and unmatched saved overrides. Named controls
-edit only enabled and Tool allow/deny; description/model are read-only, and Context
-tabs show bounded startup snapshots with metadata/body separation and missing-file
-markers. The permanent `general-purpose` view is read-only and links to the sole
-shared Tool-default editor, without disablement or dedicated Context. Tool and
-enablement and global execution saves apply to new Turns without restart;
-execution feedback is ordinary saved confirmation, without a running-policy
-duplicate or redundant subsequent-Turn notice. Manual MD changes require
-restart. Navigation preserves independent dirty drafts.
+Agent list shows the permanent built-in general-purpose type, discovered definitions and unmatched saved overrides. Named controls edit only enabled, Tool deny and inherited or custom Skills; description/model are read-only, and Context tabs show bounded startup snapshots with metadata/body separation and missing-file markers. The permanent `general-purpose` view is read-only and links to the sole shared Tool-default editor and default Skills editor, without disablement or dedicated Context. Tool policy, enablement, Skills and global execution saves apply to new Turns without restart; execution feedback is ordinary saved confirmation, without a running-policy duplicate or redundant subsequent-Turn notice. Manual MD changes require restart. Navigation preserves independent dirty drafts.
 The [Sandbox editor](sandbox-execution.md) shows the applied state and explains
 that a successful save applies to new Root Turns without a service restart.
 Admitted Root Turns and their Child Turns keep their captured Sandbox settings.
@@ -218,8 +214,8 @@ Help explains local-model downloads when files are missing and `HF_ENDPOINT`
 for a trusted compatible mirror. Confirmed server restart state survives closure
 and clears on a saved reversal; use the existing badges, footer and error flow.
 Tool policy uses named checkbox multiselects with descriptions, locked shared
-deny entries and preserved read-only wildcard/unavailable-name rules. Inherited
-allow disables the local selector and shows the current shared value. The
+deny entries and preserved read-only wildcard/unavailable-name rules. There is
+no Tool allow selector or inherited allow value. The
 [Agent Management specification](agent-management.md) owns these policy-editor
 semantics.
 Setting a default in Provider details still requires Save LLM. Providers without
@@ -439,10 +435,27 @@ own keys; `{}` is accepted as no choices, unknown keys fail before Runtime
 intake, and an `inputTokenLimit` at or above the model-derived budget is valid
 and leaves that budget in effect. Mixed old/new WebSocket versions are not a
 supported pairing: no handshake capability signal or dual request shape is
-added, and the bundled client switches to `options` in the same delivery. Its
-existing Model and Reasoning controls and page-local preference behavior are
-unchanged, and the accepted first delivery adds no input-token composer control
+added, and the bundled client switches to `options` in the same delivery
 (accepted 2027-01-01; implemented and locally validated).
+
+The bundled composer adds a Context Size selection to model and Reasoning
+choices. Model remains a separate menu; Effort Level and Context Size are
+independent selections in one popup and share a trigger. For a known
+model-derived budget `B`, the UI offers the uncapped model-default choice plus
+numeric presets starting at `128K` (`1024` tokens per K) and doubling while
+strictly below `B`. Model-default omits `inputTokenLimit` and displays `B` when
+known or `Model default` when unknown. A default `B <= 512K` uses model-default;
+`B > 512K` defaults to the numeric `512K` preset (`524288`). Values are sent as
+positive safe integers only from a new Root Turn's message options; presets are
+a bundled-UI restriction, not a new server maximum or arbitrary-integer
+restriction. Selection is page-local per Session, is not persisted or shared
+between clients, and reconciles to the default when a model change or catalog
+refresh removes a numeric preset. A message snapshots its selection so later
+catalog or UI changes do not alter a queued first Turn. The picker explains that
+the numeric limit applies per main-model call to this Session's next Turns, may
+trigger Compaction earlier, and does not change output allowance. There is no
+second browser-side token budget or send-time prediction. These controls do not
+alter steering eligibility or the internal-invocation exclusions above.
 
 Runtime normalizes owner-internal Session and attachment-ingress failures into
 `ChannelOperationError` before they cross the Channel boundary. Its bounded

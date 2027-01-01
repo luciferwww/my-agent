@@ -587,3 +587,13 @@ import or mirror Runner token logic.
   protocol or settlement reconciliation is added. The candidate guidance in
   the design and Section 5 above is historical context only; none of it is a
   remaining delivery requirement.
+- **Contract synchronization:** on 2027-01-02 the optional Catalog input budget
+  and nested invocation-default shape were recorded in Model Resolution; the
+  bundled Context Size selection, `inputTokenBudget` boundary and deny-only/new
+  Settings facts in Channel; conservative complete-replay charging and
+  budget-aware Compaction in Runner Turn Flow; dynamic Skills publication in
+  Configuration; and the audited current-API corrections across Multi-client
+  User Messages, Subagent, Tools and Hooks, and Agent Management. This was a
+  documentation-only synchronization after the code checkpoint; it changes no
+  runtime behavior and does not promote S3 or the deferred placeholder-summary
+  work into scope.

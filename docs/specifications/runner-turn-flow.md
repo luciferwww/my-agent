@@ -1,8 +1,8 @@
 # Runner Turn Flow Specification
 
 > Status: Stable Authority
-> Contract status: Existing contract implemented and validated; caller input-budget amendment accepted on 2027-01-01, implemented and locally validated on 2027-01-01
-> Verified: 2026-10-02 (existing contract); 2027-01-01 (caller input-budget amendment)
+> Contract status: Existing contract implemented and validated; caller input-budget amendment accepted on 2027-01-01, implemented and locally validated on 2027-01-01; conservative replay charging and budget-aware Compaction implemented and locally validated, synchronized here on 2027-01-02; zero-retained durable commits explicitly refused and outside this delivery
+> Verified: 2026-10-02 (existing contract); 2027-01-01 (caller input-budget amendment); 2027-01-02 (replay charging and budget-aware Compaction checked against implementation)
 > Authority: Stable Runner Turn-flow contract
 
 ## Scope
@@ -28,7 +28,7 @@ run
   -> emit run_end
 ```
 
-On normalized context overflow, Runner performs blocking Compaction, commits through Session, settles bounded observers, and retries. Current implementation permits at most three Compaction retries.
+Runner performs blocking budget-aware Compaction when the prepared main request cannot fit its effective input budget or a Provider returns normalized context overflow. It commits only a validated candidate through Session, settles bounded observers, and retries within the attempt and summary-invocation limits below. A Turn permits at most three Compaction attempts; a Root Turn permits at most twenty-four summary Provider invocations, including failed attempts and overflow responses.
 
 ## Invariants
 
@@ -111,6 +111,75 @@ On normalized context overflow, Runner performs blocking Compaction, commits thr
 - Continuation budgeting runs only before another eligible Model call, after
   steering injection and with no unsettled Framework work. A completed answer or
   exhausted Model-call quota is not a reason to compact.
+
+## Budget-aware Compaction
+
+- The main capacity `B_main` is the effective budget for the next main request:
+  the model-derived budget, further tightened by an accepted caller cap and any
+  applicable Provider-overflow correction. It covers the complete prepared
+  request. The summary capacity comes from the resolved target model's native
+  facts and configured reserve, never from a lower caller main cap. Requesting
+  a lower main cap therefore does not shrink how much history the same model
+  can summarize.
+- Every summary invocation explicitly requests an output allowance of `2048`
+  tokens, bounded by known model maximum output and any smaller invocation
+  output default. The allowance is excluded from summary input capacity before
+  planning; callers do not subtract it twice. A summary-only Prompt limit is
+  not treated as a total context limit. Clamping capacity at zero is safe; the
+  actual serialized text still determines fit and Provider overflow remains
+  possible.
+- Planning uses the same composed main prompt as the budget check: System,
+  Tools, protocol scaffold, actual pending user input, already-claimed
+  steering, protected Host facts, an existing summary and candidate retained
+  history. Pending input and claimed steering are protected, never summarized.
+  `keepRecentTurns` is a maximum tail target; planning may retain fewer complete
+  turns, but never separates an Assistant Tool Call from its atomic
+  accepted-or-immediate result exchange. If fixed content and protected inputs
+  leave no positive room for the summary wrapper and a bounded summary even
+  after reducing eligible retained turns, planning fails before a summary call.
+  A plan with zero retained original messages is not a durable success: Runner
+  explicitly refuses that candidate before persistence.
+- Compactable history is serialized in source order through the existing
+  concise projection. An existing Compaction summary participates as a prior
+  summary rather than being discarded and regenerated from older originals.
+  Ordered chunks must fit the summary input capacity; one oversized textual
+  record is split at safe character boundaries without silently dropping its
+  text or changing Tool meaning, while existing bounded Tool-result preview
+  behavior is unchanged. Chunks are summarized and partial summaries merged
+  sequentially under the Turn's Abort signal. Successful partial work is reused
+  where still applicable. The twenty-four-invocation allowance is shared by
+  every Compaction attempt and all chunk, merge, fold, rewrite and split work
+  for that Root Turn.
+- A summary item's Provider context-overflow response may split only that item
+  and retry within the remaining allowance. Non-overflow Provider errors, empty
+  output, Abort and length-truncated output are not size errors and receive no
+  split retry. The existing legacy placeholder fallback for summary failure is
+  unchanged: Provider errors or empty output that it swallows are not promised
+  to emit an `error` event, and this contract does not repair every unusable
+  Provider completion. Planning, verification and invocation-bound failures are
+  separate and propagate; exhausted bounds stop without another summary call.
+- After the actual final summary is produced, Runner recomposes the next main
+  prompt with the retained history and checks it through the same estimator as
+  `B_main`. A candidate must fit that effective main capacity, be strictly
+  smaller under the same estimate than the history it replaces, and preserve
+  atomic exchanges; the planning reserve alone is not proof. If verification
+  rejects it, bounded additional removal of eligible tail history or a tighter
+  positive final rewrite may run only when that changes the candidate by removing
+  history or lowering an exceeded summary-output bound. Never resubmit the same
+  rejected candidate unchanged; when no progress remains, fail explicitly.
+- All summary Provider work happens before persistence. Success commits exactly
+  one Compaction record containing the validated summary and retained boundary,
+  then runs post-commit observers and emits the existing completion events.
+  Abort, rejection or any propagated failure before commit writes no summary and
+  preserves post-sanitation history and the previous record; summary calls
+  already spent are not refunded. A candidate rejected as stale at commit may
+  replan only as a new attempt within the remaining attempt and invocation
+  bounds. Each attempt invokes `before_compaction` first. `compaction_start` is
+  emitted only after that observer and pre-call fit planning succeed and before
+  the attempt's first summary invocation; a planning rejection emits neither
+  start nor success events. `compaction_end` and `after_compaction` occur only
+  after a successful commit. Failed or aborted attempts never emit success
+  signals.
 
 ## Host completion delivery and recovery
 

@@ -1,6 +1,6 @@
 # Selectable Input Budget and Budget-Aware Compaction
 
-> Status: Accepted design; S1 budget entry implemented and owner-confirmed as meeting requirements; S2 budget-aware Compaction implemented and locally validated, including tail-fold retries and tighter final rewrites; zero-retained Runner commits explicitly refused and accepted as outside this delivery; complete opaque replay is estimated locally and follows normal budget routes, removing the prior replay-specific rejection; minimal contracts not yet synchronized to Stable Specifications; release validation pending
+> Status: Accepted design; S1 budget entry implemented and owner-confirmed as meeting requirements; S2 budget-aware Compaction implemented and locally validated, including tail-fold retries and tighter final rewrites; zero-retained Runner commits explicitly refused and accepted as outside this delivery; complete opaque replay is estimated locally and follows normal budget routes, removing the prior replay-specific rejection; minimal contracts synchronized to Model Resolution, Channel and Runner Turn Flow on 2027-01-02; release validation pending
 > Date: 2027-01-01
 > Accepted: 2027-01-01. The project owner confirmed the product choices and
 > the technical decisions in Section 6. The owner subsequently confirmed the
@@ -8,11 +8,11 @@
 > being written down for review in [Implementation Specification](specification.md).
 > An earlier implementation attempt was rejected and withdrawn; its source
 > changes and validation results do not apply to the current baseline. The
-> planned minimal contracts for
+> minimal contracts for
 > [Model Resolution](../../../specifications/model-resolution.md),
 > [Channel](../../../specifications/channel.md) and
-> [Runner Turn Flow](../../../specifications/runner-turn-flow.md) have not
-> yet been recorded there.
+> [Runner Turn Flow](../../../specifications/runner-turn-flow.md) were
+> synchronized there on 2027-01-02.
 > Confirmed product choices: presets only; all candidate presets strictly
 > below the model-derived budget; default to the full model-derived budget
 > when it is at or below 512K, otherwise cap at the numeric 512K preset.
@@ -383,8 +383,8 @@ before the Turn ends as aborted; a confirmed committed summary is not rolled
 back merely because Abort arrived during the write. If the write outcome cannot
 be established, record that uncertainty in an error log rather than claiming
 either success or rollback. Abort retains its existing Turn result and event
-shape. This accepted behavioral rule is planned for synchronization into
-Runner Turn Flow and is not yet recorded there; persistence mechanics remain
+shape. This S3 commit-barrier rule remains deferred together with S3 and is
+not an active Runner requirement; persistence mechanics remain historical
 implementation guidance in Section 7.
 
 ### 5.5 Failures and existing hooks/events
@@ -434,9 +434,10 @@ unchanged.
 ## 6. Accepted technical decisions
 
 The project owner accepted the product choices in 4.2-4.4 and the following
-technical rules on 2027-01-01. Acceptance is for this design only; it does not
-mean the implementation has been delivered or its contracts have been
-synchronized. No ADR amendment is required for the planned minimal contract,
+technical rules on 2027-01-01. Acceptance was for this design only and did not
+itself mean delivery or contract synchronization; the current implementation
+and synchronized contracts are recorded above and in Section 10 of the
+Implementation Specification. No ADR amendment is required for the minimal contract,
 and ADR-002 and ADR-027 remain accepted.
 
 | Decision | Accepted rule |
@@ -476,16 +477,16 @@ existing nonzero boundaries and continues to refuse a verified zero-retained
 plan before persistence. The unimplemented Host coverage, write barrier and
 settlement proposals for zero-retained commits are not authorized follow-up
 work; no special background-task continuity mechanism is added to support
-them. The minimal
-contracts for the core behavior are planned to be synchronized to
+them. On 2027-01-02 the minimal contracts for the core behavior were
+synchronized into
 [Model Resolution](../../../specifications/model-resolution.md),
 [Channel](../../../specifications/channel.md) and
 [Runner Turn Flow](../../../specifications/runner-turn-flow.md): the optional
-Catalog input budget, bundled budget selection, and budget-aware Compaction.
-They have not yet been recorded in those Stable Specifications. No ADR
-amendment is required for the planned minimal contract; ADR-002 and ADR-027
-remain accepted and their ownership and candidate requirements are to be
-applied.
+Catalog input budget, bundled budget selection, conservative complete-replay
+charging, and budget-aware Compaction including explicit refusal of
+zero-retained durable commits. No ADR amendment is required for this minimal
+contract; ADR-002 and ADR-027 remain accepted, and their ownership and
+candidate requirements continue to apply.
 
 The delivery covers the bundled client adding Context Size selection
 with a 512K default ceiling, Runtime publishing optional Catalog
@@ -602,9 +603,9 @@ incomplete summary commits is deferred with the known issue.
 
 ### 7.1 ADR-002 clarification
 
-The accepted behavioral rule is planned for synchronization into
-[Runner Turn Flow](../../../specifications/runner-turn-flow.md) and is not yet
-recorded there.
+The accepted behavioral rule is now recorded in
+[Runner Turn Flow](../../../specifications/runner-turn-flow.md) under
+Budget-aware Compaction.
 ADR-002's text is not amended: its existing ownership, structural integrity,
 strict same-estimator progress and tightened-budget requirements still apply.
 
@@ -764,13 +765,14 @@ emission path. This is not a new event type or event field.
 
 ### 7.3 Projection, summary and client implementation guidance
 
-The Catalog input-budget and bundled Session-local selection contracts are
-planned for [Model Resolution](../../../specifications/model-resolution.md),
+The Catalog input-budget and bundled Session-local selection contracts were
+synchronized on 2027-01-02 into
+[Model Resolution](../../../specifications/model-resolution.md),
 [Channel](../../../specifications/channel.md) and
-[Runner Turn Flow](../../../specifications/runner-turn-flow.md), but have not
-yet been synchronized there. The following are planned code-backed
-implementation details and review notes, not current implementation facts or
-additional Stable Specification requirements:
+[Runner Turn Flow](../../../specifications/runner-turn-flow.md). The following
+code-backed implementation notes are retained as supporting detail; current
+behavior is owned by those Stable Specifications and implementation evidence,
+not by this planning list:
 
 - **Catalog snapshot.** An optional internal budget-facts projection must carry
   the same effective limit, available raw limits and normalized invocation
