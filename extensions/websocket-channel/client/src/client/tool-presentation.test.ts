@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationSegment } from './conversation';
-import { taskAgentLabel, toolDisplayTitle, toolGroupTitle } from './tool-presentation';
+import { toolGroupTitle, toolHeaderPresentation } from './tool-presentation';
 
 function tools(...names: string[]): ConversationSegment[] {
   return names.map((name, id) => ({ type: 'tool_call', id, name }));
@@ -66,7 +66,10 @@ describe('Tool group titles', () => {
       const segment: ConversationSegment = { id: 'tool', type: 'tool_call', name, input };
       for (const expanded of [false, true]) {
         segment.expanded = expanded;
-        expect(toolDisplayTitle(segment)).toBe(expected);
+        expect(toolHeaderPresentation(segment)).toEqual({
+          title: expected,
+          ...(name === 'task' ? { agentLabel: 'General purpose' } : {}),
+        });
       }
       expect(input).toEqual(snapshot);
     });
@@ -101,17 +104,69 @@ describe('Tool group titles', () => {
       ['grep_search', { query: {} }],
       ['custom_tool', { description: 'do not guess' }],
     ])('retains the raw name for unsupported %s input', (name, input) => {
-      expect(toolDisplayTitle({ id: 1, type: 'tool_call', name, input })).toBe(name);
+      expect(toolHeaderPresentation({ id: 1, type: 'tool_call', name, input })).toEqual({
+        title: name,
+        ...(name === 'task' ? { agentLabel: 'General purpose' } : {}),
+      });
     });
 
-    it('keeps task description separate from requested and actual agent types', () => {
-      const task = tools('task')[0];
-      task.input = { description: 'Find references', subagent_type: 'researcher' };
-      expect(toolDisplayTitle(task)).toBe('Find references');
-      expect(taskAgentLabel(task)).toBe('Researcher');
-      expect(taskAgentLabel(task, 'general-purpose')).toBe('General purpose');
-      task.input = {};
-      expect(taskAgentLabel(task)).toBe('General purpose');
+    it.each([
+      ['read_file', { path: 'C:\\src\\a.ts', startLine: 2, endLine: 4 }, { title: 'Read a.ts, lines 2–4' }],
+      ['list_dir', { path: 'C:\\' }, { title: 'List directory C:\\' }],
+      ['exec', { command: 'npm test' }, { title: 'Run npm test' }],
+      ['execute', { command: 'not a known Tool' }, { title: 'execute' }],
+    ])('reads %s title arguments from the canonical envelope without treating control as business input', (name, business, expected) => {
+      const segment: ConversationSegment = {
+        id: 'tool', type: 'tool_call', name,
+        input: { input: business, control: { yieldAfterMs: 0 } },
+      };
+      expect(toolHeaderPresentation(segment)).toEqual(expected);
+    });
+
+    it('keeps legacy flat Tool input readable alongside enveloped calls', () => {
+      expect(toolHeaderPresentation({
+        id: 'tool', type: 'tool_call', name: 'apply_patch', input: { input: 'patch body' },
+      })).toEqual({ title: 'Apply patch' });
+      expect(toolHeaderPresentation({
+        id: 'tool', type: 'tool_call', name: 'apply_patch', input: { input: { input: 'patch body' } },
+      })).toEqual({ title: 'Apply patch' });
+      expect(toolHeaderPresentation({
+        id: 'tool', type: 'tool_call', name: 'read_file', input: { input: { path: 'a.ts' } },
+      })).toEqual({ title: 'Read a.ts' });
+    });
+
+    it('does not unwrap non-canonical objects for title selection', () => {
+      const segment: ConversationSegment = {
+        id: 'tool', type: 'tool_call', name: 'list_dir',
+        input: { input: { path: 'C:\\' }, extra: true },
+      };
+      expect(toolHeaderPresentation(segment)).toEqual({ title: 'list_dir' });
+      expect(toolHeaderPresentation({
+        id: 'tool', type: 'tool_call', name: 'list_dir',
+        input: { input: { path: 'C:\\' }, control: null },
+      })).toEqual({ title: 'list_dir' });
+      expect(toolHeaderPresentation({
+        id: 'tool', type: 'tool_call', name: 'list_dir',
+        input: { input: 'C:\\' },
+      })).toEqual({ title: 'list_dir' });
+    });
+
+    it('derives task title and agent label from the same envelope business input', () => {
+      const task: ConversationSegment = {
+        id: 'tool', type: 'tool_call', name: 'task',
+        input: {
+          input: { description: 'Find references', subagent_type: 'researcher', prompt: 'hidden prompt' },
+          control: {},
+        },
+      };
+      expect(toolHeaderPresentation(task)).toEqual({
+        title: 'Find references', agentLabel: 'Researcher',
+      });
+      expect(toolHeaderPresentation(task, 'general-purpose')).toEqual({
+        title: 'Find references', agentLabel: 'General purpose',
+      });
+      task.input = { input: { prompt: 'not used as title' } };
+      expect(toolHeaderPresentation(task)).toEqual({ title: 'task', agentLabel: 'General purpose' });
     });
   });
 

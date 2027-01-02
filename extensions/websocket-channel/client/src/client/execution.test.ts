@@ -124,22 +124,31 @@ describe('recursive execution presentation', () => {
     expect(toolResultText(cards[0])).toBe(final.content);
   });
 
-  it('preserves current authorization and transformed input without backfilling legacy sources', () => {
+  it('keeps original model input and current authorization without backfilling legacy sources', () => {
     const { event, history, view } = setup();
-    event({ type: 'tool_call_requested', sessionId: 'root', turnId: 'root-turn', callId: 'call', name: 'exec', input: { command: 'original' } });
+    const original = {
+      input: { command: 'original' },
+      control: { yieldAfterMs: 0 },
+    };
+    event({ type: 'tool_call_requested', sessionId: 'root', turnId: 'root-turn', callId: 'call', name: 'exec', input: original });
     event({
       type: 'tool_use', sessionId: 'root', turnId: 'root-turn', callId: 'call', executionId: 'execution',
       input: { command: 'transformed' }, authorization: { source: 'smart_rule' },
     });
     expect(view().items[0].segments![0]).toMatchObject({
-      input: { command: 'transformed' }, authorization: { source: 'smart_rule' },
+      input: original, executionId: 'execution', status: 'running', authorization: { source: 'smart_rule' },
     });
     history([assistant('entry', 'root', [
+      { type: 'tool_use', id: 'call', name: 'exec', input: original, status: 'success', result_content: 'done' },
       { type: 'tool_use', id: 'recorded', name: 'exec', authorization: { source: 'user' } },
       { type: 'tool_use', id: 'legacy', name: 'exec' },
     ])], [], true);
-    const recorded = view().items.flatMap(item => item.segments ?? []).find(segment => segment.callId === 'recorded');
-    const legacy = view().items.flatMap(item => item.segments ?? []).find(segment => segment.callId === 'legacy');
+    const cards = view().items.flatMap(item => item.segments ?? []);
+    expect(cards.find(segment => segment.callId === 'call')).toMatchObject({
+      input: original, status: 'success', resultContent: 'done',
+    });
+    const recorded = cards.find(segment => segment.callId === 'recorded');
+    const legacy = cards.find(segment => segment.callId === 'legacy');
     expect(recorded?.authorization).toEqual({ source: 'user' });
     expect(legacy?.authorization).toBeUndefined();
   });
