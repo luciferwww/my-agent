@@ -98,6 +98,95 @@ describe('SystemPromptBuilder', () => {
       expect(prompt).toContain('# Behavior Rules');
       expect(prompt).toContain('Be concise and direct');
       expect(prompt).toContain('Only call a tool when it is clearly necessary');
+      expect(prompt).toContain(
+        "If a tool call's input is rejected, follow the returned guidance and retry with corrected arguments when possible. For other failures, explain the failure clearly and suggest alternatives.",
+      );
+      expect(prompt).not.toContain('If a tool call fails, explain the failure clearly');
+    });
+  });
+
+  // ── tool-calling ──────────────────────────────────────────
+
+  describe('tool-calling', () => {
+    const expectedSection = [
+      '# Tool Calling',
+      '',
+      'Each Tool call uses the envelope `{"input": {...}, "control"?: {...}}`.',
+      '',
+      '- `input` is required and contains the Tool-side parameters. Use the property names, types, and nesting declared by that Tool\'s schema.',
+      '- `control` is optional and contains Host-side parameters that control how the Tool executes. Use only Host-side parameters explicitly declared by that Tool\'s schema; different Tools may support different Host-side parameters. Omit `control` when none are needed.',
+      '- Put Tool-side parameters only in `input` and Host-side parameters only in `control`. Do not add undeclared parameters to either object.',
+      '',
+    ].join('\n');
+
+    it.each(['full', 'minimal'] as const)(
+      'includes the shared envelope guidance once in %s mode when Tools are visible',
+      (mode) => {
+        const prompt = new SystemPromptBuilder().build({
+          mode,
+          toolNames: ['read_file', 'exec'],
+        });
+        expect(prompt).toContain(expectedSection);
+        expect(prompt.match(/^# Tool Calling$/gm)).toHaveLength(1);
+        expect(prompt).not.toContain('yieldAfterMs');
+        expect(prompt).not.toContain('subagent_type');
+        expect(prompt).not.toContain('tool_ctl');
+      },
+    );
+
+    it.each(['full', 'minimal'] as const)(
+      'omits Tool Calling in %s mode when no Tools are visible',
+      (mode) => {
+        const prompt = new SystemPromptBuilder().build({ mode });
+        expect(prompt).not.toContain('# Tool Calling');
+      },
+    );
+
+    it('omits Tool Calling when toolNames is empty', () => {
+      const prompt = new SystemPromptBuilder().build({ toolNames: [] });
+      expect(prompt).not.toContain('# Tool Calling');
+    });
+
+    it('keeps none mode empty even when Tools are visible', () => {
+      const prompt = new SystemPromptBuilder().build({
+        mode: 'none',
+        toolNames: ['exec'],
+      });
+      expect(prompt).toBe('');
+    });
+
+    it('renders after core guidance and before context and environment in full mode', () => {
+      const prompt = new SystemPromptBuilder().build({
+        mode: 'full',
+        toolNames: ['memory_search', 'exec'],
+        contextFiles: [{ path: 'AGENTS.md', content: '# Agents rules' }],
+        agentHome: '/agent/home',
+      });
+      const behavior = prompt.indexOf('# Behavior Rules');
+      const memory = prompt.indexOf('# Memory Recall');
+      const toolCalling = prompt.indexOf('# Tool Calling');
+      const project = prompt.indexOf('# Project Context');
+      const environment = prompt.indexOf('# Environment');
+      expect(behavior).toBeGreaterThanOrEqual(0);
+      expect(memory).toBeGreaterThan(behavior);
+      expect(toolCalling).toBeGreaterThan(memory);
+      expect(project).toBeGreaterThan(toolCalling);
+      expect(environment).toBeGreaterThan(project);
+    });
+
+    it('renders first in minimal mode before context and environment', () => {
+      const prompt = new SystemPromptBuilder().build({
+        mode: 'minimal',
+        toolNames: ['exec'],
+        contextFiles: [{ path: 'IDENTITY.md', content: '# Identity from context' }],
+        agentHome: '/agent/home',
+      });
+      const toolCalling = prompt.indexOf('# Tool Calling');
+      const project = prompt.indexOf('# Project Context');
+      const environment = prompt.indexOf('# Environment');
+      expect(toolCalling).toBe(0);
+      expect(project).toBeGreaterThan(toolCalling);
+      expect(environment).toBeGreaterThan(project);
     });
   });
 

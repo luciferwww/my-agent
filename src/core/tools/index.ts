@@ -59,6 +59,10 @@ export {
   PortableToolSchemaError,
 } from './portable-schema.js';
 export {
+  formatInvalidToolInputGuidance,
+  renderExpectedToolCallShape,
+} from './tool-call-guidance.js';
+export {
   DEFAULT_TOOL_POLICY_CONFIG,
   ToolPolicyConfigValidationError,
   validateToolPolicyConfig,

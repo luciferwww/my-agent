@@ -645,6 +645,62 @@ describe('AgentRunner canonical Tool pipeline', () => {
     expect(requests.every((value) => value.outputTokenLimit === 8192)).toBe(true);
   });
 
+  it('guides envelope retry from schema without echoing rejected arguments', async () => {
+    const before = vi.fn(() => ({ action: 'allow' as const }));
+    const afterResults: CanonicalToolResult[] = [];
+    const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'executed' }));
+    const snapshot = snapshotWithTool({ before, afterResults, execute });
+    const rejectedValue = { count: 'private-value', secret: 'do-not-echo' };
+
+    await new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'bad-envelope', name: 'demo',
+        input: { state: 'ready', value: rejectedValue },
+      }, [], true)),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    expect(before).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(afterResults).toEqual([{
+      callId: 'bad-envelope',
+      outcome: 'invalid_input',
+      content: 'Invalid input for tool "demo". Call it again with this shape: {"input":{"count":<integer>}}. '
+        + 'Keys marked ? are optional; include only those you need. '
+        + 'Replace each <type> placeholder with your actual value.',
+    }]);
+  });
+
+  it('includes optional Yield control in envelope retry guidance', async () => {
+    const before = vi.fn(() => ({ action: 'allow' as const }));
+    const afterResults: CanonicalToolResult[] = [];
+    const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'executed' }));
+    const snapshot = snapshotWithTool({
+      before, afterResults, execute, capabilities: { yield: true },
+    });
+
+    await new AgentRunner({ sessionManager }).run({
+      sessionId: MAIN_SESSION_ID, message: 'go', systemPrompt: '', turnId: 'turn',
+      resolvedModel: resolvedModel(invocationPort({
+        callId: 'bad-yield', name: 'demo',
+        input: { state: 'ready', value: { input: { count: 1 }, control: { yieldAfterMs: -1 } } },
+      }, [], true)),
+      toolProjection: snapshot.tools, hookProjection: snapshot.hooks, toolPolicy: allowPolicy,
+    });
+
+    expect(before).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    expect(afterResults).toEqual([{
+      callId: 'bad-yield',
+      outcome: 'invalid_input',
+      content: 'Invalid input for tool "demo". Call it again with this shape: '
+        + '{"input":{"count":<integer>},"control"?:{"yieldAfterMs"?:<integer>}}. '
+        + 'Keys marked ? are optional; include only those you need. '
+        + 'Replace each <type> placeholder with your actual value.',
+    }]);
+  });
+
   it('validates only the final transformed input before policy and execution', async () => {
     const execute = vi.fn(async (): Promise<ToolExecutionOutput> => ({ outcome: 'success', content: 'executed' }));
     const afterResults: CanonicalToolResult[] = [];
@@ -671,10 +727,13 @@ describe('AgentRunner canonical Tool pipeline', () => {
     });
 
     expect(execute).not.toHaveBeenCalled();
-    expect(afterResults[0]).toEqual(expect.objectContaining({
+    expect(afterResults[0]).toEqual({
       callId: 'transformed-call',
       outcome: 'invalid_input',
-    }));
+      content: 'Invalid input for tool "demo". Call it again with this shape: {"input":{"count":<integer>}}. '
+        + 'Keys marked ? are optional; include only those you need. '
+        + 'Replace each <type> placeholder with your actual value.',
+    });
   });
 
   it.each([

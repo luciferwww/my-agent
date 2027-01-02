@@ -42,6 +42,7 @@ import type { ResolvedTool } from '../registry/index.js';
 import type { HostTaskCompletion } from '../tools/execution.js';
 import { ToolAuthorizationError } from '../tools/operation-authorization.js';
 import { validateModelToolEnvelope } from '../tools/model-tool-input.js';
+import { formatInvalidToolInputGuidance } from '../tools/tool-call-guidance.js';
 import { TOOL_CTL_NAME, parseToolControlOperation } from '../tools/tool-control.js';
 import { renderTurnAborted } from '../model-invocation/index.js';
 import {
@@ -1800,16 +1801,15 @@ export class AgentRunner {
     const rawInput = { ...toolUse.input.value };
     const envelopeValidation = validateModelToolEnvelope(rawInput, resolvedTool.capabilities);
     if (!envelopeValidation.valid) {
-      const details = envelopeValidation.errors
-        .map((error) => `${error.instancePath || '/'} ${error.message}`)
-        .join('; ');
       return {
         kind: 'immediate',
         toolUse,
         result: this.canonicalToolResult(
           toolUse.callId,
           'invalid_input',
-          `Invalid input for tool "${toolUse.name}": ${details}`,
+          formatInvalidToolInputGuidance(
+            toolUse.name, resolvedTool.validator.schema, resolvedTool.capabilities,
+          ),
         ),
         effectiveInput: {},
         implementationStarted: false,
@@ -1889,22 +1889,32 @@ export class AgentRunner {
   ): Promise<ToolAdmission> {
     const { toolUse, resolvedTool } = prepared;
     const validation = resolvedTool.validator.validate(prepared.effectiveInput);
-    const control = validation.valid && toolUse.name === TOOL_CTL_NAME
-      ? parseToolControlOperation(prepared.effectiveInput)
-      : undefined;
-    const invalidInput = !validation.valid
-      ? validation.errors
-        .map((error) => `${error.instancePath || '/'} ${error.message}`)
-        .join('; ')
-      : control?.op === 'invalid' ? control.message : undefined;
-    if (invalidInput !== undefined) {
+    if (!validation.valid) {
       return {
         kind: 'immediate',
         toolUse,
         result: this.canonicalToolResult(
           toolUse.callId,
           'invalid_input',
-          `Invalid input for tool "${toolUse.name}": ${invalidInput}`,
+          formatInvalidToolInputGuidance(
+            toolUse.name, resolvedTool.validator.schema, resolvedTool.capabilities,
+          ),
+        ),
+        effectiveInput: prepared.effectiveInput,
+        implementationStarted: false,
+      };
+    }
+    const control = toolUse.name === TOOL_CTL_NAME
+      ? parseToolControlOperation(prepared.effectiveInput)
+      : undefined;
+    if (control?.op === 'invalid') {
+      return {
+        kind: 'immediate',
+        toolUse,
+        result: this.canonicalToolResult(
+          toolUse.callId,
+          'invalid_input',
+          `Invalid input for tool "${toolUse.name}": ${control.message}`,
         ),
         effectiveInput: prepared.effectiveInput,
         implementationStarted: false,
