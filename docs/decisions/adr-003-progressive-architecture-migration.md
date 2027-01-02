@@ -88,7 +88,5 @@ This ADR does not decide Provider/Model ownership, Extension lifecycle, Tool clo
 | Kind | Evidence |
 |---|---|
 | Governance | [Architecture Principles](../governance/architecture-principles.md), [Development Workflow](../governance/development-workflow.md) |
-| Foundation provenance | [Archived Architecture Foundation Plan](../changes/archive/architecture-foundation/plan.md), [archived Target Architecture](../changes/archive/architecture-foundation/target-architecture.md) |
-| Characterization Change | [AF-04 plan](../changes/archive/af-04-characterization-fitness/plan.md) |
 
 Future changes to migration order or authority require an accepted Change/authority update; they must not be introduced silently in implementation.

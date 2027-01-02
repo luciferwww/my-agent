@@ -3,7 +3,6 @@
 > Status: Accepted
 > Decision date: 2026-09-24
 > Owner: Project owner
-> Related Change: [WebSocket Channel Extension](../changes/archive/websocket-channel-extension/plan.md)
 > Supersedes: WebSocket Built-in/default/liveness clauses of [ADR-013](adr-013-standalone-host-arguments-and-channels.md)
 > Refines: [ADR-014](adr-014-extension-packages-and-runtime-composition.md) by making reusable first-party Channel transports Extension-delivered
 
@@ -105,7 +104,6 @@ dependency resolution, served HTML, a real WebSocket Turn, no default browser
 launch, optional launch behavior, zero-Channel Standalone startup, CLI-only
 lifecycle, old-path removal, full regression, and independent review.
 
-These conditions were satisfied on 2026-09-24. See the
-[WCE-4 validation record](../changes/archive/websocket-channel-extension/wce-4-validation.md).
+These conditions were satisfied and accepted on 2026-09-24.
 
 Process authority: [Development Workflow](../governance/development-workflow.md).

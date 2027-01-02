@@ -6,11 +6,10 @@
 > Superseded: 2026-09-16
 > Owner: Project owner
 > Authority: Durable decision
-> Related Plan: [Unified Workspace Configuration and Standalone Service Host](../changes/archive/unified-workspace-configuration-and-standalone-service-host/plan.md)
 > Amended: 2026-09-15 — Workspace state also moves to root paths; `.agent` is retired
 > Amended: 2026-09-15 — accepted SSH-0 adds the bounded `host` namespace and Host projection
-> Accepted amendment: [Workspace Configuration and State Layout Specification](../changes/archive/unified-workspace-configuration-and-standalone-service-host/workspace-configuration-specification.md)
-> Supersedes: the configuration-location portions of the current Configuration and Extension Acquisition contracts; authority transfers during the related Change
+> Accepted amendment: Workspace Configuration and State Layout Specification (2026-09-15); its stable authority transferred to the Configuration and Standalone Service Host Specifications during delivery
+> Supersedes: the configuration-location portions of the current Configuration and Extension Acquisition contracts; authority transferred during the related delivery
 
 ## Context
 

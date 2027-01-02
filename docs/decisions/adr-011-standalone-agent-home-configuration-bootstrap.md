@@ -3,15 +3,13 @@
 > Status: Accepted
 > Decision date: 2026-09-16
 > Owner: Project owner
-> Related Plan/Specification: [Standalone Agent Home Configuration Bootstrap](../changes/archive/standalone-agent-home-configuration-bootstrap/plan.md) and [Standalone Agent Home Configuration Bootstrap Specification](../changes/archive/standalone-agent-home-configuration-bootstrap/standalone-agent-home-configuration-bootstrap-specification.md)
 > Supersedes: none
 > Refines: [ADR-010](adr-010-install-and-agent-home-ownership.md) configuration initialization; its ownership decision remains accepted
 > Refined by: [ADR-012](adr-012-agent-home-path-unification.md), which allows standalone selection of Agent Home while preserving this document's bootstrap behavior for the selected path
 
-Owner-approved [Dynamic Settings](../changes/archive/dynamic-settings/specification.md)
-restored exclusive missing-only `{}` creation on 2026-11-10 and removed the terminal
-wizard. Platform ownership, strict physical loading and independent Core Context
-ownership remain.
+The owner-approved Dynamic Settings delivery restored exclusive missing-only `{}`
+creation on 2026-11-10 and removed the terminal wizard. Platform ownership, strict
+physical loading and independent Core Context ownership remain.
 
 ## Context
 

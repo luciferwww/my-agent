@@ -3,7 +3,6 @@
 > Status: Accepted
 > Decision date: 2026-09-16
 > Owner: Project owner
-> Related Plan/Specification: [Standalone Host Source Layout and npm Distribution](../changes/archive/standalone-host-source-layout-and-npm-distribution/plan.md) and [Standalone Host Layout and npm Distribution Specification](../changes/archive/standalone-host-source-layout-and-npm-distribution/standalone-host-layout-and-npm-distribution-specification.md)
 > Supersedes: None; refines the source/build ownership recorded by the [Standalone Service Host Specification](../specifications/standalone-service-host.md)
 
 ## Context

@@ -6,7 +6,6 @@
 - **Version:** 1.6
 - **Date:** 2026-09-15
 - **Owner:** Project owner
-- **Source Plan:** [Archived Architecture Foundation Plan](../changes/archive/architecture-foundation/plan.md) AF-02
 
 This document defines the canonical terminology used in the my-agent target architecture. The definitions express target semantics; they do not imply that the current implementation has completed the corresponding boundaries. Facts about the current implementation must still be assessed according to each document's own status.
 

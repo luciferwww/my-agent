@@ -3,7 +3,6 @@
 > Status: Accepted
 > Decision date: 2026-09-18
 > Owner: Project owner
-> Related Plan/Specification: [Session Identity and Management Plan](../changes/archive/session-identity-and-management/plan.md), [Session Management Specification](../changes/archive/session-identity-and-management/session-management-specification.md)
 > Supersedes: none
 
 ## Context

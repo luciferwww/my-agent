@@ -1,11 +1,10 @@
 # ADR-020: Session-addressed Presentation Subscription and Ephemeral Child Observation
 
-> Status: Accepted
+> Status: Accepted; descendant delivery and the bundled independent viewer partially superseded by ADR-042
 > Decision date: 2026-10-13
 > Owner: Project owner
-> Related Plan/Specification: [Plan](../changes/archive/session-addressed-subagent-observation/plan.md) and [Specification](../changes/archive/session-addressed-subagent-observation/specification.md)
 > Supersedes: none
-> Partial successor: [Ancestor execution presentation decision](../changes/archive/session-execution-presentation/decision.md), accepted 2026-11-03 and owner-accepted/archived 2026-11-06, replaces descendant delivery and the bundled independent viewer design. Ancestor retention, realtime delivery and inline viewer replacement are implemented as of 2026-11-04. Explicit membership, control, read-only Child and TTL ownership remain in force.
+> Partial successor: [ADR-042](adr-042-ancestor-execution-presentation.md), accepted 2026-11-03 and owner-accepted 2026-11-06, replaces descendant delivery and the bundled independent viewer design. Ancestor retention, realtime delivery and inline viewer replacement are implemented as of 2026-11-04. Explicit membership, control, read-only Child and TTL ownership remain in force.
 
 ## Context
 
@@ -99,7 +98,7 @@ Restart may end retention earlier.
 
 ## Validation
 
-The related Specification defines admission, ordering, History, retention,
+The accepted design defines admission, ordering, History, retention,
 client, failure, regression, and build acceptance. In particular, validation
 must prove that unknown subscriptions do not allocate membership, preparing
 state precedes `subagent_start`, unsubscribe never controls execution, and

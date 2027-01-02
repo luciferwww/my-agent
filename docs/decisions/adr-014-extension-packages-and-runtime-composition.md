@@ -7,7 +7,7 @@
 > 权威：长期架构决策
 > 替代：原 ADR-005 Extension、Registry、Composition 与 Runtime Lifecycle 决策
 > 修订：ADR-013 中由 Standalone 观察 secondary Channel failure 并输出 warning 的条款
-> 2026-11-10 修订已实施：移除全局 Extension 开关，默认发现加载所有未显式禁用的 Extension；见已交付验证的 [Dynamic Settings Specification](../changes/archive/dynamic-settings/specification.md)，owner 已授权收尾提交
+> 2026-11-10 修订已实施并验证：移除全局 Extension 开关，默认发现加载所有未显式禁用的 Extension；owner 已授权收尾提交
 
 ## 背景
 
