@@ -162,16 +162,22 @@ export type AsyncToolTranscriptRecord =
   | HostTaskCompletionRecord
   | TurnAbortedRecord;
 
-/** Persisted Compaction summary record. */
+/**
+ * Explicit retained-message boundary at a Compaction checkpoint.
+ * `none` retains no message through the marker's parent, which is the active
+ * message leaf captured at commit; messages appended afterwards still replay.
+ */
+export type CompactionBoundary =
+  | { readonly kind: 'messages'; readonly firstKeptEntryId: string }
+  | { readonly kind: 'none' };
+
+/** Persisted Compaction summary record (Transcript v4+). */
 export interface CompactionRecord extends TranscriptEntryBase {
   type: 'compaction';
   /** Model-generated history summary, or a fallback summary on failure. */
   summary: string;
-  /**
-  * ID of the first retained message. loadHistory() uses it to omit compacted
-  * messages and prepend the summary.
-   */
-  firstKeptEntryId: string;
+  /** Explicit retained boundary; never inferred from a missing or made-up ID. */
+  boundary: CompactionBoundary;
   /** Estimated token count before Compaction, including the safety margin. */
   tokensBefore: number;
   /** Estimated token count after Compaction, including the safety margin. */
@@ -306,7 +312,7 @@ export interface SessionStore {
 
 export interface TranscriptState {
   /** Transcript root schema version. */
-  version?: 1 | 2 | 3;
+  version?: 1 | 2 | 3 | 4;
   /** Record index by ID. */
   byId: Map<string, TranscriptEntry>;
   /** Active branch leaf. */

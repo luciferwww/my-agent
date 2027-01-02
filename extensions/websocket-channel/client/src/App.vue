@@ -22,6 +22,14 @@ import {
 } from './client/history';
 import { applyExecutionHistoryPage, buildExecutionPresentation } from './client/execution';
 import { applyBackgroundToolDelta, replaceBackgroundTools } from './client/background-tools';
+import {
+  formatInputBudgetTokens as formatBudgetTokenCount,
+  inputBudgetOptions,
+  inputTokenLimitForRequest,
+  modelInputTokenBudget,
+  reconcileInputBudgetSelection,
+} from './client/input-budget';
+import { composerModelName } from './client/model-presentation';
 import { parseServerMessage } from './client/protocol';
 import { configuredWebSocketUrl, SocketClient } from './client/socket';
 import { SettingsRequests } from './client/settings';
@@ -164,6 +172,10 @@ function createClientId() {
             get() { return this.activeSessionState.reasoningSelection; },
             set(value) { this.activeSessionState.reasoningSelection = value; },
           },
+          inputBudgetSelection: {
+            get() { return this.activeSessionState.inputBudgetSelection; },
+            set(value) { this.activeSessionState.inputBudgetSelection = value; },
+          },
           draft: {
             get() { return this.activeSessionState.draft; },
             set(value) { this.activeSessionState.draft = value; },
@@ -298,6 +310,31 @@ function createClientId() {
           showEffortControl() {
             return this.effortOptions.length > 0;
           },
+          selectedModelInputTokenBudget() {
+            return modelInputTokenBudget(this.selectedModelDetails?.model);
+          },
+          showContextControl() {
+            return this.selectedModelDetails !== null;
+          },
+          inputBudgetOptions() {
+            return inputBudgetOptions(this.selectedModelInputTokenBudget);
+          },
+          inputBudgetTriggerLabel() {
+            const selection = reconcileInputBudgetSelection(
+              this.activeSessionState.inputBudgetSelection,
+              this.selectedModelInputTokenBudget,
+            );
+            if (typeof selection === 'number') return formatBudgetTokenCount(selection);
+            const budget = this.selectedModelInputTokenBudget;
+            return budget === null ? 'Model default' : formatBudgetTokenCount(budget);
+          },
+          currentInputTokenLimit() {
+            const selection = reconcileInputBudgetSelection(
+              this.activeSessionState.inputBudgetSelection,
+              this.selectedModelInputTokenBudget,
+            );
+            return inputTokenLimitForRequest(selection);
+          },
           reasoningSelectionValid() {
             const thinking = this.reasoningSelection.thinking;
             const effort = this.reasoningSelection.effort;
@@ -335,9 +372,9 @@ function createClientId() {
           },
           modelPickerLabel() {
             if (!this.modelCatalog) return 'Loading models…';
-            return this.selectedModelDetails?.model.displayName
-              ?? this.selectedModelDetails?.model.modelId
-              ?? 'No models available';
+            const details = this.selectedModelDetails;
+            if (!details) return 'No models available';
+            return composerModelName(details.reference.providerId, details.model);
           },
           pendingApprovalCount() {
             return this.focusedApprovals.length;
@@ -715,16 +752,33 @@ function createClientId() {
           },
           selectModel(providerId, modelId) {
             const reference = Object.freeze({ providerId, modelId });
+            if (!this.sameModelReference(this.modelSelection, reference)) {
+              this.activeSessionState.inputBudgetSelection = 'unset';
+            }
             this.modelSelection = reference;
             this.modelSelectionSource = 'user';
             this.reconcileReasoningSelection();
+            this.reconcileInputBudgetSelection();
           },
           clearModelSelection() {
             this.modelSelection = null;
             this.modelSelectionSource = 'none';
             this.reasoningSelection.thinking = 'default';
             this.reasoningSelection.effort = 'default';
+            this.activeSessionState.inputBudgetSelection = 'unset';
             this.closeSidebarTransientUi();
+          },
+          selectInputBudget(value) {
+            const state = this.activeSessionState;
+            state.inputBudgetSelection = value === 'model-default' || (
+              typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+            ) ? value : reconcileInputBudgetSelection('unset', this.selectedModelInputTokenBudget);
+          },
+          reconcileInputBudgetSelection() {
+            this.activeSessionState.inputBudgetSelection = reconcileInputBudgetSelection(
+              this.activeSessionState.inputBudgetSelection,
+              this.selectedModelInputTokenBudget,
+            );
           },
           sameModelReference(left, right) {
             return left !== null
@@ -814,6 +868,7 @@ function createClientId() {
               }
             }
             this.reconcileReasoningSelection();
+            this.reconcileInputBudgetSelection();
             this.closeSidebarTransientUi();
           },
           sendMessage() {
@@ -852,6 +907,7 @@ function createClientId() {
               message: wireMessage,
               modelReference: this.requestModelReference,
               reasoning: this.currentReasoningPreference(),
+              inputTokenLimit: this.currentInputTokenLimit,
               isSteer,
               attachmentCount: this.attachments.length,
             };
@@ -884,6 +940,7 @@ function createClientId() {
                 options: {
                   ...(turn.modelReference ? { modelReference: turn.modelReference } : {}),
                   reasoning: turn.reasoning,
+                  ...(turn.inputTokenLimit === undefined ? {} : { inputTokenLimit: turn.inputTokenLimit }),
                 },
               });
             } catch (error) {
@@ -1604,7 +1661,11 @@ function createClientId() {
           :model-controls-disabled="pendingApprovalCount > 0"
           :show-thinking-control="showThinkingControl"
           :show-effort-control="showEffortControl"
+          :show-context-control="showContextControl"
           :reasoning-selection="reasoningSelection"
+          :input-budget-selection="inputBudgetSelection"
+          :input-budget-trigger-label="inputBudgetTriggerLabel"
+          :input-budget-options="inputBudgetOptions"
           :reasoning-constraint-notice="reasoningConstraintNotice"
           :is-connected="isConnected"
           :format-reasoning-option="formatReasoningOption"
@@ -1617,6 +1678,7 @@ function createClientId() {
           @model-picker-opening="checkModelCatalogAge"
           @picker-opening="$refs.sidebarPanel?.closeTransientUi()"
           @select-reasoning-option="selectReasoningOption"
+          @select-input-budget="selectInputBudget"
         />
       </template>
       <ApprovalPanel

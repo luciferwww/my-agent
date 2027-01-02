@@ -38,6 +38,7 @@ export type {
   ProviderModelFacts,
   ProviderProjectionEntry,
   ProviderModelSnapshot,
+  ProviderCatalogBudgetFacts,
   ProviderCatalogModel,
   ProviderModelResult,
   ReasoningCapabilities,

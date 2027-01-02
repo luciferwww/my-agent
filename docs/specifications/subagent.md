@@ -1,7 +1,7 @@
 # Subagent Specification
 
 > Status: Stable Authority
-> Contract status: Implemented; tool-owned authorization and deny-only amendment locally verified
+> Contract status: Implemented; tool-owned authorization and deny-only amendment locally verified; retained Child Session lookup facts synchronized 2027-01-02
 > Accepted: 2026-12-03
 > Validation status: Local Root/Child binding and regression verified; new-action real Reviewer quality and live Child owner workflow remain unverified
 > Authority: Stable base Subagent contract
@@ -58,7 +58,7 @@ its own current policy; already admitted Root/Child Turns retain their selection
 Settings persistence precedes synchronous publication, and unrelated startup-only
 fields are never applied by a Tool-policy save.
 
-Depth and capability derive from explicit Parent/Child execution context rather than Session identity. `agents.maxSubagentDepth` is global, while effective `task` Tool policy controls whether an individual Agent can delegate. Every Child Turn independently applies global `agents.maxLlmCallsPerTurn`; profiles cannot override Runner policy and do not inherit Parent remaining capacity. Each accepted Child receives a fresh canonical `sessionId` and a root-only transient Transcript with caller provenance. It has no Session Store entry, never appears in get/list, and is removed at terminal cleanup or subsequent startup recovery. Runtime removes `task` beyond the allowed depth.
+Depth and capability derive from explicit Parent/Child execution context rather than Session identity. `agents.maxSubagentDepth` is global, while effective `task` Tool policy controls whether an individual Agent can delegate. Every Child Turn independently applies global `agents.maxLlmCallsPerTurn`; profiles cannot override Runner policy and do not inherit Parent remaining capacity. Each accepted Child receives a fresh canonical `sessionId` and its own transient Child Transcript with caller provenance. A Child has a `kind: 'subagent'` Session Store entry and, while retained, is resolvable through read-only Session observation and History APIs with `SubagentSessionEntry`; it is excluded from ordinary Chat discovery and `list_sessions`. Completed or recovered Child transcripts follow the bounded Subagent retention and expiry cleanup lifecycle rather than becoming ordinary Chat Sessions. Runtime removes `task` beyond the allowed depth.
 
 ## Execution contract
 

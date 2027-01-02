@@ -1,8 +1,14 @@
 # Turn Input Budget and Built-in Output Defaults
 
-> Status: Accepted and implemented; locally validated on 2027-01-01; not yet owner-accepted for archive
+> Status: Accepted and implemented; locally validated on 2027-01-01; amended and locally validated on 2027-01-02 for local opaque-replay estimation and removed replay-specific rejection; owner-accepted and archived on 2027-01-02
 > Date: 2026-12-31
 > Approved: 2027-01-01; project owner accepted all four resolutions in 4.1-4.4.
+> Amended: 2027-01-02; complete Thinking replay uses a conservative local
+> estimate under the same budget routes, with no unavailable route or
+> caller-budget replay rejection.
+> Manual acceptance: on 2027-01-02 the project owner reported that manual
+> testing showed no remaining replay error, then confirmed the checked scope
+> passed and accepted it for archive.
 > Authority documents and current architecture record the implemented,
 > locally validated behavior.
 > Scope: Root Turn request options and the Built-in model-level output default
@@ -150,9 +156,11 @@ generation request, and a Turn that cannot fit or verify it fails explicitly.
    definitions, history, and current input (including projected attachment
    content); or, where a valid usage anchor exists, measured input usage plus
    the estimated uncovered increment. This is a budget prediction, not
-   tokenizer-exact enforcement. The Provider still enforces the real context
-   window, and a normalized upstream overflow follows the existing Compaction
-   path.
+   tokenizer-exact enforcement. Complete Thinking not covered by a valid usage
+   anchor adds a conservative estimate of its opaque replay to the visible
+   text, using the serialization heuristic in point 5. The Provider still
+   enforces the real context window, and a normalized upstream overflow follows
+   the existing Compaction path.
 3. **Overflow and exhaustion.** An estimate above the effective budget takes
    the existing routes: Layer 1 tool-result pruning, Layer 1.5 aggregate
    pruning, and summary Compaction with the existing bounded retry count. When
@@ -168,15 +176,24 @@ generation request, and a Turn that cannot fit or verify it fails explicitly.
    invocation with an explicit error that the input exceeds the selected input
    budget while Compaction is disabled; the message must also be accurate when
    no images are present.
-5. **Unsizable reasoning replay.** When complete Thinking replay is not covered
-   by a valid usage anchor, Runner cannot estimate that part of the input;
-   today it logs a warning and defers to the Provider. With a caller budget
-   active, that deferral would silently leave the caller's number unenforced,
-   because the Provider does not receive it. Fail explicitly before the model
-   call with an error identifying unsizable reasoning replay. Without a caller
-   budget, today's warning-and-defer behavior is unchanged. The rejected
-   alternative, treating a caller cap as best effort in this case, allows the
-   cap to be exceeded without any caller-visible failure.
+5. **Opaque reasoning replay.** Complete Thinking replay not covered by a
+   valid usage anchor is estimated locally rather than treated as unsizable.
+   Raw estimation charges its visible text at `chars/4` and its serialized
+   Provider replay at the more conservative `chars/3`, then applies the same
+   overall safety margin as other input. Core measures serialization length
+   without interpreting the opaque payload. This is a predictive estimate, not
+   a provider-tokenizer guarantee. Every input has a numeric local estimate and
+   follows the normal fits, pruning or Compaction routes in point 3, whether or
+   not a caller budget is active. There is no `unavailable` budget route,
+   warning-and-defer bypass, or replay-specific caller-budget rejection. The
+   Provider's actual context limit and normalized overflow recovery remain the
+   backstop for estimation error.
+
+   This amendment supersedes the earlier decision to reject complete replay
+   under an active caller budget. That rejection made the numeric `512K` default
+   fail on ordinary second Turns containing same-source replay. The caller cap
+   remains a tightening of the existing input budget, not a separate replay
+   policy.
 6. **Coverage.** The budget covers the Root Turn's main model inputs only. It
    does not cover Compaction's summary invocation, Smart Approval or Reviewer
    evaluations, Model Test, or any Child or Host-origin invocation. Those keep
@@ -289,10 +306,13 @@ Settings new/changed/cleared Max output round-trips only
   An omitted budget retains the existing no-caller-cap behavior.
 - A steering message with different model, Reasoning, or budget options does
   not change the active Turn's settings or its eligibility to accept steering.
-- Budget failures are explicit: overflow after exhausted Compaction retries,
-  overflow with Compaction disabled and text-only input, and unsizable
-  Reasoning replay under an active caller budget each fail without sending the
-  over-budget request; preflight failures do not persist current input.
+- Budget failures are explicit for estimated overflow: overflow after exhausted
+  Compaction retries, overflow with Compaction disabled and text-only input
+  fail without sending the over-budget request; preflight failures do not
+  persist current input. Complete same-source Thinking replay is charged by the
+  local estimator and succeeds when it fits under a numeric caller budget;
+  excess replay routes through ordinary pruning or Compaction. No replay
+  presence alone causes rejection.
 - The Compaction summary invocation is unaffected by the caller budget.
 - Child Turns and idle Host continuations run with model-derived budgets and
   no inherited caller cap.
@@ -336,11 +356,13 @@ describe the delivered contract. The delivered changes are:
   Caller-budget preflight also runs with Compaction disabled and text-only
   input; overflow fails before persistence or invocation. With Compaction
   disabled, eligible text-only continuations check the full effective budget.
-  Complete Thinking replay not covered by a valid usage anchor fails explicitly
-  when a caller budget is active, while omission keeps the existing deferred
-  Provider behavior. The summary invocation keeps its separate output default
-  and is outside the caller budget. See
-  [AgentRunner.ts](../../../../src/core/runner/AgentRunner.ts).
+  Complete Thinking replay not covered by a valid usage anchor is charged
+  locally as visible text plus serialized replay, and follows those same
+  routes without a caller-budget rejection. The `unavailable` route and its
+  warning-and-defer branch are removed. The summary invocation keeps its
+  separate output default and is outside the caller budget. See
+  [AgentRunner.ts](../../../../src/core/runner/AgentRunner.ts) and
+  [token-estimation.ts](../../../../src/core/runner/context/token-estimation.ts).
 - Bundled client: [App.vue](../../../../extensions/websocket-channel/client/src/App.vue)
   sends its existing Model and Reasoning selections under `options`. No
   composer input-budget control, tier default, custom-number entry, or Settings
@@ -408,5 +430,10 @@ Locally validated on Windows on 2027-01-01 after the final source edits:
 
 Real-provider network calls and the full installed-package release gate were
 not rerun; the change keeps protocol-client behavior covered by existing unit
-tests and the build's packaged Host audit. Owner acceptance and archive remain
-pending.
+tests and the build's packaged Host audit.
+
+After the 2027-01-02 opaque-replay estimation amendment, `npm run test:all`
+passed (185 files, 2578 passed, 19 skipped), and `npm run lint` and
+`npm run build` passed, including client and Host verification. The project
+owner accepted the amended delivered scope for archive on 2027-01-02 after the
+manual replay check found no remaining issue.

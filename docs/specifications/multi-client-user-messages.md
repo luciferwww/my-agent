@@ -1,8 +1,8 @@
 # Multi-client User Messages Specification
 
 > Status: Stable Authority
-> Contract status: Implemented and Validated
-> Verified: 2026-09-28
+> Contract status: Implemented and Validated; event attachment and reasoning fields synchronized on 2027-01-02
+> Verified: 2026-09-28 (base contract); 2027-01-02 (current event shape checked against implementation)
 > Authority: Stable multi-client user-message contract
 
 ## Scope
@@ -17,7 +17,7 @@ interface AttachmentSummary {
   name?: string;
   bytes?: number;
   mime?: string;
-  attachmentId?: string;
+  path?: string;
 }
 
 type UserMessageEvent = {
@@ -26,6 +26,7 @@ type UserMessageEvent = {
   messageId: string;
   content: string;
   attachmentSummaries?: AttachmentSummary[];
+  reasoning?: ReasoningPreference;
   originClientId: string | null;
   timestamp: number;
 };
@@ -45,7 +46,8 @@ A standalone `run_start.originMessageId` equals the originating message ID. A st
 
 - Emit once after successful assembly and immediately before FIFO append.
 - String input becomes text without summaries; text blocks join with two newlines.
-- Stored images produce summaries with the Attachment ID, MIME, and byte count; unknown/future blocks produce `other`.
+- Session-owned `image_file` inputs produce `image` summaries with MIME type, byte count, and their Session-relative file `path`. An inline image block accepted during assembly produces bounded MIME type and byte-count summary fields without exposing its data; unknown/future blocks produce `other`.
+- When intake normalized a structured reasoning preference, the event carries that optional `reasoning` metadata. It describes the submitted message and does not change an active Turn when the message is later claimed as steering.
 - Raw base64 and source data never enter event JSON.
 - Degenerate input emits neither event nor Run.
 - Attachment validation is atomic; any failure rejects the complete input before this event, queueing, or Provider invocation.
@@ -69,4 +71,4 @@ Cover intake and binding event shapes; standalone ordering `user_message -> run_
 
 ## Related authority
 
-[Channels](../architecture/channels.md) owns transport facts, [Runtime](../architecture/runtime.md) owns routing, and [Attachments](attachments-support.md) owns Media/drop semantics.
+[Channels](../architecture/channels.md) owns transport facts, [Runtime](../architecture/runtime.md) owns routing, and [Session-Owned Image Files](session-owned-image-files.md) owns current upload storage and media semantics.

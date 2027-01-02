@@ -262,7 +262,7 @@ describe('ancestor presentation retention', () => {
     expect(raw).not.toContain('"replay"');
     expect(raw).not.toContain('private-invocation');
     expect(raw).not.toContain('private-connection');
-    expect(transcript.loadTranscript(join(directory, 'sessions', `${a.sessionId}.jsonl`)).version).toBe(3);
+    expect(transcript.loadTranscript(join(directory, 'sessions', `${a.sessionId}.jsonl`)).version).toBe(4);
   });
 
   it.each([1, 2])('atomically upgrades a v%i ancestor without replacing native IDs', async version => {

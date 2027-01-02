@@ -127,7 +127,7 @@ describe('BuiltinLlmProvider', () => {
       } },
     });
     expect((await provider.entry.getModelCatalog()).models).toEqual([
-      { modelId: catalogModelId, displayName: 'Local Relay / Model' },
+      { modelId: catalogModelId, displayName: 'Local Relay / Model', budgetFacts: { effectiveContextLimit: 131072 } },
     ]);
   });
 

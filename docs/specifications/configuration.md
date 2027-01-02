@@ -1,8 +1,8 @@
 # Configuration Specification
 
 > Status: Stable Authority
-> Contract status: Existing contracts implemented; Built-in multi-source contract implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; removal of the Built-in per-model `outputTokenLimit` registration policy and explicit rejection of that field accepted on 2027-01-01, implemented and locally validated on 2027-01-01
-> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (Built-in output-default removal)
+> Contract status: Existing contracts implemented; Built-in multi-source contract implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; removal of the Built-in per-model `outputTokenLimit` registration policy and explicit rejection of that field accepted on 2027-01-01, implemented and locally validated on 2027-01-01; dynamically published default/named Skills synchronized on 2027-01-02
+> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (Built-in output-default removal); 2027-01-02 (Skills publication checked against implementation)
 > Authority: Stable Agent configuration contract
 
 ## Scope
@@ -121,8 +121,12 @@ Except for the explicitly rejected retired tools.allow field, unknown Agent
 content is omitted from the applied projection without detection,
 conversion or repair. The raw editing document remains intact. `agents.list[]`
 identity, enablement, description and model are metadata, not capability leaves.
-Global execution fields, shared Tool defaults and named enabled/Tool overrides
-support dynamic publication; other Agent defaults remain startup-only.
+Global execution fields, shared Tool defaults, default and named Skills
+selections, and named enabled/Tool-policy overrides support dynamic
+publication; other Agent defaults remain startup-only. Skills saves publish
+through the same prepared Agent policy as Tool and enablement changes, so new
+Root and Child Turns use the latest selection while already admitted Turns
+retain theirs.
 Settings may save/reset the three global execution fields independently through
 `agents:execution`, preserving all other document content. Module-composed
 defaults and resolved saved values are projected without a duplicate startup

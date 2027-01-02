@@ -1,7 +1,7 @@
 # Agent Management Specification
 
 > Status: Accepted
-> Contract status: Base owner-accepted; deny-only amendment implemented and locally verified, awaiting owner acceptance
+> Contract status: Base owner-accepted; deny-only amendment implemented and locally verified, awaiting owner acceptance; current Global Settings editor inventory synchronized on 2027-01-02
 > Date: 2026-11-11
 > Owner: Project owner
 > Decision: [ADR-023](../decisions/adr-023-agent-definition-discovery-and-settings.md)
@@ -372,17 +372,24 @@ selecting a Child Turn's profile. Pass that immutable policy to AgentRunner;
 Agent execution does not read `config.json` or query changing shared defaults.
 Already admitted Turns retain their selected policies.
 
-Tool defaults and Skills selections under `agents.defaults` are dynamic. Other `agents.defaults`
-fields retain startup-only application; this does not add memory, Context or
-compaction editors or change their existing Child support.
+Tool defaults and Skills selections under `agents.defaults` are dynamic. Other
+`agents.defaults` fields retain startup-only application; this contract does
+not define Context or compaction editors or change their existing Child
+support. Memory enablement has its own global `agents.memory` section and
+startup-applied lifecycle rather than an `agents.defaults` override.
 
 ### Per-Agent settings
 
 The Agents group alongside LLM and Extensions contains Global settings and
-Agent list. Global settings opens independent Execution policy, Default Tool
-permissions and Default Skills editors. Execution policy has steering, non-negative delegation depth and
-an optional positive Model-call limit and per-field reset. Each editor saves
-independently, without restart.
+Agent list. Global settings opens independent Execution policy, Sandbox,
+Memory, Default Tool permissions and Default Skills editors. Execution policy
+has steering, non-negative delegation depth and an optional positive
+Model-call limit and per-field reset. Execution policy, Default Tool
+permissions and Default Skills save independently and apply to subsequent
+Turns without restart. Sandbox and Memory retain their separate application
+lifecycles: Sandbox applies to new Root Turns without a service restart, while
+the global `agents.memory` enablement saves require restart. The bundled
+[Channel contract](channel.md#core-contracts) owns their presentation details.
 
 Agent list contains the built-in general-purpose type, discovered definitions
 and unmatched saved overrides, with compact rows showing ID, effective

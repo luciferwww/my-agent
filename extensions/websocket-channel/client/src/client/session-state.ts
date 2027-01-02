@@ -8,6 +8,7 @@ import type {
 } from './history';
 import type { LlmCallBoundary } from './conversation';
 import type { BackgroundToolRow } from './background-tools';
+import type { InputBudgetSelection } from './input-budget';
 
 export type PermissionMode = 'manual' | 'smart' | 'allow_all';
 
@@ -16,6 +17,7 @@ export interface SessionUiState {
   modelSelection: Readonly<{ providerId: string; modelId: string }> | null;
   modelSelectionSource: 'none' | 'user' | 'default' | 'fallback';
   reasoningSelection: { thinking: string; effort: string };
+  inputBudgetSelection: InputBudgetSelection;
   chatItems: PresentationItem[];
   turnMap: Record<string, PresentationItem>;
   activeTurnId: string | null;
@@ -53,6 +55,7 @@ export function createSessionUiState(
     modelSelection: preferences?.modelSelection ? Object.freeze({ ...preferences.modelSelection }) : null,
     modelSelectionSource: preferences?.modelSelectionSource ?? 'none',
     reasoningSelection: preferences ? { ...preferences.reasoningSelection } : { thinking: 'default', effort: 'default' },
+    inputBudgetSelection: 'unset',
     chatItems: [],
     turnMap: {},
     activeTurnId: null,

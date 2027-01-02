@@ -94,7 +94,7 @@ describe('token-estimation', () => {
       expect(estimateMessageTokens(msg)).toBe(68);
     });
 
-    it('estimates message with mixed blocks', () => {
+    it('estimates mixed blocks and leaves partial Thinking without replay', () => {
       const msg: ChatMessage = {
         role: 'assistant',
         content: [
@@ -105,6 +105,30 @@ describe('token-estimation', () => {
       const tokens = estimateMessageTokens(msg);
       // text: 25, tool_use: >0, + 4 overhead
       expect(tokens).toBeGreaterThan(29);
+
+      const partial: ChatMessage = {
+        role: 'assistant',
+        content: [{ type: 'thinking', id: 'thinking-0', status: 'partial', text: 'reasoning '.repeat(10) }],
+      };
+      expect(estimateMessageTokens(partial)).toBe(4);
+    });
+
+    it('charges visible text and serialized Provider replay for complete Thinking', () => {
+      const text = 'Visible reasoning '.repeat(10);
+      const shortReplay = { format: 'provider.reasoning.v1', payload: { opaque: 'state' } };
+      const longReplay = { format: 'provider.reasoning.v1', payload: { opaque: 's'.repeat(3000) } };
+      const message = (replay: typeof shortReplay): ChatMessage => ({
+        role: 'assistant',
+        content: [{ type: 'thinking', id: 'thinking-0', status: 'complete', text, replay }],
+      });
+
+      const expectedShort = 4 + Math.ceil(text.length / 4) + Math.ceil(JSON.stringify(shortReplay).length / 3);
+      const shortTokens = estimateMessageTokens(message(shortReplay));
+      expect(shortTokens).toBe(expectedShort);
+      expect(shortTokens).toBeGreaterThan(4 + Math.ceil(text.length / 4));
+      expect(estimateMessageTokens(message(longReplay))).toBeGreaterThan(shortTokens + 900);
+      expect(estimatePromptTokens({ messages: [message(shortReplay)] }))
+        .toBe(Math.ceil(expectedShort * SAFETY_MARGIN));
     });
   });
 

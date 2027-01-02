@@ -40,7 +40,7 @@ describe('Built-in LLM Provider Runtime Unit', () => {
       getModelCatalog: expect.any(Function),
     }));
     expect((await registerProvider.mock.calls[0]![0].getModelCatalog()).models).toEqual([
-      { modelId: 'relay:model-a', displayName: 'relay / Model A' },
+      { modelId: 'relay:model-a', displayName: 'relay / Model A', budgetFacts: { effectiveContextLimit: 131072 } },
     ]);
     expect(createClient).toHaveBeenCalledOnce();
   });

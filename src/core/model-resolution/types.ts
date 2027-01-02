@@ -90,6 +90,11 @@ export type ProviderModelResult =
       readonly message: string;
     };
 
+export type ProviderCatalogBudgetFacts =
+  Required<Pick<ProviderModelFacts, 'effectiveContextLimit'>>
+  & Pick<ProviderModelFacts, 'maximumContextTokens' | 'maximumPromptTokens' | 'maximumOutputTokens'>
+  & { readonly outputTokenLimit?: number };
+
 export interface ProviderCatalogModel {
   readonly modelId: string;
   readonly displayName?: string;
@@ -98,6 +103,8 @@ export interface ProviderCatalogModel {
     readonly mediaKinds?: readonly string[];
     readonly reasoning?: ReasoningCapabilities;
   };
+  /** Internal inputs for deriving the public catalog budget; never sent to clients. */
+  readonly budgetFacts?: ProviderCatalogBudgetFacts;
 }
 
 export interface ProviderProjectionEntry {

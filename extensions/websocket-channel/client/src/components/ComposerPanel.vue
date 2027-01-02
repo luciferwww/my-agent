@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Plus, Send, Square, X } from '@lucide/vue';
 
 interface Attachment {
@@ -32,6 +32,10 @@ const emit = defineEmits<{
 }>();
 
 const fileInput = ref<HTMLInputElement>();
+const textarea = ref<HTMLTextAreaElement>();
+const inputFocused = ref(false);
+const MIN_INPUT_HEIGHT = 52;
+const MAX_INPUT_HEIGHT = 136;
 const dragDepth = ref(0);
 const dragHover = ref(false);
 const animationHint = computed(() => {
@@ -75,9 +79,35 @@ function onFileInputChange(event: Event): void {
   input.value = '';
 }
 
+function availableInputHeight(): number {
+  const viewportCeiling = typeof window === 'undefined'
+    ? MAX_INPUT_HEIGHT
+    : Math.floor(window.innerHeight * 0.32);
+  return Math.max(MIN_INPUT_HEIGHT, Math.min(MAX_INPUT_HEIGHT, viewportCeiling));
+}
+
+function resizeInput(): void {
+  const element = textarea.value;
+  if (!element) return;
+  const maximum = availableInputHeight();
+  element.style.height = 'auto';
+  const contentHeight = Number.isFinite(element.scrollHeight) ? element.scrollHeight : MIN_INPUT_HEIGHT;
+  const height = Math.max(MIN_INPUT_HEIGHT, Math.min(contentHeight, maximum));
+  element.style.height = `${height}px`;
+  element.style.overflowY = contentHeight > maximum ? 'auto' : 'hidden';
+}
+
 function updateDraft(event: Event): void {
   emit('update:modelValue', (event.target as HTMLTextAreaElement).value);
+  resizeInput();
 }
+
+watch(() => props.modelValue, () => nextTick(resizeInput));
+onMounted(() => {
+  resizeInput();
+  window.addEventListener('resize', resizeInput);
+});
+onBeforeUnmount(() => window.removeEventListener('resize', resizeInput));
 
 function formatBytes(value: number): string {
   if (value < 1024) return `${value} B`;
@@ -89,7 +119,7 @@ function formatBytes(value: number): string {
 <template>
   <footer
     class="composer"
-    :class="{ 'is-dragging': dragHover }"
+    :class="{ 'is-dragging': dragHover, 'is-input-focused': inputFocused }"
     @dragenter="onDragEnter"
     @dragover.prevent
     @dragleave="onDragLeave"
@@ -131,7 +161,11 @@ function formatBytes(value: number): string {
     <label>
       <span class="composer-message-label">Message</span>
       <textarea
+        ref="textarea"
         :value="modelValue"
+        rows="1"
+        @focus="inputFocused = true; resizeInput()"
+        @blur="inputFocused = false"
         placeholder="Message my-agent… (Shift+Enter for a new line)"
         @input="updateDraft"
         @keydown.enter.exact.prevent="emit('send')"

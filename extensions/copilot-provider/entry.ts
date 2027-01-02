@@ -112,6 +112,14 @@ export function createExtension(context: ExtensionLoadContext): LoadedRuntimeUni
           return Object.freeze({
             models: Object.freeze(bindings.map((model) => Object.freeze({
               modelId: model.modelId, ...(model.displayName ? { displayName: model.displayName } : {}),
+              ...(model.facts.effectiveContextLimit === undefined ? {} : {
+                budgetFacts: Object.freeze({
+                  effectiveContextLimit: model.facts.effectiveContextLimit,
+                  ...(model.facts.maximumContextTokens === undefined ? {} : { maximumContextTokens: model.facts.maximumContextTokens }),
+                  ...(model.facts.maximumPromptTokens === undefined ? {} : { maximumPromptTokens: model.facts.maximumPromptTokens }),
+                  ...(model.facts.maximumOutputTokens === undefined ? {} : { maximumOutputTokens: model.facts.maximumOutputTokens }),
+                }),
+              }),
               capabilities: Object.freeze({
                 ...(model.facts.toolUse === undefined ? {} : { toolUse: model.facts.toolUse }),
                 ...(model.facts.mediaKinds === undefined ? {} : { mediaKinds: model.facts.mediaKinds }),

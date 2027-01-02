@@ -1,8 +1,8 @@
 # Model Resolution Specification
 
 > Status: Stable Authority
-> Contract status: Implemented and Validated
-> Verified: 2026-11-18
+> Contract status: Implemented and Validated; Catalog input-budget projection and current nested invocation-default shape synchronized on 2027-01-02
+> Verified: 2026-11-18 (base contract); 2027-01-02 (selectable input-budget amendment checked against implementation)
 > Authority: Stable Model identity, Catalog, facts, and Turn-binding contract
 
 ## Scope
@@ -28,10 +28,12 @@ interface ProviderModelSnapshot {
 
 A Resolved Model atomically binds canonical identity, reference source,
 protocol, endpoint/deployment identity, invocation Port, and final plain
-effective/raw Context, Prompt, output, Tool, and Media facts. It also contains
-a separate frozen invocation-default object. An optional positive
-`outputTokenLimit` is clamped to known `maximumOutputTokens`; omission remains
-empty and never inherits the capability value.
+effective/raw Context, Prompt, output, Tool, Media and result-image capability
+facts (`toolResultImages`). It also contains a separate frozen
+`invocationDefaults` object. Its optional positive
+`invocationDefaults.outputTokenLimit` is clamped to known
+`maximumOutputTokens`; omission remains empty and never inherits the capability
+value.
 
 ## Resolution order and invariants
 
@@ -62,9 +64,11 @@ No first-Provider/default fallback, brand guessing, paid probing, silent
 Provider switch, or Core-owned Provider table is allowed. Optional trusted
 `maximumOutputTokens` metadata may bound Runner headroom when only a total
 Context limit is known, but does not become an invocation output cap.
-Provider descriptors may separately publish an `outputTokenLimit` invocation
-default. Active Turns keep one binding through Tool rounds and Compaction
-retries. Children resolve independently against the inherited generation.
+Provider descriptors may separately publish the nested
+`invocationDefaults.outputTokenLimit` invocation default. It is not a
+top-level descriptor field. Active Turns keep one binding through Tool rounds
+and Compaction retries. Children resolve independently against the inherited
+generation.
 
 ## Failure categories
 
@@ -73,6 +77,23 @@ Exactly: `provider_unregistered`, `connection_missing`, `connection_invalid`, `r
 ## Catalog and Channel boundary
 
 Each Provider read describes a closed, duplicate-free collection coherent with its captured `resolveModel()` facts and routing. Core validates each read and defensively freezes its listing. Runtime exposes a frozen transport-safe DTO with optional known Tool/Media and reasoning capabilities; absent capabilities remain absent. Reasoning capabilities contain only explicit `on`/`off` switches and non-default effort values, preserve Provider order, and never define a request default. A requested explicit value must be present in the resolved model facts or resolution fails as `capability_unsupported`; `default` requires no capability. `llm.defaultModel?: ModelReference` is an optional preferred reference for a Root Turn that omits an explicit selection and the Catalog's client default; it is not a fallback list and is not inherited directly by Children. Its Catalog state is `unset`, `available`, or `unavailable`. An absent or unavailable default does not select the first Provider.
+
+For selectable input budgets, Runtime publishes optional
+`inputTokenBudget?: number` on each public Catalog model. This is the
+Runner-derived prepared-input budget for that model under the Catalog's
+captured configuration generation, not model identity, the total context
+window, or proof of a Provider-native maximum. Providers may supply an internal
+optional `budgetFacts` projection containing the effective fallback, known raw
+limits and normalized invocation output default. Catalog validation requires a
+positive safe-integer effective limit, valid limit relationships and a positive
+output default clamped to known maximum output when present; malformed supplied
+facts fail the Catalog read rather than becoming an unknown value. Runtime uses
+the same `resolveInputTokenBudget` calculation as Runner with the captured
+Compaction reserve so the two capacities agree before any caller cap. Only a
+positive safe integer is published; unknown or nonpositive results omit the
+field. Raw facts, reserve configuration and output defaults do not cross the
+Channel boundary. Changing the captured configuration generation recomputes
+the value.
 
 Relay attempts bounded startup discovery but expected discovery failure warns
 and permits registration with an empty model collection. Query-driven discovery

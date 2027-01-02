@@ -53,7 +53,12 @@ export class BuiltinLlmProvider {
   constructor(config: BuiltinLlmProviderConfig, options: BuiltinLlmProviderOptions = {}) {
     const capturedConfig = captureConfig(config);
     const routes = new Map<string, BuiltinRoute>();
-    const catalogModels: { modelId: string; displayName: string; reasoning?: BuiltinModelRegistration['reasoning'] }[] = [];
+    const catalogModels: {
+      modelId: string;
+      displayName: string;
+      reasoning?: BuiltinModelRegistration['reasoning'];
+      budgetFacts: NonNullable<import('../../../core/model-resolution/index.js').ProviderCatalogModel['budgetFacts']>;
+    }[] = [];
 
     for (const source of capturedConfig.sources) {
       const clients = new Map<BuiltinProtocol, ModelInvocationPort>();
@@ -89,6 +94,12 @@ export class BuiltinLlmProvider {
           modelId: catalogModelId,
           displayName: `${source.displayName ?? source.id} / ${model.displayName ?? model.modelId}`,
           ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+          budgetFacts: {
+            effectiveContextLimit: model.maximumPromptTokens ?? model.maximumContextTokens ?? DEFAULT_BUILTIN_CONTEXT_LIMIT,
+            ...(model.maximumContextTokens === undefined ? {} : { maximumContextTokens: model.maximumContextTokens }),
+            ...(model.maximumPromptTokens === undefined ? {} : { maximumPromptTokens: model.maximumPromptTokens }),
+            ...(model.maximumOutputTokens === undefined ? {} : { maximumOutputTokens: model.maximumOutputTokens }),
+          },
         });
       }
     }
@@ -98,6 +109,7 @@ export class BuiltinLlmProvider {
       models: Object.freeze(catalogModels.map((model) => Object.freeze({
         modelId: model.modelId,
         displayName: model.displayName,
+        budgetFacts: model.budgetFacts,
         ...(model.reasoning === undefined
           ? {}
           : { capabilities: Object.freeze({ reasoning: model.reasoning }) }),

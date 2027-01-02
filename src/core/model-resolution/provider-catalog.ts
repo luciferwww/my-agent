@@ -1,5 +1,34 @@
 import { normalizeReasoningCapabilities } from './reasoning-capabilities.js';
-import type { ProviderProjectionEntry, ProviderModelSnapshot, ProviderCatalogModel, ProviderConnection } from './types.js';
+import type { ProviderCatalogBudgetFacts, ProviderProjectionEntry, ProviderModelSnapshot, ProviderCatalogModel, ProviderConnection } from './types.js';
+
+function normalizeBudgetFacts(
+  providerId: string,
+  modelId: string,
+  raw: ProviderCatalogBudgetFacts | undefined,
+): ProviderCatalogBudgetFacts | undefined {
+  if (raw === undefined) return undefined;
+  const invalid = () => new Error(`Provider "${providerId}" returned invalid budget facts for model "${modelId}".`);
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalid();
+  for (const value of [raw.effectiveContextLimit, raw.maximumContextTokens, raw.maximumPromptTokens,
+    raw.maximumOutputTokens, raw.outputTokenLimit]) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) throw invalid();
+  }
+  if (raw.effectiveContextLimit === undefined
+    || (raw.maximumContextTokens !== undefined && raw.maximumPromptTokens !== undefined
+      && raw.maximumPromptTokens > raw.maximumContextTokens)
+    || (raw.maximumContextTokens !== undefined && raw.maximumOutputTokens !== undefined
+      && raw.maximumOutputTokens > raw.maximumContextTokens)) throw invalid();
+  const outputTokenLimit = raw.outputTokenLimit === undefined ? undefined
+    : raw.maximumOutputTokens === undefined ? raw.outputTokenLimit
+      : Math.min(raw.outputTokenLimit, raw.maximumOutputTokens);
+  return Object.freeze({
+    effectiveContextLimit: raw.effectiveContextLimit,
+    ...(raw.maximumContextTokens === undefined ? {} : { maximumContextTokens: raw.maximumContextTokens }),
+    ...(raw.maximumPromptTokens === undefined ? {} : { maximumPromptTokens: raw.maximumPromptTokens }),
+    ...(raw.maximumOutputTokens === undefined ? {} : { maximumOutputTokens: raw.maximumOutputTokens }),
+    ...(outputTokenLimit === undefined ? {} : { outputTokenLimit }),
+  });
+}
 
 export async function readProviderModelCatalog(
   provider: ProviderProjectionEntry,
@@ -31,9 +60,11 @@ export async function readProviderModelCatalog(
         throw new Error(`Provider "${provider.id}" returned invalid model capabilities.`);
       }
     }
+    const budgetFacts = normalizeBudgetFacts(provider.id, model.modelId, model.budgetFacts);
     return Object.freeze({
       modelId: model.modelId,
       ...(model.displayName === undefined ? {} : { displayName: model.displayName }),
+      ...(budgetFacts === undefined ? {} : { budgetFacts }),
       ...(capabilities === undefined ? {} : {
         capabilities: Object.freeze({
           ...(capabilities.toolUse === undefined ? {} : { toolUse: capabilities.toolUse }),

@@ -327,7 +327,7 @@ describe('AgentRunner canonical Tool pipeline', () => {
       type: 'compaction', id: 'compaction-test', timestamp: new Date().toISOString(),
       summary: 'Earlier history.', tokensBefore: 100, tokensAfter: 10,
       trigger: 'manual', droppedMessages: 2,
-    }, retained.id);
+    }, { kind: 'messages', firstKeptEntryId: retained.id });
 
     const requests: ModelInvocationRequest[] = [];
     const snapshot = snapshotWithTool({

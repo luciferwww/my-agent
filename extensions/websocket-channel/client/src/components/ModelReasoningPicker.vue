@@ -1,6 +1,9 @@
 <script>
 import { nextTick } from 'vue';
-import { Check, ChevronDown } from '@lucide/vue';
+import { Check, ChevronDown, Info } from '@lucide/vue';
+import { formatInputBudgetTokens } from '../client/input-budget';
+import { composerModelName } from '../client/model-presentation';
+import { effortPickerWidth } from '../client/picker-layout';
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -8,7 +11,7 @@ function clamp(value, min, max) {
 
 export default {
   name: 'ModelReasoningPicker',
-  components: { Check, ChevronDown },
+  components: { Check, ChevronDown, Info },
   expose: ['closeTransientUi'],
   props: [
     'modelCatalog',
@@ -22,6 +25,10 @@ export default {
     'reasoningSelection',
     'reasoningConstraintNotice',
     'isConnected',
+    'showContextControl',
+    'inputBudgetSelection',
+    'inputBudgetTriggerLabel',
+    'inputBudgetOptions',
     'formatReasoningOption',
     'reasoningPickerOptions',
     'isReasoningPickerOptionDisabled',
@@ -29,7 +36,7 @@ export default {
     'isSelectedModel',
     'isRuntimeDefaultModel',
   ],
-  emits: ['pickerOpening', 'modelPickerOpening', 'selectModel', 'selectReasoningOption'],
+  emits: ['pickerOpening', 'modelPickerOpening', 'selectModel', 'selectReasoningOption', 'selectInputBudget'],
   data() {
     return {
       modelPickerOpen: false,
@@ -70,8 +77,11 @@ export default {
     reasoningControls() {
       return [
         ...(this.showThinkingControl ? [{ kind: 'thinking', label: 'Thinking' }] : []),
-        ...(this.showEffortControl ? [{ kind: 'effort', label: 'Effort' }] : []),
+        ...((this.showEffortControl || this.showContextControl) ? [{ kind: 'effort', label: 'Effort' }] : []),
       ];
+    },
+    contextOptions() {
+      return Array.isArray(this.inputBudgetOptions) ? this.inputBudgetOptions : [];
     },
   },
   watch: {
@@ -100,14 +110,32 @@ export default {
       const trigger = this.activeTrigger();
       if (!trigger) return;
       const rect = trigger.getBoundingClientRect();
-      const width = Math.min(this.modelPickerOpen ? Math.max(320, rect.width) : Math.max(160, rect.width), window.innerWidth - 16);
+      const effortPicker = this.reasoningPickerOpen === 'effort';
+      let width = Math.min(
+        this.modelPickerOpen ? Math.max(320, rect.width) : Math.max(160, rect.width),
+        window.innerWidth - 16,
+      );
+      if (effortPicker) {
+        const panel = this.$refs.pickerPanel;
+        const groups = panel ? [...panel.querySelectorAll('.segmented')] : [];
+        const contentWidth = groups.length > 0 ? Math.max(...groups.map(group => group.scrollWidth)) : 0;
+        const chromeStyle = panel ? window.getComputedStyle(panel) : null;
+        const chromeWidth = chromeStyle
+          ? ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth']
+              .reduce((sum, key) => sum + (Number.parseFloat(chromeStyle[key]) || 0), 0)
+          : 30;
+        width = effortPickerWidth(contentWidth, chromeWidth, window.innerWidth);
+      }
       const above = Math.max(0, rect.top - 14);
       const below = Math.max(0, window.innerHeight - rect.bottom - 14);
       const placeAbove = above >= Math.min(this.modelPickerOpen ? 360 : 240, below);
+      const preferredMaxHeight = effortPicker
+        ? Math.min(520, window.innerHeight * 0.72)
+        : this.modelPickerOpen ? 380 : 280;
       this.pickerPosition = {
         left: `${clamp(rect.left, 8, window.innerWidth - width - 8)}px`,
         width: `${width}px`,
-        maxHeight: `${Math.min(this.modelPickerOpen ? 380 : 280, placeAbove ? above : below)}px`,
+        maxHeight: `${Math.min(preferredMaxHeight, placeAbove ? above : below)}px`,
         ...(placeAbove
           ? { top: 'auto', bottom: `${window.innerHeight - rect.top + 6}px` }
           : { top: `${rect.bottom + 6}px`, bottom: 'auto' }),
@@ -199,14 +227,49 @@ export default {
       this.reasoningPickerOpen = kind;
       this.positionPicker();
       nextTick(() => {
+        // The teleported groups exist only after render; measure them before focusing.
+        this.positionPicker();
         (this.$refs.pickerPanel?.querySelector('[aria-selected="true"]:not(:disabled)')
           ?? this.$refs.pickerPanel?.querySelector('button:not(:disabled)'))?.focus();
       });
     },
     selectReasoningOption(kind, value) {
       if (this.isReasoningPickerOptionDisabled(kind, value)) return;
+      if (kind === 'effort') {
+        this.$emit('selectReasoningOption', kind, value);
+        return;
+      }
       this.closeTransientUi(true);
       this.$emit('selectReasoningOption', kind, value);
+    },
+    selectInputBudget(value) {
+      this.$emit('selectInputBudget', value);
+    },
+    combinedTriggerLabel() {
+      const context = typeof this.inputBudgetTriggerLabel === 'string'
+        ? this.inputBudgetTriggerLabel
+        : 'Model default';
+      const effort = this.reasoningSelection.effort;
+      return this.showEffortControl && effort !== 'default'
+        ? `${this.formatReasoningOption(effort)} · ${context}`
+        : context;
+    },
+    reasoningTriggerLabel(kind) {
+      return kind === 'thinking'
+        ? this.formatReasoningOption(this.reasoningSelection.thinking)
+        : this.combinedTriggerLabel();
+    },
+    reasoningTriggerAria(kind) {
+      return kind === 'thinking'
+        ? `Thinking: ${this.reasoningTriggerLabel(kind)}`
+        : `Reasoning and context: ${this.reasoningTriggerLabel(kind)}`;
+    },
+    formatModelBudget(model) {
+      const budget = model?.inputTokenBudget;
+      return typeof budget === 'number' ? formatInputBudgetTokens(budget) : '';
+    },
+    formatModelName(providerId, model) {
+      return composerModelName(providerId, model);
     },
     onPickerKeydown(event) {
       if (event.key === 'Escape') {
@@ -257,14 +320,14 @@ export default {
         :ref="`${control.kind}PickerTrigger`"
         class="model-picker-trigger reasoning-picker-trigger"
         type="button"
-        :aria-label="`${control.kind === 'effort' ? 'Reasoning effort' : control.label}: ${formatReasoningOption(reasoningSelection[control.kind])}`"
+        :aria-label="reasoningTriggerAria(control.kind)"
         :disabled="!isConnected || modelControlsDisabled"
         :aria-expanded="String(reasoningPickerOpen === control.kind)"
         aria-haspopup="listbox"
         @click="toggleReasoningPicker(control.kind)"
       >
         <span class="model-picker-trigger-copy">
-          <span class="model-picker-trigger-name">{{ formatReasoningOption(reasoningSelection[control.kind]) }}</span>
+          <span class="model-picker-trigger-name">{{ reasoningTriggerLabel(control.kind) }}</span>
         </span>
         <ChevronDown class="model-picker-chevron" aria-hidden="true" />
       </button>
@@ -278,10 +341,13 @@ export default {
         <div
           ref="pickerPanel"
           class="model-picker-panel composer-picker-panel"
-          :class="{ 'reasoning-picker-panel': reasoningPickerOpen }"
+          :class="{
+            'reasoning-picker-panel': reasoningPickerOpen,
+            'effort-picker-panel': reasoningPickerOpen === 'effort',
+          }"
           :style="pickerPosition"
-          :role="modelPickerOpen ? 'dialog' : 'listbox'"
-          :aria-label="modelPickerOpen ? 'Select model' : reasoningPickerOpen === 'thinking' ? 'Thinking options' : 'Reasoning effort options'"
+          :role="modelPickerOpen || reasoningPickerOpen === 'effort' ? 'dialog' : 'listbox'"
+          :aria-label="modelPickerOpen ? 'Select model' : reasoningPickerOpen === 'thinking' ? 'Thinking options' : 'Effort and context size options'"
           @keydown="onPickerKeydown"
         >
           <template v-if="modelPickerOpen">
@@ -323,28 +389,69 @@ export default {
                 >
                   <span class="model-picker-check" aria-hidden="true"><Check v-if="isSelectedModel(provider.providerId, model.modelId)" /></span>
                   <span class="model-picker-option-copy">
-                    <span class="model-picker-option-name">{{ model.displayName ?? model.modelId }}</span>
+                    <span class="model-picker-option-name">{{ formatModelName(provider.providerId, model) }}</span>
+                    <span v-if="formatModelBudget(model)" class="model-picker-option-id model-picker-budget">{{ formatModelBudget(model) }}</span>
                   </span>
                   <span v-if="isRuntimeDefaultModel(provider.providerId, model.modelId)" class="model-picker-default-badge">Default</span>
                 </button>
               </section>
             </div>
           </template>
-          <div v-else class="composer-reasoning-options">
-            <button
-              v-for="value in reasoningPickerOptions(reasoningPickerOpen)"
-              :key="value"
-              class="model-picker-option reasoning-picker-option"
-              :class="{ selected: reasoningSelection[reasoningPickerOpen] === value }"
-              type="button"
-              role="option"
-              :aria-selected="String(reasoningSelection[reasoningPickerOpen] === value)"
-              :disabled="isReasoningPickerOptionDisabled(reasoningPickerOpen, value)"
-              @click="selectReasoningOption(reasoningPickerOpen, value)"
-            >
-              <span class="model-picker-check" aria-hidden="true"><Check v-if="reasoningSelection[reasoningPickerOpen] === value" /></span>
-              <span class="model-picker-option-copy"><span class="model-picker-option-name">{{ formatReasoningOption(value) }}</span></span>
-            </button>
+          <div v-else class="composer-reasoning-options" :class="{ 'composer-combined-options': reasoningPickerOpen === 'effort' }">
+            <template v-if="reasoningPickerOpen === 'effort'">
+              <section v-if="showEffortControl" class="preset-section" aria-labelledby="effort-level-label">
+                <span id="effort-level-label" class="preset-heading">Effort Level</span>
+                <div class="segmented" role="radiogroup" aria-labelledby="effort-level-label">
+                  <button
+                    v-for="value in reasoningPickerOptions('effort')"
+                    :key="value"
+                    class="segment"
+                    :class="{ selected: reasoningSelection.effort === value }"
+                    type="button"
+                    role="radio"
+                    :aria-checked="String(reasoningSelection.effort === value)"
+                    :disabled="isReasoningPickerOptionDisabled('effort', value)"
+                    @click="selectReasoningOption('effort', value)"
+                  >{{ formatReasoningOption(value) }}</button>
+                </div>
+              </section>
+              <section v-if="contextOptions.length > 0" class="preset-section" aria-labelledby="context-size-label">
+                <span id="context-size-label" class="preset-heading">Context Size</span>
+                <div class="segmented" :class="{ 'is-single': contextOptions.length === 1 }" role="radiogroup" aria-labelledby="context-size-label">
+                  <button
+                    v-for="option in contextOptions"
+                    :key="String(option.value)"
+                    class="segment"
+                    :class="{ selected: inputBudgetSelection === option.value }"
+                    type="button"
+                    role="radio"
+                    :aria-checked="String(inputBudgetSelection === option.value)"
+                    :title="option.title"
+                    @click="selectInputBudget(option.value)"
+                  >{{ option.label }}</button>
+                </div>
+              </section>
+              <div class="preset-note">
+                <Info aria-hidden="true" />
+                <span>Limits each main model call in this session. Lower values can trigger earlier Compaction; the output limit is unchanged.</span>
+              </div>
+            </template>
+            <template v-else>
+              <button
+                v-for="value in reasoningPickerOptions(reasoningPickerOpen)"
+                :key="value"
+                class="model-picker-option reasoning-picker-option"
+                :class="{ selected: reasoningSelection[reasoningPickerOpen] === value }"
+                type="button"
+                role="option"
+                :aria-selected="String(reasoningSelection[reasoningPickerOpen] === value)"
+                :disabled="isReasoningPickerOptionDisabled(reasoningPickerOpen, value)"
+                @click="selectReasoningOption(reasoningPickerOpen, value)"
+              >
+                <span class="model-picker-check" aria-hidden="true"><Check v-if="reasoningSelection[reasoningPickerOpen] === value" /></span>
+                <span class="model-picker-option-copy"><span class="model-picker-option-name">{{ formatReasoningOption(value) }}</span></span>
+              </button>
+            </template>
           </div>
         </div>
       </template>

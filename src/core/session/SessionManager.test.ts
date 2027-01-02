@@ -556,14 +556,14 @@ describe('SessionManager transcript behavior', () => {
     await manager.appendCompactionRecord(
       sessionId,
       makeCompactionInput({ id: 'compaction-one' }),
-      firstMessageId,
+      { kind: 'messages', firstKeptEntryId: firstMessageId },
     );
 
     expect(manager.getLeafId(sessionId)).toBe(leafBefore);
     const reloaded = new SessionManager(agentHome);
     expect(reloaded.getLastCompactionRecord(sessionId)).toMatchObject({
       id: 'compaction-one',
-      firstKeptEntryId: firstMessageId,
+      boundary: { kind: 'messages', firstKeptEntryId: firstMessageId },
     });
     expect(reloaded.getLeafId(sessionId)).toBe(leafBefore);
 
@@ -580,16 +580,92 @@ describe('SessionManager transcript behavior', () => {
     await manager.appendCompactionRecord(
       sessionId,
       makeCompactionInput({ id: 'c1', timestamp: '2026-04-01T08:00:00Z' }),
-      firstMessageId,
+      { kind: 'messages', firstKeptEntryId: firstMessageId },
     );
     await manager.appendCompactionRecord(
       sessionId,
       makeCompactionInput({ id: 'c2', timestamp: '2026-04-01T12:00:00Z' }),
-      firstMessageId,
+      { kind: 'messages', firstKeptEntryId: firstMessageId },
     );
 
     expect(manager.getLastCompactionSummary(sessionId)).toBe('Test summary.');
     expect(manager.getLastCompactionRecord(sessionId)?.id).toBe('c2');
+  });
+
+  it('persists an explicit zero boundary and replays only later appends after reload', async () => {
+    const sessionId = await materialize(manager, 'summarized');
+    const anchor = manager.getLeafId(sessionId);
+    await manager.appendCompactionRecord(
+      sessionId,
+      makeCompactionInput({ id: 'zero' }),
+      { kind: 'none' },
+    );
+
+    expect(manager.getLeafId(sessionId)).toBe(anchor);
+    expect(manager.getMessages(sessionId)).toHaveLength(1);
+    expect(manager.getCompactedMessages(sessionId)).toMatchObject({
+      record: { id: 'zero', parentId: anchor, boundary: { kind: 'none' } },
+      messages: [],
+    });
+
+    const nextId = await appendMessage(sessionId, { role: 'user', content: 'after checkpoint' });
+    const reloaded = new SessionManager(agentHome);
+    expect(reloaded.getMessages(sessionId).map(message => message.id)).toEqual([anchor, nextId]);
+    expect(reloaded.getCompactedMessages(sessionId)?.messages.map(message => message.id))
+      .toEqual([nextId]);
+  });
+
+  it('does not apply a marker from an abandoned branch', async () => {
+    const sessionId = await materialize(manager, 'shared');
+    const shared = manager.getLeafId(sessionId)!;
+    const abandoned = await appendMessage(sessionId, { role: 'assistant', content: 'abandoned' });
+    await manager.appendCompactionRecord(
+      sessionId,
+      makeCompactionInput({ id: 'abandoned-marker' }),
+      { kind: 'none' },
+    );
+    manager.branch(sessionId, shared);
+    expect(manager.getLastCompactionRecord(sessionId)).toBeNull();
+    expect(manager.getCompactedMessages(sessionId)).toBeNull();
+
+    const active = await appendMessage(sessionId, { role: 'user', content: 'new branch' });
+    expect(new SessionManager(agentHome).getCompactedMessages(sessionId)).toBeNull();
+    expect(new SessionManager(agentHome).getMessages(sessionId).map(message => message.id))
+      .toEqual([shared, active]);
+
+    manager.branch(sessionId, abandoned);
+    expect(manager.getLastCompactionRecord(sessionId)?.id).toBe('abandoned-marker');
+  });
+
+  it('rejects an off-branch retained boundary without writing a marker', async () => {
+    const sessionId = await materialize(manager, 'shared');
+    const shared = manager.getLeafId(sessionId)!;
+    await appendMessage(sessionId, { role: 'assistant', content: 'abandoned' });
+    manager.branch(sessionId, shared);
+
+    await expect(manager.appendCompactionRecord(
+      sessionId,
+      makeCompactionInput({ id: 'invalid' }),
+      { kind: 'messages', firstKeptEntryId: 'missing-or-abandoned' },
+    )).rejects.toThrow('active branch');
+    expect(manager.getLastCompactionRecord(sessionId)).toBeNull();
+  });
+
+  it('forks the selected message path without sharing the source Compaction marker', async () => {
+    const sessionId = await materialize(manager, 'first');
+    const second = await appendMessage(sessionId, { role: 'assistant', content: 'second' });
+    await manager.appendCompactionRecord(
+      sessionId,
+      makeCompactionInput({ id: 'source-zero' }),
+      { kind: 'none' },
+    );
+
+    const fork = await manager.forkSession(sessionId, second);
+    const reloaded = new SessionManager(agentHome);
+    expect(reloaded.getMessages(fork.sessionId).map(message => message.message.content))
+      .toEqual(['first', 'second']);
+    expect(reloaded.getLastCompactionRecord(fork.sessionId)).toBeNull();
+    expect(reloaded.getCompactedMessages(fork.sessionId)).toBeNull();
   });
 
   it('does not cap tool results when limits are absent', async () => {

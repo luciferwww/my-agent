@@ -166,6 +166,8 @@ export type ApprovalDeliveryResult =
 export interface ModelCatalogEntry {
   readonly modelId: string;
   readonly displayName: string;
+  /** Runner-derived prepared-input budget; absent when unknown. */
+  readonly inputTokenBudget?: number;
   readonly capabilities?: {
     readonly toolUse?: boolean;
     readonly mediaKinds?: readonly string[];

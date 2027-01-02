@@ -9,10 +9,7 @@
 
 import type { ChatMessage, ChatContentBlock, ChatToolDefinition } from '../../model-invocation/index.js';
 import type { CompactionConfig } from '../compaction-config.js';
-import {
-  containsUnestimableReplayState,
-  estimatePromptTokens,
-} from './token-estimation.js';
+import { estimatePromptTokens } from './token-estimation.js';
 import { AGGREGATE_TOOL_RESULT_CONTEXT_SHARE } from './tool-result-pruning.js';
 
 // ── 局部常量 ────────────────────────────────────────────────
@@ -29,14 +26,13 @@ const TRUNCATION_BUFFER_TOKENS = 512;
 export type ContextBudgetRoute =
   | 'fits'                       // 不需要任何处理
   | 'truncate_tool_results_only' // 聚合裁剪（Layer 1.5）可覆盖溢出，无需 LLM
-  | 'compact'                    // 需要 LLM 摘要压缩（Layer 3）
-  | 'unavailable';               // Uncovered Provider replay cannot be sized by Core
+  | 'compact';                   // 需要 LLM 摘要压缩（Layer 3）
 
 /** 预算检查结果 */
 export interface ContextBudgetResult {
   /** 路由策略 */
   route: ContextBudgetRoute;
-  /** Observed input plus estimated growth, or a full heuristic; incomplete when unavailable. */
+  /** Observed input plus estimated growth, or a full heuristic. */
   estimatedTokens: number;
   estimateSource: 'usage' | 'heuristic';
   /** 可用 token 预算（contextWindow - reserve） */
@@ -176,13 +172,7 @@ export function checkContextBudget(params: {
   );
 
   let route: ContextBudgetRoute;
-
-  const pendingMessages: ChatMessage[] = currentPrompt === undefined
-    ? uncoveredMessages
-    : [...uncoveredMessages, { role: 'user', content: currentPrompt }];
-  if (containsUnestimableReplayState(pendingMessages)) {
-    route = 'unavailable';
-  } else if (overflowTokens === 0) {
+  if (overflowTokens === 0) {
     route = 'fits';
   } else {
     const overflowChars = overflowTokens * CHARS_PER_TOKEN;

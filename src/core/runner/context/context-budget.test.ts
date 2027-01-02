@@ -138,7 +138,7 @@ describe('context-budget', () => {
         inputBudgetTokens,
       });
 
-      expect(result.route).toBe('unavailable');
+      expect(result.route).toBe('fits');
       expect(result.estimateSource).toBe('heuristic');
     },
   );
@@ -214,7 +214,30 @@ describe('context-budget', () => {
     expect(result.route).toBe('truncate_tool_results_only');
   });
 
-  it('defers opaque Provider replay sizing instead of reporting that it fits', () => {
+  it('charges uncovered Provider replay on top of measured input', () => {
+    const tail: ChatMessage = {
+      role: 'assistant',
+      content: [{
+        type: 'thinking',
+        id: 'invocation-1:thinking-0',
+        status: 'complete',
+        text: 'short summary',
+        replay: { format: 'provider.reasoning.v1', payload: { opaque: 's'.repeat(3000) } },
+      }],
+    };
+    const result = checkContextBudget({
+      messages: [tail],
+      usageAnchor: { prompt: capturePromptSnapshot({ messages: [] }), inputTokens: 100 },
+      config: baseConfig,
+      inputBudgetTokens,
+    });
+
+    expect(result.estimateSource).toBe('usage');
+    expect(result.estimatedTokens).toBe(100 + estimatePromptTokens({ messages: [tail] }));
+    expect(result.route).toBe('compact');
+  });
+
+  it('routes over-budget complete Provider replay through normal Compaction', () => {
     const messages: ChatMessage[] = [{
       role: 'assistant',
       content: [{
@@ -222,32 +245,23 @@ describe('context-budget', () => {
         id: 'invocation-1:thinking-0',
         status: 'complete',
         text: 'short summary',
-        replay: {
-          format: 'provider.reasoning.v1',
-          payload: { opaque: 'not measurable by Core' },
-        },
+        replay: { format: 'provider.reasoning.v1', payload: { opaque: 's'.repeat(6000) } },
       }],
     }];
-
-    const result = checkContextBudget({
+    const overBudget = checkContextBudget({
       messages,
       config: baseConfig,
       inputBudgetTokens,
     });
 
-    expect(result.route).toBe('unavailable');
-    expect(result.estimatedTokens).toBeGreaterThan(0);
+    expect(overBudget.estimateSource).toBe('heuristic');
+    expect(overBudget.estimatedTokens).toBe(estimatePromptTokens({ messages }));
+    expect(overBudget.estimatedTokens).toBeGreaterThan(inputBudgetTokens);
+    expect(overBudget.route).toBe('compact');
     expect(checkContextBudget({
       messages,
-      usageAnchor: { prompt: capturePromptSnapshot({ messages: [] }), inputTokens: 100 },
       config: baseConfig,
-      inputBudgetTokens,
-    }).route).toBe('unavailable');
-    expect(checkContextBudget({
-      messages: [],
-      currentPrompt: messages[0]!.content,
-      config: baseConfig,
-      inputBudgetTokens,
-    }).route).toBe('unavailable');
+      inputBudgetTokens: 10_000,
+    }).route).toBe('fits');
   });
 });

@@ -31,6 +31,7 @@ interface ToolExecutionContext {
   readonly executionId: string;
   readonly signal: AbortSignal;
   registerSnapshot(provider: () => string | undefined): void;
+  reportOutput?(text: string): void;
   authorize(request: ToolAuthorizationRequest): Promise<void>;
 }
 ```
@@ -108,8 +109,8 @@ All operations are scoped to the calling Session:
 
 **Accepted on 2026-12-29; implemented locally. Release validation is pending.**
 
-`ToolExecutionContext` adds an optional `reportOutput?(text: string): void`
-method. It reports newly produced plain text without waiting for delivery.
+The optional `reportOutput?(text: string): void` method already shown on the
+execution context reports newly produced plain text without waiting for delivery.
 The Host binds it to the accepted execution; callers supply no identity or
 routing and obtain no authorization by reporting. `exec` is the first
 producer and reports its existing combined stdout/stderr from the authorized
