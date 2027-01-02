@@ -1,6 +1,6 @@
 # Tool Card Presentation Consistency
 
-> Status: Implemented and locally validated; awaiting owner acceptance and archive.
+> Status: Archived; implemented, locally validated, merged to `dev` through PR #25, and owner accepted on 2027-01-03.
 > Date: 2027-01-02
 > Branch: `fix/tool-card-presentation-consistency` from `dev` at `976bc8b`.
 > Owner confirmation: preserve the original Model call in one merged Tool Card Input view, keep semantic headers, and fix the bundled WebSocket client without changing server contracts.
@@ -50,4 +50,11 @@ The live `tool_use` event carries admitted effective business input. On 2026-12-
 | `npm run lint` | Passed, including workspace TypeScript and Vue client checks |
 | Read-only in-memory client probe | `exec` with `control.yieldAfterMs: 0` kept the same original envelope and `Run ...` header in requested, accepted/running, completed live and History/reload states; historical `list_dir` envelope produced `List directory C:\` |
 
-No server, Agent Event, Tool, Hook, Runtime, Session, Transcript or persistence implementation changed. The card intentionally continues to show original Model arguments rather than effective/Hook-transformed input. Owner review and acceptance remain outstanding; archive only after that review.
+No server, Agent Event, Tool, Hook, Runtime, Session, Transcript or persistence implementation changed. The card intentionally continues to show original Model arguments rather than effective/Hook-transformed input.
+
+## Acceptance and delivery
+
+- Owner acceptance: passed on 2027-01-03 after review of the delivered Tool Card behavior.
+- Delivery: implementation commit `ace2090` merged into `dev` as `5b0c8c7` through PR #25; the remote feature branch was deleted.
+- Post-merge validation on `dev` including this change: `npm test` passed with 167 files, 2557 passed and 14 skipped; `npm run lint` passed; `npm run prepare:websocket-client` verified 62 Client assets.
+- Archived on 2027-01-03 after owner acceptance and delivery.
