@@ -360,6 +360,7 @@ describe('CliChannel model commands', () => {
         querySessionsNeedingAbort: () => [],
         abortTurn: () => ({ aborted: false, dropped: 0 }),
       },
+      sandbox: { getMode: () => 'off', onModeChanged: () => () => undefined },
       chatSessions: {
         createSession,
         listSessions: async () => [],
@@ -1565,6 +1566,7 @@ describe('CliChannel Ctrl+C / abort handling', () => {
           }),
         },
         abort: { querySessionsNeedingAbort: query, abortTurn },
+        sandbox: { getMode: () => 'off', onModeChanged: () => () => undefined },
         chatSessions: {
           createSession: async () => ({
             sessionId: CLI_SESSION_ID,

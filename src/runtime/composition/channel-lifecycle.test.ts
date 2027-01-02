@@ -40,6 +40,7 @@ function host(): ChannelRuntimeHost {
         querySessionsNeedingAbort: vi.fn(() => []),
         abortTurn: vi.fn(() => ({ aborted: false, dropped: 0 })),
       },
+      sandbox: { getMode: () => 'off', onModeChanged: () => () => undefined },
       chatSessions: {
         createSession: vi.fn(async () => ({
           sessionId: 'session',

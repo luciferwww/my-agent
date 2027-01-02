@@ -177,6 +177,7 @@ afterEach(() => {
   app.unmount();
   host.remove();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('Background tools panel', () => {
@@ -620,7 +621,7 @@ describe('session-scoped composer preferences', () => {
       return lastRequest('validate_session_permission_mode');
     };
 
-    const smart = await choose('Smart Exec approvals');
+    const smart = await choose('Smart approvals');
     expect(smart).toEqual({ type: 'validate_session_permission_mode', requestId: smart.requestId, mode: 'smart' });
     expect(picker.textContent).toContain('Manual permissions');
     expect(send.disabled).toBe(true);
@@ -633,17 +634,144 @@ describe('session-scoped composer preferences', () => {
     expect(host.textContent).toContain('Sandbox is required.');
     expect(send.disabled).toBe(false);
 
-    const retry = await choose('Smart Exec approvals');
+    const retry = await choose('Smart approvals');
     receive({ type: 'session_permission_mode_validated', requestId: retry.requestId, mode: 'smart' });
     await nextTick();
-    expect(picker.textContent).toContain('Smart Exec approvals');
+    expect(picker.textContent).toContain('Smart approvals');
     const manual = await choose('Manual permissions');
     expect(manual).toMatchObject({ mode: 'manual' });
-    expect(picker.textContent).toContain('Smart Exec approvals');
+    expect(picker.textContent).toContain('Smart approvals');
     receive({ type: 'session_permission_mode_validated', requestId: manual.requestId, mode: 'manual' });
     await nextTick();
     expect(picker.textContent).toContain('Manual permissions');
     expect(socket.send.mock.calls.some(([payload]) => payload.type === 'create_session')).toBe(false);
+  });
+
+  it('keeps Allow all unavailable until an applied Sandbox snapshot enables it', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const permissionRequests = () => socket.send.mock.calls.map(([payload]) => payload)
+      .filter(payload => payload.type === 'validate_session_permission_mode'
+        || payload.type === 'set_session_permission_mode');
+    const openPermissions = async () => {
+      const trigger = host.querySelector<HTMLButtonElement>('.permission-panel .model-picker-trigger')!;
+      expect(trigger.disabled).toBe(false);
+      trigger.click();
+      await nextTick();
+    };
+    const allowAll = () => {
+      const option = [...host.querySelectorAll<HTMLButtonElement>('.permission-panel [role="option"]')]
+        .find(candidate => candidate.querySelector('.model-picker-option-name')?.textContent === 'Allow all for this Session');
+      if (!option) throw new Error('Missing Allow all permission option.');
+      return option;
+    };
+    const description = (option: HTMLButtonElement) =>
+      option.querySelector('.model-picker-option-id')?.textContent?.replace(/\s+/g, ' ').trim();
+    const danger = (option: HTMLButtonElement) =>
+      option.querySelector('.permission-option-danger')?.textContent?.replace(/\s+/g, ' ').trim();
+
+    await openPermissions();
+    expect(allowAll().disabled).toBe(true);
+    expect(description(allowAll())).toBe('Sandbox required');
+    expect(danger(allowAll())).toBe('Sandbox required');
+    allowAll().click();
+    await nextTick();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(permissionRequests()).toEqual([]);
+
+    receive({ type: 'sandbox_mode_changed', mode: 'invalid' });
+    await nextTick();
+    expect(allowAll().disabled).toBe(true);
+    expect(danger(allowAll())).toBe('Sandbox required');
+
+    receive({ type: 'sandbox_mode_changed', mode: 'strict' });
+    await nextTick();
+    expect(allowAll().disabled).toBe(false);
+    expect(description(allowAll())).toBe('Runs tools without asking');
+    expect(danger(allowAll())).toBeUndefined();
+    allowAll().click();
+    await nextTick();
+    expect(confirm).toHaveBeenCalledOnce();
+    const request = lastRequest('validate_session_permission_mode');
+    expect(request).toMatchObject({ mode: 'allow_all' });
+    receive({ type: 'session_permission_mode_validated', requestId: request.requestId, mode: 'allow_all' });
+    await nextTick();
+
+    receive({ type: 'sandbox_mode_changed', mode: 'off' });
+    await nextTick();
+    await openPermissions();
+    expect(allowAll().disabled).toBe(true);
+    expect(description(allowAll())).toBe('Sandbox required');
+    expect(danger(allowAll())).toBe('Sandbox required');
+    allowAll().click();
+    await nextTick();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(permissionRequests()).toHaveLength(1);
+
+    receive({ type: 'sandbox_mode_changed', mode: 'permissive' });
+    await nextTick();
+    expect(allowAll().disabled).toBe(false);
+    expect(description(allowAll())).toBe('Runs tools without asking');
+    expect(danger(allowAll())).toBeUndefined();
+  });
+
+  it('discards applied Sandbox availability on disconnect and waits for a fresh snapshot', async () => {
+    receive({ type: 'sandbox_mode_changed', mode: 'strict' });
+    await nextTick();
+    const opener = async () => {
+      const trigger = host.querySelector<HTMLButtonElement>('.permission-panel .model-picker-trigger')!;
+      if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+      await nextTick();
+      return [...host.querySelectorAll<HTMLButtonElement>('.permission-panel [role="option"]')]
+        .find(candidate => candidate.querySelector('.model-picker-option-name')?.textContent === 'Allow all for this Session')!;
+    };
+    expect((await opener()).disabled).toBe(false);
+
+    socket.callbacks!.onClose('Disconnected for test');
+    await nextTick();
+    expect((await opener()).disabled).toBe(true);
+
+    receive({ type: 'hello_ack', clientId: 'client' });
+    await nextTick();
+    expect((await opener()).disabled).toBe(true);
+
+    receive({ type: 'sandbox_mode_changed', mode: 'permissive' });
+    await nextTick();
+    expect((await opener()).disabled).toBe(false);
+  });
+
+  it('keeps the final server refusal when Sandbox turns off before an Allow all request finishes', async () => {
+    await prepareApprovalSession();
+    receive({ type: 'session_permission_mode_changed', sessionId: 'root', mode: 'manual', changedAt: 1 });
+    await nextTick();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    receive({ type: 'sandbox_mode_changed', mode: 'strict' });
+    await nextTick();
+
+    const trigger = host.querySelector<HTMLButtonElement>('.permission-panel .model-picker-trigger')!;
+    trigger.click();
+    await nextTick();
+    const option = () => [...host.querySelectorAll<HTMLButtonElement>('.permission-panel [role="option"]')]
+      .find(candidate => candidate.querySelector('.model-picker-option-name')?.textContent === 'Allow all for this Session');
+    option()!.click();
+    await nextTick();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(lastRequest('set_session_permission_mode')).toEqual({
+      type: 'set_session_permission_mode', sessionId: 'root', mode: 'allow_all',
+    });
+
+    receive({ type: 'sandbox_mode_changed', mode: 'off' });
+    receive({ type: 'channel_error', code: 'SANDBOX_REQUIRED', message: 'Sandbox is required.' });
+    await nextTick();
+    expect(host.textContent).toContain('SANDBOX_REQUIRED: Sandbox is required.');
+    expect(trigger.disabled).toBe(false);
+    trigger.click();
+    await nextTick();
+    expect(option()?.disabled).toBe(true);
+    expect(option()?.querySelector('.model-picker-option-id')?.textContent?.trim()).toBe('Sandbox required');
+    expect(option()?.querySelector('.permission-option-danger')?.textContent?.trim()).toBe('Sandbox required');
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(socket.send.mock.calls.map(([payload]) => payload)
+      .filter(payload => payload.type === 'set_session_permission_mode')).toHaveLength(1);
   });
 
   it('reconciles inactive choices against new capabilities and preserves valid choices through reconnect', async () => {

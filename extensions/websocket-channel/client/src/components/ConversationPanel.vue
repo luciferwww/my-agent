@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Menu } from '@lucide/vue';
+import { ArrowDown, ArrowUp, Menu } from '@lucide/vue';
 
 import type {
   ConversationItem,
@@ -9,10 +9,17 @@ import MessageItem from './MessageItem.vue';
 import type { SubagentScope } from '../client/history';
 
 const CHAT_FOLLOW_THRESHOLD_PX = 80;
+const PREVIOUS_USER_GAP_PX = 48;
+const PREVIOUS_USER_TOP_TOLERANCE_PX = 1;
 
 interface HistoryScrollAnchor {
   itemId: string;
   viewportOffset: number;
+}
+
+interface PreviousUserTarget {
+  key: string;
+  label: string;
 }
 
 const props = defineProps<{
@@ -40,14 +47,25 @@ const chatLogElement = ref<HTMLElement>();
 const mobileSidebarTrigger = ref<HTMLButtonElement>();
 const sidebarOpen = ref(false);
 const isFollowingBottom = ref(true);
+const previousUserTarget = ref<PreviousUserTarget | null>(null);
 let userScrollRevision = 0;
 let scrollbarPointerId: number | undefined;
+let viewportUpdateFrame: number | undefined;
+let resizeObserver: ResizeObserver | undefined;
 
 watch(() => props.sessionId, sessionId => {
   userScrollRevision++;
   scrollbarPointerId = undefined;
+  cancelPreviousUserTargetUpdate();
+  previousUserTarget.value = null;
   scrollToBottom(sessionId, true);
 }, { flush: 'sync' });
+
+watch(
+  () => props.displayedChatItems,
+  () => { schedulePreviousUserTargetUpdate(); },
+  { flush: 'post' },
+);
 
 function handleScrollbarPointerMove(event: PointerEvent): void {
   if (event.pointerId === scrollbarPointerId) noteUserScroll();
@@ -61,16 +79,89 @@ onMounted(() => {
   window.addEventListener('pointermove', handleScrollbarPointerMove);
   window.addEventListener('pointerup', clearScrollbarPointer);
   window.addEventListener('pointercancel', clearScrollbarPointer);
+  window.addEventListener('resize', schedulePreviousUserTargetUpdate);
+  const element = chatLogElement.value;
+  if (element && typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(schedulePreviousUserTargetUpdate);
+    resizeObserver.observe(element);
+  }
+  schedulePreviousUserTargetUpdate();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', handleScrollbarPointerMove);
   window.removeEventListener('pointerup', clearScrollbarPointer);
   window.removeEventListener('pointercancel', clearScrollbarPointer);
+  window.removeEventListener('resize', schedulePreviousUserTargetUpdate);
+  resizeObserver?.disconnect();
+  resizeObserver = undefined;
+  cancelPreviousUserTargetUpdate();
 });
 
 function distanceFromBottom(element: HTMLElement): number {
   return element.scrollHeight - element.scrollTop - element.clientHeight;
+}
+
+function previousUserLabel(item: ConversationItem): string {
+  const text = item.text?.replace(/\s+/g, ' ').trim();
+  if (text) return text;
+  if ((item.attachments?.length ?? 0) > 0 || (item.attachmentSummaries?.length ?? 0) > 0) {
+    return 'Attachments';
+  }
+  return 'Previous message';
+}
+
+function updatePreviousUserTarget(): void {
+  const element = chatLogElement.value;
+  if (!element) {
+    previousUserTarget.value = null;
+    return;
+  }
+  const items = new Map<string, ConversationItem>();
+  for (const item of props.displayedChatItems) {
+    if (item.kind === 'user') items.set(String(item.id), item);
+  }
+  const viewportTop = element.getBoundingClientRect().top;
+  let nearest: { item: ConversationItem; bottom: number } | undefined;
+  for (const child of element.children) {
+    if (
+      !(child instanceof HTMLElement)
+      || !child.matches('.message.user[data-chat-item-id]')
+    ) {
+      continue;
+    }
+    const item = items.get(child.dataset.chatItemId ?? '');
+    if (!item) continue;
+    const rect = child.getBoundingClientRect();
+    if (rect.top > viewportTop + PREVIOUS_USER_TOP_TOLERANCE_PX) break;
+    nearest = { item, bottom: rect.bottom };
+  }
+  if (!nearest || viewportTop - nearest.bottom < PREVIOUS_USER_GAP_PX) {
+    previousUserTarget.value = null;
+    return;
+  }
+  previousUserTarget.value = {
+    key: String(nearest.item.id),
+    label: previousUserLabel(nearest.item),
+  };
+}
+
+function schedulePreviousUserTargetUpdate(): void {
+  if (viewportUpdateFrame !== undefined) return;
+  viewportUpdateFrame = requestAnimationFrame(() => {
+    viewportUpdateFrame = undefined;
+    updatePreviousUserTarget();
+  });
+}
+
+function cancelPreviousUserTargetUpdate(): void {
+  if (viewportUpdateFrame === undefined) return;
+  cancelAnimationFrame(viewportUpdateFrame);
+  viewportUpdateFrame = undefined;
+}
+
+function handleScroll(): void {
+  schedulePreviousUserTargetUpdate();
 }
 
 function noteUserScroll(): void {
@@ -80,6 +171,7 @@ function noteUserScroll(): void {
   requestAnimationFrame(() => {
     if (revision !== userScrollRevision || chatLogElement.value !== element) return;
     isFollowingBottom.value = distanceFromBottom(element) <= CHAT_FOLLOW_THRESHOLD_PX;
+    updatePreviousUserTarget();
   });
 }
 
@@ -103,7 +195,11 @@ function handleScrollbarPointerDown(event: PointerEvent): void {
 }
 
 function handleImageLoad(event: Event): void {
-  if (!(event.target instanceof HTMLImageElement) || !isFollowingBottom.value) return;
+  if (!(event.target instanceof HTMLImageElement)) return;
+  if (!isFollowingBottom.value) {
+    schedulePreviousUserTargetUpdate();
+    return;
+  }
   const sessionId = props.sessionId;
   const revision = userScrollRevision;
   requestAnimationFrame(() => {
@@ -117,6 +213,7 @@ function handleImageLoad(event: Event): void {
       return;
     }
     element.scrollTop = element.scrollHeight;
+    updatePreviousUserTarget();
   });
 }
 
@@ -127,8 +224,10 @@ function scrollToBottom(sessionId: string, force = false): void {
     isFollowingBottom.value = true;
     const revision = userScrollRevision;
     nextTick(() => {
-      if (sessionId === props.sessionId && revision === userScrollRevision && chatLogElement.value) {
-        chatLogElement.value.scrollTop = chatLogElement.value.scrollHeight;
+      const currentElement = chatLogElement.value;
+      if (sessionId === props.sessionId && revision === userScrollRevision && currentElement) {
+        currentElement.scrollTop = currentElement.scrollHeight;
+        updatePreviousUserTarget();
       }
     });
     return;
@@ -151,7 +250,28 @@ function scrollToBottom(sessionId: string, force = false): void {
       return;
     }
     currentElement.scrollTop = currentElement.scrollHeight;
+    updatePreviousUserTarget();
   });
+}
+
+function scrollToLatest(): void {
+  scrollToBottom(props.sessionId, true);
+}
+
+function scrollToPreviousUser(): void {
+  const target = previousUserTarget.value;
+  const element = chatLogElement.value;
+  if (!target || !element) return;
+  const targetElement = [...element.children].find(child =>
+    child instanceof HTMLElement
+    && child.matches('.message.user[data-chat-item-id]')
+    && child.dataset.chatItemId === target.key);
+  if (!targetElement) return;
+  const viewportTop = element.getBoundingClientRect().top;
+  const targetTop = targetElement.getBoundingClientRect().top;
+  element.scrollTop += targetTop - viewportTop;
+  updatePreviousUserTarget();
+  schedulePreviousUserTargetUpdate();
 }
 
 function captureHistoryScrollAnchor(sessionId: string): HistoryScrollAnchor | null {
@@ -185,6 +305,7 @@ function restoreHistoryScrollAnchor(
     const containerTop = element.getBoundingClientRect().top;
     const viewportOffset = anchoredElement.getBoundingClientRect().top - containerTop;
     element.scrollTop += viewportOffset - anchor.viewportOffset;
+    updatePreviousUserTarget();
   });
 }
 
@@ -228,57 +349,83 @@ defineExpose({
     </div>
   </div>
 
-  <section
-    ref="chatLogElement"
-    class="chat-log"
-    @wheel.passive="noteUserScroll"
-    @touchmove.passive="noteUserScroll"
-    @keydown.capture="handleScrollKeydown"
-    @load.capture="handleImageLoad"
-    @pointerdown.capture="handleScrollbarPointerDown"
-  >
-    <div
-      v-if="historyStatus === 'loading' && displayedChatItems.length === 0"
-      class="empty-state"
+  <div class="chat-viewport">
+    <section
+      ref="chatLogElement"
+      class="chat-log"
+      @wheel.passive="noteUserScroll"
+      @touchmove.passive="noteUserScroll"
+      @scroll.passive="handleScroll"
+      @keydown.capture="handleScrollKeydown"
+      @load.capture="handleImageLoad"
+      @pointerdown.capture="handleScrollbarPointerDown"
     >
-      <h3>Loading history…</h3>
-    </div>
-    <div v-else-if="displayedChatItems.length === 0" class="empty-state">
-      <h3>{{ sessionId ? 'Session selected' : 'New Session' }}</h3>
-      <p>{{ sessionId
-        ? 'Send a message to continue this Session.'
-        : 'Send the first message to create this Session.' }}</p>
-    </div>
-
-    <div v-if="historyHasMore" class="button-row">
-      <button
-        class="secondary"
-        :disabled="historyStatus === 'loading' || historyStatus === 'error'"
-        @click="emit('loadEarlierHistory')"
+      <div
+        v-if="historyStatus === 'loading' && displayedChatItems.length === 0"
+        class="empty-state"
       >
-        {{ historyStatus === 'loading' ? 'Loading…' : 'Load earlier messages' }}
-      </button>
-    </div>
+        <h3>Loading history…</h3>
+      </div>
+      <div v-else-if="displayedChatItems.length === 0" class="empty-state">
+        <h3>{{ sessionId ? 'Session selected' : 'New Session' }}</h3>
+        <p>{{ sessionId
+          ? 'Send a message to continue this Session.'
+          : 'Send the first message to create this Session.' }}</p>
+      </div>
 
-    <div v-if="historyError" class="session-list-state error">
-      <div>{{ historyError }}</div>
-      <button
-        v-if="canRetryHistory"
-        class="secondary"
-        :disabled="historyStatus === 'loading'"
-        @click="emit('retryHistory')"
-      >
-        {{ historyStatus === 'loading' ? 'Retrying…' : 'Retry history' }}
-      </button>
-    </div>
+      <div v-if="historyHasMore" class="button-row">
+        <button
+          class="secondary"
+          :disabled="historyStatus === 'loading' || historyStatus === 'error'"
+          @click="emit('loadEarlierHistory')"
+        >
+          {{ historyStatus === 'loading' ? 'Loading…' : 'Load earlier messages' }}
+        </button>
+      </div>
 
-    <MessageItem
-      v-for="item in displayedChatItems"
-      :key="item.id"
-      :item="item"
-      :source-session-id="sessionId"
-      :items-by-session="itemsBySession"
-      :scopes="scopes"
-    />
-  </section>
+      <div v-if="historyError" class="session-list-state error">
+        <div>{{ historyError }}</div>
+        <button
+          v-if="canRetryHistory"
+          class="secondary"
+          :disabled="historyStatus === 'loading'"
+          @click="emit('retryHistory')"
+        >
+          {{ historyStatus === 'loading' ? 'Retrying…' : 'Retry history' }}
+        </button>
+      </div>
+
+      <MessageItem
+        v-for="item in displayedChatItems"
+        :key="item.id"
+        :item="item"
+        :source-session-id="sessionId"
+        :items-by-session="itemsBySession"
+        :scopes="scopes"
+      />
+    </section>
+
+    <button
+      v-if="previousUserTarget"
+      type="button"
+      class="chat-viewport-control chat-previous-user"
+      :title="`Return to previous user message: ${previousUserTarget.label}`"
+      :aria-label="`Return to previous user message: ${previousUserTarget.label}`"
+      @click="scrollToPreviousUser"
+    >
+      <ArrowUp aria-hidden="true" />
+      <span class="chat-previous-user-label">{{ previousUserTarget.label }}</span>
+    </button>
+
+    <button
+      v-if="!isFollowingBottom"
+      type="button"
+      class="chat-viewport-control chat-scroll-latest"
+      title="Scroll to latest message"
+      aria-label="Scroll to latest message"
+      @click="scrollToLatest"
+    >
+      <ArrowDown aria-hidden="true" />
+    </button>
+  </div>
 </template>

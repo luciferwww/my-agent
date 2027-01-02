@@ -16,6 +16,7 @@ import {
   type ApprovalInteractionRequest,
   type ApprovalClosedResult,
   type ChannelRuntimeCapabilities,
+  type ChannelSandboxMode,
   type AgentEvent,
   type ModelCatalogSnapshot,
 } from 'my-agent/extension-api';
@@ -648,6 +649,123 @@ describe('WebSocketChannel', () => {
       message,
     });
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  describe('global Sandbox mode protocol', () => {
+    function captureMessages(client: WebSocket): Record<string, unknown>[] {
+      const messages: Record<string, unknown>[] = [];
+      client.on('message', raw => messages.push(JSON.parse(raw.toString('utf-8'))));
+      return messages;
+    }
+
+    it('sends the applied mode after hello and broadcasts changes to every hello-bound client without subscriptions', async () => {
+      const sandbox = sandboxCapability('strict');
+      channel = createChannel({ port: 0 });
+      channel.onMessage(async () => undefined);
+      channel.bindRuntimeCapabilities(capabilities(undefined, undefined, undefined, sandbox.capability));
+      await channel.start();
+
+      const first = await connectClient(channel);
+      clients.push(first);
+      const firstMessages = captureMessages(first);
+      first.send(JSON.stringify({ type: 'hello', clientId: 'sandbox-first' }));
+      await vi.waitFor(() => expect(firstMessages).toEqual([
+        { type: 'hello_ack', clientId: 'sandbox-first' },
+        { type: 'sandbox_mode_changed', mode: 'strict' },
+      ]));
+
+      const second = await connectClient(channel);
+      clients.push(second);
+      const secondMessages = captureMessages(second);
+      second.send(JSON.stringify({ type: 'hello', clientId: 'sandbox-second' }));
+      await vi.waitFor(() => expect(secondMessages).toEqual([
+        { type: 'hello_ack', clientId: 'sandbox-second' },
+        { type: 'sandbox_mode_changed', mode: 'strict' },
+      ]));
+      expect(clientSessionAudiences(channel, 'sandbox-first')).toEqual([]);
+      expect(clientSessionAudiences(channel, 'sandbox-second')).toEqual([]);
+
+      sandbox.setMode('off');
+      await vi.waitFor(() => {
+        expect(firstMessages.at(-1)).toEqual({ type: 'sandbox_mode_changed', mode: 'off' });
+        expect(secondMessages.at(-1)).toEqual({ type: 'sandbox_mode_changed', mode: 'off' });
+      });
+
+      sandbox.setMode('permissive');
+      await vi.waitFor(() => {
+        expect(firstMessages.at(-1)).toEqual({ type: 'sandbox_mode_changed', mode: 'permissive' });
+        expect(secondMessages.at(-1)).toEqual({ type: 'sandbox_mode_changed', mode: 'permissive' });
+      });
+      expect(firstMessages).toHaveLength(4);
+      expect(secondMessages).toHaveLength(4);
+      expect(sandbox.listenerCount()).toBe(1);
+    });
+
+    it('does not snapshot before hello or broadcast to replaced and closed connections', async () => {
+      const sandbox = sandboxCapability('off');
+      channel = createChannel({ port: 0 });
+      channel.onMessage(async () => undefined);
+      channel.bindRuntimeCapabilities(capabilities(undefined, undefined, undefined, sandbox.capability));
+      await channel.start();
+
+      const withoutHello = await connectClient(channel);
+      clients.push(withoutHello);
+      const messagesWithoutHello = captureMessages(withoutHello);
+
+      const first = await connectClient(channel);
+      clients.push(first);
+      const firstMessages = captureMessages(first);
+      first.send(JSON.stringify({ type: 'hello', clientId: 'sandbox-replaced' }));
+      await vi.waitFor(() => expect(firstMessages).toHaveLength(2));
+      expect(firstMessages).toEqual([
+        { type: 'hello_ack', clientId: 'sandbox-replaced' },
+        { type: 'sandbox_mode_changed', mode: 'off' },
+      ]);
+
+      const replacement = await connectClient(channel);
+      clients.push(replacement);
+      const replacementMessages = captureMessages(replacement);
+      replacement.send(JSON.stringify({ type: 'hello', clientId: 'sandbox-replaced' }));
+      await vi.waitFor(() => expect(replacementMessages).toEqual([
+        { type: 'hello_ack', clientId: 'sandbox-replaced' },
+        { type: 'sandbox_mode_changed', mode: 'off' },
+      ]));
+      await vi.waitFor(() => expect(first.readyState).toBe(WebSocket.CLOSED));
+
+      sandbox.setMode('strict');
+      await vi.waitFor(() => expect(replacementMessages.at(-1)).toEqual({
+        type: 'sandbox_mode_changed', mode: 'strict',
+      }));
+      expect(messagesWithoutHello).toEqual([]);
+      expect(firstMessages).toHaveLength(2);
+
+      const closed = once(replacement, 'close');
+      replacement.close();
+      await closed;
+      sandbox.setMode('permissive');
+      await new Promise<void>(resolve => setTimeout(resolve, 20));
+      expect(messagesWithoutHello).toEqual([]);
+      expect(replacementMessages).toHaveLength(3);
+
+      await channel.stop();
+      expect(sandbox.listenerCount()).toBe(0);
+    });
+
+    it('acknowledges hello without inventing a snapshot when the Sandbox capability is unbound', async () => {
+      channel = createChannel({ port: 0 });
+      channel.onMessage(async () => undefined);
+      await channel.start();
+
+      const client = await connectClient(channel);
+      clients.push(client);
+      const messages = captureMessages(client);
+      client.send(JSON.stringify({ type: 'hello', clientId: 'sandbox-unbound' }));
+      await vi.waitFor(() => expect(messages).toEqual([
+        { type: 'hello_ack', clientId: 'sandbox-unbound' },
+      ]));
+      await new Promise<void>(resolve => setTimeout(resolve, 20));
+      expect(messages).toEqual([{ type: 'hello_ack', clientId: 'sandbox-unbound' }]);
+    });
   });
 
   describe('Settings protocol', () => {
@@ -3000,6 +3118,25 @@ async function nextMessage(client: WebSocket): Promise<Record<string, unknown>> 
   return JSON.parse(raw.toString('utf-8')) as Record<string, unknown>;
 }
 
+function sandboxCapability(initialMode: ChannelSandboxMode = 'off') {
+  let mode = initialMode;
+  const listeners = new Set<(mode: ChannelSandboxMode) => void>();
+  return {
+    capability: {
+      getMode: () => mode,
+      onModeChanged(handler: (mode: ChannelSandboxMode) => void) {
+        listeners.add(handler);
+        return () => listeners.delete(handler);
+      },
+    },
+    setMode(next: ChannelSandboxMode) {
+      mode = next;
+      for (const listener of [...listeners]) listener(next);
+    },
+    listenerCount: () => listeners.size,
+  };
+}
+
 function capabilities(
   getSnapshot: () => ModelCatalogSnapshot = () => ({
     generation: 1,
@@ -3011,12 +3148,14 @@ function capabilities(
     abortTurn: () => ({ aborted: false, dropped: 0 }),
   },
   sessions: CombinedSessionCapabilities = sessionCapabilities(),
+  sandbox: ChannelRuntimeCapabilities['sandbox'] = sandboxCapability().capability,
 ): ChannelRuntimeCapabilities {
   const { resolveSession, getHistory, ...chatSessions } = sessions;
   return {
     settings: { execute: async () => { throw new Error('Unexpected Settings action.'); } },
     modelCatalog: { getSnapshot: async () => getSnapshot() },
     abort,
+    sandbox,
     chatSessions,
     sessionObservation: { resolveSession, getHistory },
     backgroundTools: { list: () => [], onChanged: () => () => undefined, abort: async () => false },

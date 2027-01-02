@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WebSocket } from 'ws';
+import { WebSocket, type RawData } from 'ws';
 import type { SessionHistoryPage } from '../../../../../src/core/session/types.js';
 import { SessionManager } from '../../../../../src/core/session/SessionManager.js';
 import { WebSocketChannel } from '../../../WebSocketChannel.js';
@@ -159,6 +159,7 @@ describe('running History observation timing', () => {
         abortTurn: () => ({ aborted: false, dropped: 0 }),
       },
       approvals: { getPending: () => [] },
+      sandbox: { getMode: () => 'off', onModeChanged: () => () => undefined },
       backgroundTools: { list: () => [], onChanged: () => () => undefined, abort: async () => false },
       chatSessions: {
         createSession: async () => { throw new Error('Not used by observation tests'); },
@@ -199,12 +200,15 @@ describe('running History observation timing', () => {
     const socket = new WebSocket(`ws://127.0.0.1:${address.port}/ws`);
     clients.push(socket);
     await once(socket, 'open');
-    let response = nextMessage(socket);
+    const handshake = collectMessages(socket, 2);
     socket.send(JSON.stringify({ type: 'hello', clientId: 'history-observer' }));
-    expect(await response).toEqual({ type: 'hello_ack', clientId: 'history-observer' });
-    response = nextMessage(socket);
+    expect(await handshake).toEqual([
+      { type: 'hello_ack', clientId: 'history-observer' },
+      { type: 'sandbox_mode_changed', mode: 'off' },
+    ]);
+    const subscription = nextMessage(socket);
     socket.send(JSON.stringify({ type: 'subscribe_session', requestId: 'subscribe', sessionId }));
-    expect(await response).toEqual({ type: 'session_subscribed', requestId: 'subscribe', sessionId });
+    expect(await subscription).toEqual({ type: 'session_subscribed', requestId: 'subscribe', sessionId });
     return socket;
   }
 
@@ -372,6 +376,25 @@ describe('running History observation timing', () => {
 async function nextMessage(socket: WebSocket): Promise<Record<string, unknown>> {
   const [raw] = await once(socket, 'message');
   return JSON.parse(raw.toString('utf-8')) as Record<string, unknown>;
+}
+
+function collectMessages(socket: WebSocket, count: number): Promise<Record<string, unknown>[]> {
+  return new Promise((resolve, reject) => {
+    const messages: Record<string, unknown>[] = [];
+    const onMessage = (raw: RawData) => {
+      messages.push(JSON.parse(raw.toString('utf-8')) as Record<string, unknown>);
+      if (messages.length < count) return;
+      socket.off('message', onMessage);
+      socket.off('error', onError);
+      resolve(messages);
+    };
+    const onError = (error: Error) => {
+      socket.off('message', onMessage);
+      reject(error);
+    };
+    socket.on('message', onMessage);
+    socket.once('error', onError);
+  });
 }
 
 function clientPage(page: SessionHistoryPage) {

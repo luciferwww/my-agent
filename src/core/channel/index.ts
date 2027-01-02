@@ -25,6 +25,7 @@ export type {
 } from '../session/index.js';
 export type {
   ChannelOperationErrorCode,
+  ChannelSandboxMode,
   ChannelRuntimeCapabilities,
   ChannelEventRouting,
   ApprovalClosedResult,
@@ -60,6 +61,7 @@ export type {
   SelectInteractionResponse,
   ChatSessionCapability,
   ChatSessionEntry,
+  SandboxRuntimeCapability,
   SessionObservationCapability,
   TurnInteractionKind,
   TurnInteractionOption,

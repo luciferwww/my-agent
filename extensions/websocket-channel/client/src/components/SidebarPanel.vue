@@ -33,6 +33,7 @@ export default {
     'sessionsError',
     'isConnected',
     'permissionMode',
+    'sandboxEnabled',
     'pendingPermissionRequestId',
     'hasSessionApprovals',
     'formatSessionTime',
@@ -59,6 +60,13 @@ export default {
     };
   },
   computed: {
+    permissionModeLabel() {
+      return this.permissionMode === 'allow_all'
+        ? 'Allow all for this Session'
+        : this.permissionMode === 'smart'
+          ? 'Smart approvals'
+          : 'Manual permissions';
+    },
     sessionActionMenuEntry() {
       if (!this.sessionActionMenu) return null;
       return this.sessions.find(
@@ -218,6 +226,7 @@ export default {
       ) ? 'top' : 'bottom';
     },
     selectPermissionMode(mode) {
+      if (mode === 'allow_all' && !this.sandboxEnabled) return;
       this.closePermissionPicker();
       this.$emit('selectPermissionMode', mode);
     },
@@ -359,22 +368,22 @@ export default {
 
         <section class="section permission-panel">
           <div class="section-title">
-            <h2>Session permissions</h2>
+            <h2 id="permission-section-title">Session permissions</h2>
           </div>
           <div class="model-picker" :class="{ open: permissionPickerOpen }">
-            <span class="field-label-text">Permission mode</span>
             <button
               ref="permissionPickerTrigger"
               class="model-picker-trigger"
               type="button"
+              aria-labelledby="permission-section-title permission-mode-value"
               :disabled="!isConnected || pendingPermissionRequestId !== null || pendingSessionRequestId !== null"
               :aria-expanded="String(permissionPickerOpen)"
               aria-haspopup="listbox"
               @click="togglePermissionPicker"
             >
               <span class="model-picker-trigger-copy">
-                <span class="model-picker-trigger-name">
-                  {{ permissionMode === 'allow_all' ? 'Allow all for this Session' : permissionMode === 'smart' ? 'Smart Exec approvals' : 'Manual permissions' }}
+                <span id="permission-mode-value" class="model-picker-trigger-name">
+                  {{ permissionModeLabel }}
                 </span>
               </span>
               <ChevronDown class="model-picker-chevron" aria-hidden="true" />
@@ -400,7 +409,7 @@ export default {
                 <span class="model-picker-check" aria-hidden="true"><Check v-if="permissionMode === 'manual'" /></span>
                 <span class="model-picker-option-copy">
                   <span class="model-picker-option-name">Manual permissions</span>
-                  <span class="model-picker-option-id">Ask before protected tool calls</span>
+                  <span class="model-picker-option-id">Asks before each protected call</span>
                 </span>
               </button>
               <button
@@ -413,8 +422,8 @@ export default {
               >
                 <span class="model-picker-check" aria-hidden="true"><Check v-if="permissionMode === 'smart'" /></span>
                 <span class="model-picker-option-copy">
-                  <span class="model-picker-option-name">Smart Exec approvals</span>
-                  <span class="model-picker-option-id">Review Exec; retain other Tool permissions</span>
+                  <span class="model-picker-option-name">Smart approvals</span>
+                  <span class="model-picker-option-id">Evaluates risk before running tools</span>
                 </span>
               </button>
               <button
@@ -423,22 +432,27 @@ export default {
                 type="button"
                 role="option"
                 :aria-selected="String(permissionMode === 'allow_all')"
+                :disabled="!sandboxEnabled"
                 @click="selectPermissionMode('allow_all')"
               >
                 <span class="model-picker-check" aria-hidden="true"><Check v-if="permissionMode === 'allow_all'" /></span>
                 <span class="model-picker-option-copy">
                   <span class="model-picker-option-name">Allow all for this Session</span>
-                  <span class="model-picker-option-id">Approve eligible requests in Sandbox-enabled Turns</span>
+                  <span
+                    class="model-picker-option-id"
+                    :class="{ 'permission-option-danger': !sandboxEnabled }"
+                  >{{ sandboxEnabled ? 'Runs tools without asking' : 'Sandbox required' }}</span>
                 </span>
               </button>
             </div>
           </div>
           <div
-            class="permission-indicator"
-            :class="{ 'allow-all': permissionMode === 'allow_all' }"
+            class="visually-hidden"
+            role="status"
             aria-live="polite"
+            aria-atomic="true"
           >
-            Active: {{ permissionMode === 'allow_all' ? 'Allow all for this Session' : permissionMode === 'smart' ? 'Smart Exec approvals' : 'Manual permissions' }}
+            Active: {{ permissionModeLabel }}
           </div>
           <p v-if="permissionMode === 'allow_all'" class="permission-warning">
             Tools can run without asking and may change files or execute commands within policy.

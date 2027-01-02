@@ -20,6 +20,7 @@ import {
   type ChannelCompletion,
   type ChannelInteractionAdapter,
   type ChannelOperationErrorCode,
+  type ChannelSandboxMode,
   type ChannelRunRequest,
   type ChannelRuntimeCapabilities,
   type ChannelEventRouting,
@@ -167,6 +168,7 @@ type ClientMessage =
 
 type OutboundMessage =
   | { type: 'hello_ack'; clientId: string }
+  | { type: 'sandbox_mode_changed'; mode: ChannelSandboxMode }
   | ApprovalRequestedEvent
   | ApprovalClosedEvent
   | { type: 'channel_error'; code: ChannelErrorCode; message: string; requestId?: string; executionId?: string }
@@ -237,6 +239,7 @@ export class WebSocketChannel implements Channel {
    */
   private runtimeCapabilities?: ChannelRuntimeCapabilities;
   private unsubscribePermissionModeChanged?: () => void;
+  private unsubscribeSandboxModeChanged?: () => void;
   private unsubscribeBackgroundToolsChanged?: () => void;
 
   private started = false;
@@ -470,6 +473,10 @@ export class WebSocketChannel implements Channel {
       this.runtimeCapabilities?.chatSessions.onPermissionModeChanged((permission) => {
         this.broadcastPermissionMode(permission);
       });
+    this.unsubscribeSandboxModeChanged =
+      this.runtimeCapabilities?.sandbox.onModeChanged((mode) => {
+        this.broadcastSandboxMode(mode);
+      });
     this.unsubscribeBackgroundToolsChanged =
       this.runtimeCapabilities?.backgroundTools.onChanged(sessionId => {
         const audience = this.sessions.get(sessionId);
@@ -498,6 +505,8 @@ export class WebSocketChannel implements Channel {
     for (const [abort] of imagePreviewReads) abort.abort();
     this.unsubscribePermissionModeChanged?.();
     this.unsubscribePermissionModeChanged = undefined;
+    this.unsubscribeSandboxModeChanged?.();
+    this.unsubscribeSandboxModeChanged = undefined;
     this.unsubscribeBackgroundToolsChanged?.();
     this.unsubscribeBackgroundToolsChanged = undefined;
     if (!this.server || !this.httpServer) {
@@ -891,6 +900,37 @@ export class WebSocketChannel implements Channel {
       type: 'hello_ack',
       clientId: message.clientId,
     });
+    this.sendSandboxModeSnapshot(socket);
+  }
+
+  private sendSandboxModeSnapshot(socket: WebSocket): void {
+    const capability = this.runtimeCapabilities?.sandbox;
+    if (!capability) return;
+    let mode: ChannelSandboxMode;
+    try {
+      mode = capability.getMode();
+    } catch (error) {
+      this.logger.warn('sandbox mode snapshot failed', {
+        channelId: this.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+    this.sendJson(socket, { type: 'sandbox_mode_changed', mode });
+  }
+
+  private broadcastSandboxMode(mode: ChannelSandboxMode): void {
+    for (const [clientId, socket] of this.clients) {
+      try {
+        this.sendJson(socket, { type: 'sandbox_mode_changed', mode });
+      } catch (error) {
+        this.logger.warn('sandbox mode broadcast failed', {
+          channelId: this.id,
+          clientId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
   }
 
   private async handleRunTurn(

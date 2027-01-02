@@ -93,6 +93,7 @@ function host(): ChannelRuntimeHost {
         querySessionsNeedingAbort: () => [],
         abortTurn: () => ({ aborted: false, dropped: 0 }),
       },
+      sandbox: { getMode: () => 'off', onModeChanged: () => () => undefined },
       chatSessions: {
         createSession: async () => ({
           sessionId: 'session',
