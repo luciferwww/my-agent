@@ -1,14 +1,14 @@
 # Turn Input Budget and Built-in Output Defaults
 
-> Status: Accepted and implemented; locally validated on 2027-01-01; amended and locally validated on 2027-01-02 for local opaque-replay estimation and removed replay-specific rejection; not yet owner-accepted for archive
+> Status: Accepted and implemented; locally validated on 2027-01-01; amended and locally validated on 2027-01-02 for local opaque-replay estimation and removed replay-specific rejection; owner-accepted and archived on 2027-01-02
 > Date: 2026-12-31
 > Approved: 2027-01-01; project owner accepted all four resolutions in 4.1-4.4.
 > Amended: 2027-01-02; complete Thinking replay uses a conservative local
 > estimate under the same budget routes, with no unavailable route or
 > caller-budget replay rejection.
-> Manual observation: on 2027-01-02 the project owner reported that manual
-> testing appeared to show no remaining replay error. This is informal
-> smoke-test evidence, not formal release acceptance.
+> Manual acceptance: on 2027-01-02 the project owner reported that manual
+> testing showed no remaining replay error, then confirmed the checked scope
+> passed and accepted it for archive.
 > Authority documents and current architecture record the implemented,
 > locally validated behavior.
 > Scope: Root Turn request options and the Built-in model-level output default
@@ -430,5 +430,10 @@ Locally validated on Windows on 2027-01-01 after the final source edits:
 
 Real-provider network calls and the full installed-package release gate were
 not rerun; the change keeps protocol-client behavior covered by existing unit
-tests and the build's packaged Host audit. Owner acceptance and archive remain
-pending.
+tests and the build's packaged Host audit.
+
+After the 2027-01-02 opaque-replay estimation amendment, `npm run test:all`
+passed (185 files, 2578 passed, 19 skipped), and `npm run lint` and
+`npm run build` passed, including client and Host verification. The project
+owner accepted the amended delivered scope for archive on 2027-01-02 after the
+manual replay check found no remaining issue.

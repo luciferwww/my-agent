@@ -1,6 +1,6 @@
 # Selectable Input Budget and Budget-Aware Compaction
 
-> Status: Accepted design; S1 budget entry implemented and owner-confirmed as meeting requirements; S2 budget-aware Compaction implemented and locally validated, including tail-fold retries and tighter final rewrites; zero-retained Runner commits explicitly refused and accepted as outside this delivery; complete opaque replay is estimated locally and follows normal budget routes, removing the prior replay-specific rejection; minimal contracts synchronized to Model Resolution, Channel and Runner Turn Flow on 2027-01-02; release validation pending
+> Status: Accepted design; S1 budget entry implemented and owner-confirmed as meeting requirements; S2 budget-aware Compaction implemented and locally validated, including tail-fold retries and tighter final rewrites; zero-retained Runner commits explicitly refused and accepted as outside this delivery; complete opaque replay is estimated locally and follows normal budget routes, removing the prior replay-specific rejection; minimal contracts synchronized to Model Resolution, Channel and Runner Turn Flow on 2027-01-02; owner-accepted and archived on 2027-01-02
 > Date: 2027-01-01
 > Accepted: 2027-01-01. The project owner confirmed the product choices and
 > the technical decisions in Section 6. The owner subsequently confirmed the
@@ -41,6 +41,11 @@
 > Owner scope decision: fixing the existing placeholder-summary fallback is
 > deferred. It is documented in [Deferred](../../../deferred/README.md#候选方向);
 > recording it does not change current production behavior.
+> Owner acceptance: on 2027-01-02, after manual checking found no remaining
+> issue, the project owner confirmed that the delivered S1/S2 scope passed and
+> accepted it for archive. S3 and the placeholder-summary fallback remain
+> outside this delivery. Acceptance covers the recorded local and manual
+> validation; broader release qualification is not claimed.
 
 ## 1. Purpose
 
@@ -505,8 +510,9 @@ capability text. Visible Context Size labels, including a known non-multiple
 model-default budget, use the same K-or-M minimum-unit formatting and show
 that numeric value directly on the shared trigger instead of `Model default`;
 exact token counts stay in tooltips. A real-browser spot-check of that presentation
-passed, and the owner confirmed the S1 UI meets requirements; broader release
-validation remains pending. The detailed
+passed, and the owner confirmed the S1 UI meets requirements. On 2027-01-02
+the owner confirmed the manually checked delivered scope passed and accepted it
+for archive on the recorded local and manual validation. The detailed
 proposals below, including all deferred S3 boundary, Host and settlement
 guidance, are retained only as historical design context. They are not
 authorized work or delivery prerequisites; do not introduce extra machinery
