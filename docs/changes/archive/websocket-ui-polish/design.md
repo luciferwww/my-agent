@@ -1,6 +1,6 @@
 # Bundled WebSocket UI Polish
 
-> Status: Draft working notes; UI-001, UI-002, UI-003, and UI-004 implemented locally and owner accepted on 2027-01-02
+> Status: Archived; UI-001, UI-002, UI-003, and UI-004 implemented, owner accepted on 2027-01-02, and merged to `dev` via PR #27 on 2027-01-03
 > Date: 2027-01-02
 > Owner: luciferwww
 > Scope: Candidate presentation improvements in the bundled WebSocket client, inspected item by item with the owner.
@@ -128,6 +128,7 @@ Collect small, concrete UI clarity and consistency improvements without turning 
 - Disabled-reason follow-up (2027-01-02): owner found that hiding the prerequisite leaves users unable to tell why Allow All cannot be selected. The owner then chose the simpler presentation: one subtitle, `Runs tools without asking` while available, replaced by danger-colored `Sandbox required` while unavailable. No Runtime, protocol, client state, disabled attribute, or selection guard change.
 - Focused validation after disabled-reason follow-up: `SidebarPanel.test.ts` and `App.catalog.test.ts` passed, 26 tests. They cover the danger-colored `Sandbox required` subtitle while unavailable, `Runs tools without asking` after Sandbox becomes available, and in-place updates while the menu is open. Full validation: `npm test` passed, 167 files with 2550 passed and 14 skipped; `npm run lint` passed; `npm run prepare:websocket-client` passed and verified 62 Client assets, with only the existing large-chunk advisory.
 - Owner acceptance: passed on 2027-01-02 after visual review of the single subtitle changing between `Runs tools without asking` while available and red `Sandbox required` while unavailable. Automated tests verify component DOM/class/emission and protocol behavior, not actual rendered color styling.
+- Delivery (2027-01-03): merged into `dev` as `b5acb27` through PR #27. The only merge conflicts were entries in this change index and status headers in Channel; both sides were retained. Post-merge validation passed: `npm test` with 167 files, 2557 passed and 14 skipped; `npm run lint`; `npm run prepare:websocket-client`, verifying 62 Client assets.
 
 ## Items Under Discussion
 
