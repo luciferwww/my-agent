@@ -71,12 +71,34 @@ function readRange(start: unknown, end: unknown): string | undefined {
   return first === end ? `, line ${first}` : `, lines ${first}\u2013${end}`;
 }
 
-export function toolDisplayTitle(segment: ConversationSegment): string {
+export interface ToolHeaderPresentation {
+  readonly title: string;
+  readonly agentLabel?: string;
+}
+
+export function toolHeaderPresentation(
+  segment: ConversationSegment,
+  actualSubagentType?: string,
+): ToolHeaderPresentation {
   const fallback = segment.name ?? 'Tool';
-  const input = segment.input;
-  if (!isInput(input)) return fallback;
+  const input = businessInput(segment.input);
+  const args = isInput(input) ? input : undefined;
+  const title = args ? titleFromArguments(segment.name, args, fallback) : fallback;
+  if (segment.name !== 'task') return { title };
+  const requestedType = args?.subagent_type;
+  const type = nonEmpty(actualSubagentType) ? actualSubagentType
+    : nonEmpty(requestedType) ? requestedType : 'general-purpose';
+  const label = type.replace(/-/g, ' ');
+  return { title, agentLabel: label.charAt(0).toUpperCase() + label.slice(1) };
+}
+
+function titleFromArguments(
+  toolName: string | undefined,
+  input: Record<string, unknown>,
+  fallback: string,
+): string {
   const file = nonEmpty(input.path) ? pathName(input.path) : undefined;
-  switch (segment.name) {
+  switch (toolName) {
     case 'read_file': {
       const range = readRange(input.startLine, input.endLine);
       return file && range !== undefined ? `Read ${file}${range}` : fallback;
@@ -133,10 +155,9 @@ export function toolDisplayTitle(segment: ConversationSegment): string {
   }
 }
 
-export function taskAgentLabel(segment: ConversationSegment, actualType?: string): string {
-  const requested = isInput(segment.input) ? segment.input.subagent_type : undefined;
-  const type = nonEmpty(actualType) ? actualType
-    : nonEmpty(requested) ? requested : 'general-purpose';
-  const label = type.replace(/-/g, ' ');
-  return label.charAt(0).toUpperCase() + label.slice(1);
+function businessInput(input: unknown): unknown {
+  if (!isInput(input) || !Object.hasOwn(input, 'input') || !isInput(input.input)) return input;
+  if (Object.keys(input).some(key => key !== 'input' && key !== 'control')) return input;
+  if (Object.hasOwn(input, 'control') && !isInput(input.control)) return input;
+  return input.input;
 }

@@ -350,7 +350,6 @@ export function applyAgentEvent(
         break;
       }
       toolCall.executionId = event.executionId;
-      if (event.input !== undefined) toolCall.input = event.input;
       if (event.authorization !== undefined) toolCall.authorization = event.authorization;
       toolCall.status = 'running';
       pushEvent('tool_use', event.name ?? '');

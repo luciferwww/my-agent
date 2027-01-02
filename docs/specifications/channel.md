@@ -1,8 +1,8 @@
 # Channel Specification
 
 > Status: Stable Authority
-> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; nested `run_turn.options` and caller `inputTokenLimit` implemented and locally validated on 2027-01-01; selectable input-budget presentation and deny-only/Skills Settings contracts synchronized on 2027-01-02; global applied Sandbox mode projection implemented and locally validated on 2027-01-02
-> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (nested options and caller input budget); 2027-01-02 (selectable input budget owner-confirmed for UI requirements and locally validated; applied Sandbox mode projection locally validated)
+> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; nested `run_turn.options` and caller `inputTokenLimit` implemented and locally validated on 2027-01-01; selectable input-budget presentation and deny-only/Skills Settings contracts synchronized on 2027-01-02; bundled Tool Card original-input and semantic-header consistency implemented and locally validated on 2027-01-02; global applied Sandbox mode projection implemented and locally validated on 2027-01-02
+> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (nested options and caller input budget); 2027-01-02 (selectable input budget owner-confirmed for UI requirements and locally validated; bundled Tool Card presentation consistency locally validated; applied Sandbox mode projection locally validated)
 > Authority: Stable Channel contract
 
 ## Scope
@@ -653,6 +653,14 @@ Child, realtime, and History use the same rules; titles never replace call
 identity, change execution, or reorder content. No model-generated summaries,
 Tool registration metadata, or new configuration is required.
 
+A Tool Card's Input displays the original Model Tool arguments retained in the
+Transcript, rendered as JSON. This is the complete `{ input, control? }`
+envelope when the Model supplied one, or the legacy flat object otherwise.
+Running, terminal, and reloaded History cards show the same original input;
+accepted or Hook-transformed effective input does not replace the displayed
+value. `control` remains in the merged JSON rather than being flattened into
+Tool business parameters or moved into a separate card section.
+
 ### Group titles
 
 Replace `LLM call N` with neutral operation counts, such as
@@ -688,6 +696,13 @@ directory operations use the basename, supporting both path separators and
 preserving a recognizable root. Full paths remain in details. Search titles
 use the query, not all filters; commands exclude separately supplied cwd and
 environment fields.
+
+One header projection derives the semantic title and optional Task Agent label
+from the same Tool Call. For a canonical `{ input, control? }` envelope it
+selects parameters only from the inner business `input`; legacy flat inputs
+remain readable directly. `control` never supplies title parameters, and
+non-canonical or malformed objects retain the fallback rules below. Rendering
+the original envelope unchanged therefore does not change any semantic title.
 
 | Tool / mode | Title |
 |---|---|
@@ -744,7 +759,8 @@ Current title and Agent-label maxima are `32ch` and `14ch`. Titles may shrink,
 while Agent labels, status badges, and disclosure controls remain visible.
 Long content must not cause horizontal overflow in narrow or nested cards.
 Expansion exposes complete description/input details, not a longer title.
-Original input is unchanged, and all generated text is rendered as text.
+Expansion never rewrites, unwraps, or reorders the displayed original input,
+and all generated text is rendered as text.
 
 Tool and Subagent badges use the existing status facts. Success, approval and
 aborted states use neutral styling; running is blue and failure or denial is
