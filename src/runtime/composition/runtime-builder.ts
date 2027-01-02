@@ -83,6 +83,7 @@ import {
   processRegistry,
   runCommand,
   type SandboxConfig,
+  type SandboxMode,
 } from '../../builtins/tools/environment/index.js';
 import { createSubagentDelegationPort } from '../subagent-orchestration.js';
 import { getToolTurnAuthority } from '../../core/tools/execution.js';
@@ -169,6 +170,7 @@ export async function buildRuntimeHandle(
   const previewSends = new WeakSet<ChannelRuntimeBinding>();
   const previewFailures = new WeakSet<ChannelRuntimeBinding>();
   const sessionPermissionListeners = new Set<(state: SessionPermissionState) => void>();
+  let sandboxState: SandboxRuntimeState;
   let unsubscribeSessionPermissionBridge: (() => void) | undefined;
   let fanoutSequence = 0;
 
@@ -274,6 +276,10 @@ export async function buildRuntimeHandle(
         abortTurn(sessionId: string) {
           return kernel?.abortTurn(sessionId) ?? { aborted: false, dropped: 0 };
         },
+      }),
+      sandbox: Object.freeze({
+        getMode: () => sandboxState.getMode(),
+        onModeChanged: (handler: (mode: SandboxMode) => void) => sandboxState.onModeChanged(handler),
       }),
       backgroundTools: Object.freeze({
         list(sessionId: string) {
@@ -444,7 +450,9 @@ export async function buildRuntimeHandle(
     const initialSandboxRuntime = await prepareSandboxRuntime(
       resolveSandboxConfig(bootstrap.resources.appConfig.agents.sandbox),
     );
-    const sandboxState = new SandboxRuntimeState(initialSandboxRuntime);
+    sandboxState = new SandboxRuntimeState(initialSandboxRuntime, (mode, error) => {
+      log.warn('Sandbox mode listener failed', { mode, error: messageOf(error) });
+    });
     const applySandboxConfiguration = async (configuration: SandboxConfig) => {
       if (isDeepStrictEqual(sandboxState.capture().config, configuration)) {
         return { outcome: 'already-equal' as const };
@@ -459,8 +467,10 @@ export async function buildRuntimeHandle(
       if (!activeKernel) {
         return { outcome: 'failed' as const, error: new Error('Runtime Application kernel is not ready.') };
       }
+      const previousMode = sandboxState.getMode();
       sandboxState.publish(candidate);
       activeKernel.onSandboxRuntimePublished(isSandboxModeEnabled(configuration.mode));
+      sandboxState.notifyModeChanged(previousMode);
       return {
         outcome: 'applied' as const,
         warnings: isSandboxModeEnabled(configuration.mode) && configuration.network === 'outbound-and-loopback'

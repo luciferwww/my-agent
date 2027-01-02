@@ -88,6 +88,7 @@ function createClientId() {
             settingsOpen: false,
             connectionStatus: 'disconnected',
             helloAcknowledged: false,
+            appliedSandboxMode: null,
             modelCatalog: null,
             pendingCatalogRequestId: null,
             catalogAttemptAt: Number.NEGATIVE_INFINITY,
@@ -219,6 +220,9 @@ function createClientId() {
             set(value) { this.activeSessionState.attachError = value; },
           },
           isConnected() { return this.connectionStatus === 'connected'; },
+          sandboxEnabled() {
+            return this.appliedSandboxMode === 'strict' || this.appliedSandboxMode === 'permissive';
+          },
           isConnecting() {
             return this.connectionStatus === 'connecting' || this.connectionStatus === 'reconnecting';
           },
@@ -404,6 +408,7 @@ function createClientId() {
             this.settingsRequests?.interrupt();
             this.stopSessionRefresh();
             this.helloAcknowledged = false;
+            this.appliedSandboxMode = null;
             this.modelCatalog = null;
             this.pendingCatalogRequestId = null;
             this.catalogAttemptAt = Number.NEGATIVE_INFINITY;
@@ -703,6 +708,7 @@ function createClientId() {
             if (!this.isConnected || !this.helloAcknowledged
               || this.pendingPermissionRequestId !== null || this.pendingSessionRequestId !== null) return;
             if (mode === this.permissionMode) return;
+            if (mode === 'allow_all' && !this.sandboxEnabled) return;
             if (mode === 'allow_all' && !window.confirm(
               'Allow all tools for this Session?\n\n'
                 + 'Eligible tool requests can run without asking in Sandbox-enabled Turns. Shell commands '
@@ -1083,6 +1089,14 @@ function createClientId() {
                 if (this.form.sessionId) {
                   this.requestSessionSubscription('subscribe_session', this.form.sessionId);
                 }
+                return;
+              case 'sandbox_mode_changed':
+                if (message.mode !== 'off' && message.mode !== 'strict' && message.mode !== 'permissive') {
+                  this.pushEvent('sandbox', 'Ignored invalid Sandbox mode update');
+                  return;
+                }
+                this.appliedSandboxMode = message.mode;
+                this.pushEvent('sandbox', `Applied Sandbox mode is ${message.mode}`);
                 return;
               case 'model_catalog':
                 if (message.requestId !== this.pendingCatalogRequestId) {
@@ -1580,6 +1594,7 @@ function createClientId() {
   :sessions-error="sessionsError"
   :is-connected="isConnected"
   :permission-mode="permissionMode"
+  :sandbox-enabled="sandboxEnabled"
   :pending-permission-request-id="pendingPermissionRequestId"
   :has-session-approvals="hasSessionApprovals"
   :format-session-time="formatSessionTime"

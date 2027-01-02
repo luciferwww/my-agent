@@ -1,8 +1,8 @@
 # Channel Specification
 
 > Status: Stable Authority
-> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; nested `run_turn.options` and caller `inputTokenLimit` implemented and locally validated on 2027-01-01; selectable input-budget presentation and deny-only/Skills Settings contracts synchronized on 2027-01-02; bundled Tool Card original-input and semantic-header consistency implemented and locally validated on 2027-01-02
-> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (nested options and caller input budget); 2027-01-02 (selectable input budget owner-confirmed for UI requirements and locally validated; bundled Tool Card presentation consistency locally validated)
+> Contract status: Existing contracts implemented; Built-in source editing implemented, validated on 2026-12-19, and owner-accepted on 2026-12-20; nested `run_turn.options` and caller `inputTokenLimit` implemented and locally validated on 2027-01-01; selectable input-budget presentation and deny-only/Skills Settings contracts synchronized on 2027-01-02; bundled Tool Card original-input and semantic-header consistency implemented and locally validated on 2027-01-02; global applied Sandbox mode projection implemented and locally validated on 2027-01-02
+> Verified: 2026-12-19 (existing implemented contracts); 2027-01-01 (nested options and caller input budget); 2027-01-02 (selectable input budget owner-confirmed for UI requirements and locally validated; bundled Tool Card presentation consistency locally validated; applied Sandbox mode projection locally validated)
 > Authority: Stable Channel contract
 
 ## Scope
@@ -293,6 +293,64 @@ Round is only a display hint and may repeat after retries. Missing historical
 call facts are not guessed. Adjacent Tools in the same group share a wrapper
 without moving text or Thinking, and explicit group expansion survives History
 refresh and terminal takeover.
+
+### Applied Sandbox mode projection
+
+Runtime exposes the currently applied global Sandbox mode through the required
+`ChannelRuntimeCapabilities.sandbox` capability:
+
+```ts
+type ChannelSandboxMode = 'off' | 'strict' | 'permissive';
+
+interface SandboxRuntimeCapability {
+  getMode(): ChannelSandboxMode;
+  onModeChanged(handler: (mode: ChannelSandboxMode) => void): () => void;
+}
+```
+
+`getMode()` reads the Runtime's applied Sandbox state, not a saved Settings
+draft. `onModeChanged` registers a Runtime-lifetime listener and returns its
+unsubscribe function. This capability is global: it is not scoped to a client,
+Session, or Turn. Admitted Turns retain their captured Sandbox generation;
+this projection does not change that containment or re-evaluate it.
+
+For each successful Sandbox publication whose applied mode differs from the
+previous applied mode, Runtime invokes every registered listener with the new
+mode. Notification follows the existing permission-state update associated
+with that publication. A failed publication, an unapplied save, an
+already-equal configuration result, or a successful publication that keeps the
+same mode does not notify. Listener exceptions are contained and logged; they
+do not roll back publication, change permission folding, or prevent delivery
+to other listeners. Unsubscribing stops further notifications.
+
+WebSocket uses this capability as one passive global path. After a successful
+`hello` and its existing `hello_ack`, the Channel sends the current applied
+state to that connection as `{ type: 'sandbox_mode_changed', mode }`, where
+`mode` is `off`, `strict`, or `permissive`. This initial snapshot is sent on
+every handshake and reconnect, including when the connection has no Session
+subscriptions or no Session exists. `hello_ack` keeps its existing shape.
+
+Whenever the capability reports a changed applied mode, WebSocket broadcasts
+`{ type: 'sandbox_mode_changed', mode }` to every current `hello`-bound
+connection, without requiring or consulting Session subscriptions. Connections
+that have not completed `hello`, have been replaced, or have closed receive
+nothing. Stopping the Channel unsubscribes its Runtime listener. There is no
+client query, subscription, revision, or replay cache for this capability, and
+`session_permission_mode_changed` remains the Session-scoped permission event.
+
+The bundled client keeps this as one connection-level applied state. Invalid
+mode values are ignored. Until a valid snapshot arrives, and after connection
+or disconnect resets transient state, the applied mode is unknown and Allow
+All is unavailable. Only `strict` and `permissive` enable Allow All; `off` and
+unknown keep `Allow all for this Session` visible but disabled. Its subtitle
+is `Runs tools without asking` while available and the danger-colored
+`Sandbox required` while unavailable. Activating it while unavailable produces
+no confirmation, validation, or set-mode request. Manual
+and Smart remain available, and a valid update applies immediately even while
+the menu is open. Runtime's
+existing `SANDBOX_REQUIRED` refusal remains the final authority if a request
+races a Sandbox withdrawal. This presentation adds no persistence, automatic
+Sandbox enablement, or change to Allow All authorization.
 
 ### Approval protocol
 

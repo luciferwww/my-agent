@@ -205,6 +205,13 @@ export interface TurnAbortCapability {
   abortTurn(sessionId: string): { aborted: boolean; dropped: number };
 }
 
+export type ChannelSandboxMode = 'off' | 'strict' | 'permissive';
+
+export interface SandboxRuntimeCapability {
+  getMode(): ChannelSandboxMode;
+  onModeChanged(handler: (mode: ChannelSandboxMode) => void): () => void;
+}
+
 /** Channel capability for allocating a server Session ID without persisting it. */
 export interface ChatSessionEntry {
   readonly sessionId: string;
@@ -253,6 +260,7 @@ export interface ChannelRuntimeCapabilities {
   readonly settings: SettingsCapability;
   readonly modelCatalog: ModelCatalogQuery;
   readonly abort: TurnAbortCapability;
+  readonly sandbox: SandboxRuntimeCapability;
   readonly chatSessions: ChatSessionCapability;
   readonly sessionObservation: SessionObservationCapability;
   readonly backgroundTools: {

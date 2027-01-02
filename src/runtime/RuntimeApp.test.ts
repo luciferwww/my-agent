@@ -1383,6 +1383,13 @@ describe('RuntimeApp', () => {
     });
     let app: RuntimeHandle | undefined;
     let unsubscribe = () => {};
+    let unsubscribeSandbox = () => {};
+    let initialSandboxMode: string | undefined;
+    const sandboxModeChanges: string[] = [];
+    approvalChannel.channel.bindRuntimeCapabilities = (capabilities) => {
+      initialSandboxMode = capabilities.sandbox.getMode();
+      unsubscribeSandbox = capabilities.sandbox.onModeChanged(mode => sandboxModeChanges.push(mode));
+    };
     try {
       app = await RuntimeApp.create({
         agentHome,
@@ -1399,6 +1406,7 @@ describe('RuntimeApp', () => {
           },
         }),
       });
+      expect(initialSandboxMode).toBe('strict');
       const smart = await app.application.createSession({ permissionMode: 'smart' });
       const explicitlyManual = await app.application.createSession({ permissionMode: 'smart' });
       const allowAll = await app.application.createSession({ permissionMode: 'allow_all' });
@@ -1422,6 +1430,7 @@ describe('RuntimeApp', () => {
         },
       });
       expect(disabled).toMatchObject({ ok: true, output: { applicationOutcome: 'applied' } });
+      expect(sandboxModeChanges).toEqual(['off']);
       expect(app.application.getSessionPermissionMode(smart.sessionId).mode).toBe('smart');
       expect(getCapturedMode?.()).toBe('smart');
       expect(changes.filter(change => change.sessionId === smart.sessionId).map(change => change.mode))
@@ -1450,6 +1459,7 @@ describe('RuntimeApp', () => {
         },
       });
       expect(enabled).toMatchObject({ ok: true, output: { applicationOutcome: 'applied' } });
+      expect(sandboxModeChanges).toEqual(['off', 'strict']);
       expect(app.application.getSessionPermissionMode(smart.sessionId).mode).toBe('smart');
       expect(app.application.getSessionPermissionMode(explicitlyManual.sessionId).mode).toBe('manual');
       expect(getCapturedMode?.()).toBe('smart');
@@ -1480,6 +1490,7 @@ describe('RuntimeApp', () => {
     } finally {
       release.resolve();
       unsubscribe();
+      unsubscribeSandbox();
       await app?.close();
       for (const spy of environmentSpies) spy.mockRestore();
     }

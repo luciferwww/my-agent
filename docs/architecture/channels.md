@@ -186,6 +186,23 @@ Origin eligibility before applying the shared whitelist projection.
 fields nor the original Tool input are public view fields. Shared Session
 entries are unchanged; Session indicators and refresh cycles are Client UX.
 
+The required `sandbox` capability projects the global applied Sandbox state
+owned by Runtime Builder's `SandboxRuntimeState`. `getMode()` reads that
+state's current generation, and `onModeChanged` registers one process-lifetime
+listener with an unsubscribe function. After a successful configuration
+publication, Builder updates the existing permission-fold state first, then
+notifies mode listeners only if the applied mode changed. Listener failures
+are isolated and logged by the state owner; publication and permission
+updates are not rolled back. The capability introduces no per-client,
+per-Session, or per-Turn Sandbox state and does not change Turn capture.
+
+WebSocket subscribes once in `start()` and unsubscribes in `stop()`. After
+sending `hello_ack`, it unicasts the current mode as the initial global
+`sandbox_mode_changed` snapshot. Runtime mode notifications are broadcast to
+all current `hello`-bound sockets through the Channel's existing client
+registry, independently of Session audience membership. No client request,
+subscription, or acknowledgement is involved.
+
 ## 4. Canonical contracts
 
 `src/core/channel/types.ts` owns `ChannelRunRequest`, `ChannelInstance`,
@@ -354,6 +371,20 @@ the applied Sandbox with `channel_error` and `SANDBOX_REQUIRED`, leaving the
 current mode unchanged. The Client waits for a successful reply before
 showing the requested mode, and before sending the first message if draft
 permission validation is pending.
+
+Global applied Sandbox availability uses a separate passive protocol, not a
+Session subscription or permission query. After `hello_ack`, WebSocket sends
+`{ type: 'sandbox_mode_changed', mode }` with the applied `off`, `strict`, or
+`permissive` mode. Later Runtime mode changes broadcast the same event to
+every current `hello`-bound socket, whether or not it subscribes to any
+Session. The bundled client stores this globally, treats unknown or `off` as
+unavailable, and disables only Allow All until a fresh snapshot enables it.
+Allow All shows `Runs tools without asking` while available and replaces that
+subtitle with the danger-colored `Sandbox required` while unavailable.
+Disconnect/reconnect resets that transient knowledge.
+The existing `SANDBOX_REQUIRED` response and all permission authorization remain
+unchanged. See [Applied Sandbox mode projection](../specifications/channel.md#applied-sandbox-mode-projection).
+
 Runtime capabilities keep these concerns separate: `chatSessions` contains
 ordinary Chat creation, lifecycle, discovery, and permission operations;
 `sessionObservation` contains cross-kind `resolveSession` and History reads

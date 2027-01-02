@@ -1,7 +1,7 @@
 import {
   bindCommandFilesystemPlan, canGrantSessionFiles, createFilesystemPolicy, execTempGrantRoot,
   isSandboxModeEnabled, withSessionFilesGrant,
-  type CommandRunner, type FilesystemPlan,
+  type CommandRunner, type FilesystemPlan, type SandboxMode,
 } from '../../builtins/tools/environment/index.js';
 import type {
   SandboxRuntime, SandboxTurnFilesystemAccess, SandboxTurnRuntime,
@@ -78,12 +78,35 @@ function freezeRuntime(candidate: SandboxRuntimeCandidate, generation: number): 
 
 export class SandboxRuntimeState {
   private applied: SandboxRuntime;
+  private readonly modeListeners = new Set<(mode: SandboxMode) => void>();
 
-  constructor(initial: SandboxRuntimeCandidate) {
+  constructor(
+    initial: SandboxRuntimeCandidate,
+    private readonly reportModeListenerError?: (mode: SandboxMode, error: unknown) => void,
+  ) {
     this.applied = freezeRuntime(initial, 0);
   }
 
   capture(): SandboxRuntime { return this.applied; }
+
+  getMode(): SandboxMode { return this.applied.config.mode; }
+
+  onModeChanged(handler: (mode: SandboxMode) => void): () => void {
+    this.modeListeners.add(handler);
+    return () => { this.modeListeners.delete(handler); };
+  }
+
+  notifyModeChanged(previousMode: SandboxMode): void {
+    const mode = this.getMode();
+    if (mode === previousMode) return;
+    for (const listener of [...this.modeListeners]) {
+      try {
+        listener(mode);
+      } catch (error) {
+        this.reportModeListenerError?.(mode, error);
+      }
+    }
+  }
 
   publish(candidate: SandboxRuntimeCandidate): void {
     this.applied = freezeRuntime(candidate, this.applied.generation + 1);
