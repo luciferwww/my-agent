@@ -6,7 +6,6 @@
 - **Version:** 1.2
 - **Date:** 2026-09-15
 - **Owner:** Project owner
-- **Source Plan:** [Archived Architecture Foundation Plan](../changes/archive/architecture-foundation/plan.md) AF-02
 - **Canonical Terminology:** [Domain Glossary](domain-glossary.md)
 
 This document defines stable constraints that ADRs, Specs, Current Architecture, and Architecture Slices must follow. The principles describe dependency direction, ownership, and verifiable outcomes. Current Architecture records the current directory, class, and interface structure; Accepted ADRs own long-term ownership decisions.

@@ -26,7 +26,7 @@ This directory contains durable architectural decisions. It does not own current
 | [ADR-016](adr-016-unified-builtin-llm-provider.md) | Accepted; multi-source amendment implemented, validated, and owner-accepted; Built-in output-token default removal implemented and locally validated | One optional Built-in Provider with source-scoped endpoints/credentials, private model routing and Source-owned Thinking replay; no per-model `outputTokenLimit` registration policy |
 | [ADR-017](adr-017-session-message-queue-and-steering-claim.md) | Accepted | One per-Session user-message FIFO with active-Turn safe-point claim |
 | [ADR-018](adr-018-unified-async-tool-execution-and-completion-delivery.md) | Accepted | Unified Async Tool Execution Framework replacing Runner direct-await invocation |
-| [ADR-020](adr-020-session-addressed-presentation-subscription-and-ephemeral-child-observation.md) | Accepted | Explicit Session presentation subscription, read-only transient Child observation, and bounded terminal retention |
+| [ADR-020](adr-020-session-addressed-presentation-subscription-and-ephemeral-child-observation.md) | Accepted; descendant delivery and bundled independent viewer partially superseded by ADR-042 | Explicit Session membership, read-only transient Child observation, and bounded terminal retention |
 | [ADR-021](adr-021-shared-configured-agent-registry.md) | Accepted; configuration-only registration superseded by ADR-023 | Shared Agent identity, `agents/<agentId>/` Context, and removal of public `subagents` profile configuration |
 | [ADR-023](adr-023-agent-definition-discovery-and-settings.md) | Accepted; Tool allow controls superseded by ADR-030 | Directory-discovered definitions, startup MD snapshots, sparse config overrides and subsequent-Turn shared/named Tool-policy updates |
 | [ADR-024](adr-024-settings-contract-and-model-test-ownership.md) | Accepted | Transport-neutral Settings contract ownership and Runtime-owned model Test lifecycle extraction |
@@ -47,6 +47,7 @@ This directory contains durable architectural decisions. It does not own current
 | [ADR-039](adr-039-sandbox-modes-and-permissive-filesystem-baseline.md) | Accepted; implemented and validated for recorded automated, Windows and native Linux MXC scope | Tri-state `off`/`permissive`/`strict` Sandbox mode, opt-in permissive filesystem baseline, hard protections, per-Root-Turn volume-root snapshot, and legacy `enabled` migration; amends ADR-031 and ADR-037 |
 | [ADR-040](adr-040-tool-yield-and-cancellation.md) | Accepted at G0 on 2026-12-27; implementation delivered, release validation pending | Session-owned supervision, common Tool input envelope with opt-in Yield, Session-scoped `tool_ctl`, FIFO Host completions, and `exec` convergence; amends listed ADR-018 decisions |
 | [ADR-041](adr-041-remove-model-call-count-limit.md) | Proposed; no implementation authority | Remove the optional Model-call count limit and completion reserve, explicitly reject its old configuration, retain historical read tolerance; amends ADR-018 decisions 36 and 44 |
+| [ADR-042](adr-042-ancestor-execution-presentation.md) | Accepted; implemented and owner-accepted | Ancestor-retained execution presentation, whole-Turn History, inline recursive Child presentation and replacement of the bundled separate Child viewer; partially supersedes ADR-020 |
 
 ## Authority rules
 

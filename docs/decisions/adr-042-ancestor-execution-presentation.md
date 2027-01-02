@@ -1,12 +1,9 @@
-# Decision: Ancestor Execution Presentation in Session Transcripts
+# ADR-042: Ancestor Execution Presentation in Session Transcripts
 
-> Status: Accepted
-> Archived: 2026-11-06; implemented and owner-accepted
+> Status: Accepted; implemented and owner-accepted
 > Decision date: 2026-11-03
-> Proposal date: 2026-11-03
 > Owner: Project owner
-> Related Plan/Specification: [Plan](plan.md), [Accepted Specification](specification.md)
-> Supersedes: Partially supersedes the target design of [ADR-020](../../../decisions/adr-020-session-addressed-presentation-subscription-and-ephemeral-child-observation.md) for descendant presentation delivery and the bundled independent Child viewer; staged implementation remains tracked in the Plan
+> Supersedes: Partially supersedes [ADR-020](adr-020-session-addressed-presentation-subscription-and-ephemeral-child-observation.md) for descendant presentation delivery and the bundled independent Child viewer. Explicit membership, read-only transient Child observation and retention ownership remain in force.
 
 ## Context
 
@@ -31,7 +28,7 @@ The desired Parent experience instead includes inline recursive Child content, c
 
 ## Decision
 
-Choose option 4 for staged delivery:
+Choose option 4:
 
 - Explicit subscription remains connection-scoped, but subscribing to a Session observes all descendants by default, without a switch or implicit Child membership.
 - Retain source identity and existing task/parent associations; deduplicate each target connection.
@@ -41,7 +38,7 @@ Choose option 4 for staged delivery:
 - Add an optional messageId reference to message records and their ancestor presentation projections without changing entry IDs or existing realtime message IDs. Every message that can appear through both realtime and History must carry the same identity, regardless of role, including applicable Tool-result and Host-generated presentation messages. Optionality accommodates legacy data and records without dual-path message presentation, not arbitrary omission in new flows. Do not use invocation ID as a universal message identity, add a separate mapping store, or restore message_committed notifications.
 - Reuse existing Approval audience, pending and settlement paths; adjust matching using Root audience plus Child Turn/call identity.
 
-This decision does not change Child execution, TTL, control rights, model replay or message generation policy. The Specification owns schema, write timing, routing metadata and reconciliation details.
+This decision does not change Child execution, TTL, control rights, model replay or message generation policy.
 
 ## Consequences
 
@@ -62,18 +59,16 @@ This decision does not change Child execution, TTL, control rights, model replay
 
 ## Validation
 
-The Specification's routing, persistence, Context exclusion, concurrent slots, pagination, reconciliation and Approval cases must pass, including Child TTL cleanup and no connected observer.
+The decision requires validation of routing, persistence, Context exclusion, concurrent task slots, pagination, reconciliation, Approval cases, Child TTL cleanup and operation without a connected observer. The owner accepted delivery on 2026-11-06 after multiple manual test and correction rounds.
 
-The prior independent draft review corrected Approval field semantics. The concrete design review found two Medium concerns: input identity continuity for per-message reconciliation, and an incorrect claim about ordinary error partial persistence. The latter is corrected. Identity continuity was initially withdrawn with whole-Turn replacement, but controlled socket checks subsequently reproduced running overlap. The owner confirmed adding optional messageId correlation for both input and Assistant messages. A further independent review found no new blocker in whole-Turn target-count paging. A subsequent independent review of the identity revision also found no design blocker; its lifecycle, message-level merge, source isolation, terminal ordering and compatibility checks are implementation acceptance requirements recorded in the Plan. Implementation validation remains outstanding; this is not delivery acceptance.
+## Migration and compatibility
 
-## Migration and rollback
+Only the affected target-design scope of ADR-020 is superseded; explicit membership, transient read-only Child observation and retention ownership remain unchanged. Ancestor delivery and inline execution presentation replaced the previous bundled observation/viewer path. Channel, client and schema were delivered together; no bundled viewer switch or parallel observation path remains.
 
-Only the affected target-design scope of ADR-020 is superseded; explicit membership, transient read-only Child and retention ownership remain unchanged. Ancestor delivery and inline execution presentation have replaced the previous bundled observation/viewer path; implementation and validation evidence is retained in the Plan and Validation Record.
+Message identities are preserved on upgrade. Rollback after writing v3 needs a compatible reader or explicit offline data migration, not silent record dropping.
 
-Ship Channel/client/schema together. Do not retain both bundled viewer paths or add an observation switch. Preserve old message identities on upgrade. Rollback after writing v3 needs a compatible reader or explicit offline data migration, not silent record dropping.
+## Authority
 
-## Follow-up
+Current delivered behavior is recorded in [Session](../architecture/session.md), [Channels](../architecture/channels.md) and [Runtime](../architecture/runtime.md). Long-lived routing, History, presentation and Subagent contracts belong to the stable [Channel](../specifications/channel.md) and [Subagent](../specifications/subagent.md) Specifications. This ADR owns the durable decision and rationale.
 
-Message identity, descendant persistence/routing and inline viewer replacement are implemented. Current Architecture and stable Specifications reflect the delivered behavior. The owner confirmed acceptance after multiple manual test and correction rounds on 2026-11-06; this decision and its delivery records are archived as provenance.
-
-Process authority: [Development Workflow](../../../governance/development-workflow.md).
+Process authority: [Development Workflow](../governance/development-workflow.md).

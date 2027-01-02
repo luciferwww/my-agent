@@ -5,7 +5,6 @@
 > Decision date: 2026-09-15
 > Owner: Project owner
 > Authority: Durable decision
-> Related Plan: [Source Layout Refactoring Migration Plan](../changes/archive/source-layout-refactoring/plan.md)
 > Decision input: temporary design comparison deleted after authority transfer
 > Supersedes: None; refines builtin source ownership and naming without changing the Runtime lifecycle now owned by [ADR-014](adr-014-extension-packages-and-runtime-composition.md)
 > Partially superseded by: [ADR-012](adr-012-agent-home-path-unification.md) for the Workspace-to-Environment Tool package, factory, contribution, and Unit identity rename; [ADR-015](adr-015-host-local-and-extension-delivered-channels.md) for WebSocket ownership moving from Builtin to a first-party Extension; other source-ownership decisions remain accepted
@@ -213,7 +212,6 @@ The related Plan owns exact commands, slice sequencing, mutable inventories, and
 
 ## Follow-up
 
-- The [Source Layout Refactoring Migration Plan](../changes/archive/source-layout-refactoring/plan.md) was Accepted together with this ADR before Delivery and now records completion provenance.
 - S0 completed the per-file disposition and barrel classification before production moves.
 - Architecture Fitness and current documentation transferred to the new canonical paths in the same accepted Change.
 - Implemented source facts have transferred to Current Architecture, and the temporary Design Options input was deleted according to [ADR-006](adr-006-legacy-and-compatibility-exit.md).

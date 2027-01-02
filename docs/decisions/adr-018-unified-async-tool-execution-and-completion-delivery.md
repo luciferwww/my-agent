@@ -5,7 +5,6 @@
 > Amendment accepted: 2026-10-01
 > Delivery accepted: 2026-10-02
 > Owner: Project owner
-> Related Plan/Specification: [Async Tool Use Plan](../changes/archive/async-tool-use/plan.md), [Async Tool Use Specification](../changes/archive/async-tool-use/specification.md)
 > Supersedes: [ADR-017](adr-017-session-message-queue-and-steering-claim.md) decisions 7 and 16 only while a Turn owns accepted async executions; its one-FIFO and atomic-claim decisions remain
 
 ## Context

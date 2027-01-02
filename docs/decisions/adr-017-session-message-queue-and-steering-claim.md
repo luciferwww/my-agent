@@ -6,7 +6,6 @@
 > Steering setting semantics updated: 2026-11-02
 > Private scheduler ownership amended: 2026-11-11 by [ADR-025](adr-025-private-session-message-scheduler.md)
 > Owner: Project owner
-> Related Plan/Specification: [Runner Steering Simplification Plan](../changes/archive/runner-steering-simplification/plan.md), [Runner Steering Simplification Specification](../changes/archive/runner-steering-simplification/runner-steering-simplification-specification.md)
 > Supersedes: the dual normal-queue/steering-inbox and terminal-promotion decisions in the accepted Runtime Steering and Runner Configuration design
 
 ## Context
