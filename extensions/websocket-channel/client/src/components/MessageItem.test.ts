@@ -314,16 +314,37 @@ describe('Tool group presentation', () => {
     expect(open).not.toContain('>read_file</span>');
   });
 
-  it('renders task description and agent type separately without promoting its prompt', async () => {
+  it('renders task description and agent type separately from enveloped input without promoting its prompt', async () => {
     const item = history(1);
     item.segments![0].name = 'task';
     item.segments![0].input = {
-      subagent_type: 'researcher', description: 'Find & compare references', prompt: 'Full task instructions',
+      input: {
+        subagent_type: 'researcher', description: 'Find & compare references', prompt: 'Full task instructions',
+      },
+      control: {},
     };
     const html = await render(item);
     expect(html).toContain('class="tool-agent-label">Researcher</span>');
     expect(html).toContain('Find &amp; compare references');
     expect(html).not.toMatch(/class="tool-result-name"[^>]*>[^<]*Full task instructions/u);
+  });
+
+  it('keeps the original enveloped input and semantic title on a historical Tool card', async () => {
+    const original = { input: { path: 'C:\\' } };
+    const item = buildHistoryItems([{
+      entryId: 'message', turnId: 'turn', role: 'assistant',
+      content: [{
+        type: 'tool_use', id: 'list', name: 'list_dir', input: original,
+        status: 'success', result_content: 'directory entries',
+      }],
+    }])[0];
+    item.segments![0].expanded = true;
+    const html = await render(item);
+    expect(html).toContain('List directory C:\\');
+    expect(html).not.toContain('>list_dir</span>');
+    expect(html).toContain('&quot;input&quot;');
+    expect(html).toContain('C:\\');
+    expect(item.segments![0].input).toEqual(original);
   });
 
   it('renders one approval at the composer independently of loaded slots and disables disconnected actions', async () => {

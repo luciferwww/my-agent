@@ -16,7 +16,7 @@ import {
 } from '../client/conversation';
 import { renderAssistantMarkdown } from '../client/markdown';
 import type { SubagentScope } from '../client/history';
-import { taskAgentLabel, toolDisplayTitle, toolGroupTitle } from '../client/tool-presentation';
+import { toolGroupTitle, toolHeaderPresentation } from '../client/tool-presentation';
 
 const props = defineProps<{
   item: ConversationItem;
@@ -41,6 +41,10 @@ function childScope(segment: ConversationSegment): SubagentScope | undefined {
 
 function childSessionId(segment: ConversationSegment): string | undefined {
   return childScope(segment)?.sessionId ?? segment.subagentSessionId;
+}
+
+function toolHeader(segment: ConversationSegment) {
+  return toolHeaderPresentation(segment, childScope(segment)?.subagentType);
 }
 
 function toolIcon(segment: ConversationSegment) {
@@ -152,10 +156,10 @@ function toolIcon(segment: ConversationSegment) {
             <span class="tool-result-title">
               <component :is="toolIcon(segment)" class="tool-result-icon" aria-hidden="true" />
               <span v-if="segment.name === 'task'" class="tool-agent-label">
-                {{ taskAgentLabel(segment, childScope(segment)?.subagentType) }}
+                {{ toolHeader(segment).agentLabel }}
               </span>
-              <span class="tool-result-name" :title="toolDisplayTitle(segment)">
-                {{ toolDisplayTitle(segment) }}
+              <span class="tool-result-name" :title="toolHeader(segment).title">
+                {{ toolHeader(segment).title }}
               </span>
               <span class="tool-result-badge" :data-status="segment.status">
                 {{ toolStatusLabel(segment.outputTerminal?.outcome === 'outcome_unknown' ? 'outcome_unknown' : segment.status) }}
