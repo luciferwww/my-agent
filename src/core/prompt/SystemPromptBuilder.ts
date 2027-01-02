@@ -7,13 +7,12 @@ import { renderAvailableSubagentsSection } from '../subagent/available-subagents
 /**
  * Build the system prompt.
  *
- * Four active sections retain their original numbering and fixed order:
+ * Sections render in this fixed order:
  *  1. agent-identity       - fixed identity                  [full only]
  *  3. behavior-rules       - behavior and Tool guidance      [full only]
  *  4. memory-instructions  - memory Tool guidance            [full only, with memory Tools]
+ *  4a. tool-calling         - shared Tool call envelope       [full + minimal, with Tools]
  *  5. project-context      - injected Context files          [full + minimal, with files]
- *
- * Delegation extensions (task specification section 11):
  *  6. environment          - Runtime environment facts      [full + minimal]
  *  7. available-subagents  - Agents available to task        [full only]
  *  8. available-skills     - Skills available to load        [full + minimal]
@@ -37,6 +36,9 @@ export class SystemPromptBuilder {
 
     // 4. memory-instructions — full only
     if (!isMinimal) this.buildMemorySection(lines, params);
+
+    // 4a. tool-calling — full + minimal, when Tools are visible
+    this.buildToolCallingSection(lines, params);
 
     // 5. project-context — full + minimal
     this.buildProjectContextSection(lines, params);
@@ -82,8 +84,23 @@ export class SystemPromptBuilder {
       '- Always verify tool results before relying on them in your response.',
     );
     lines.push(
-      '- If a tool call fails, explain the failure clearly and suggest alternatives.',
+      "- If a tool call's input is rejected, follow the returned guidance and retry with corrected arguments when possible. For other failures, explain the failure clearly and suggest alternatives.",
     );
+    lines.push('');
+  }
+
+  // ── Section 4a: tool-calling ───────────────────────────────
+
+  private buildToolCallingSection(
+    lines: string[],
+    params: SystemPromptBuildParams,
+  ): void {
+    if (!params.toolNames?.length) return;
+    lines.push('# Tool Calling', '');
+    lines.push('Each Tool call uses the envelope `{"input": {...}, "control"?: {...}}`.', '');
+    lines.push('- `input` is required and contains the Tool-side parameters. Use the property names, types, and nesting declared by that Tool\'s schema.');
+    lines.push('- `control` is optional and contains Host-side parameters that control how the Tool executes. Use only Host-side parameters explicitly declared by that Tool\'s schema; different Tools may support different Host-side parameters. Omit `control` when none are needed.');
+    lines.push('- Put Tool-side parameters only in `input` and Host-side parameters only in `control`. Do not add undeclared parameters to either object.');
     lines.push('');
   }
 

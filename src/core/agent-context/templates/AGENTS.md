@@ -66,7 +66,7 @@ Capture what matters. Decisions, context, things to remember. Skip the secrets u
 
 Skills provide your tools. When you need one, check its documentation. Keep local notes (file paths, hosts, preferences) in `TOOLS.md`.
 
-Use tools when they help. Don't use them when a direct answer is better. If a tool call fails, explain clearly and suggest alternatives.
+Use tools when they help. Don't use them when a direct answer is better. If a tool call's input is rejected, follow the returned guidance and retry with corrected arguments when possible. For other failures, explain clearly and suggest alternatives.
 
 ## Make It Yours
 

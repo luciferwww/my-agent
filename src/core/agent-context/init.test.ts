@@ -35,6 +35,9 @@ describe('ensureAgentContext', () => {
     expect(agents).toContain('are automatically');
     expect(agents).toContain('loaded into the system prompt');
     expect(agents).toContain('Do not read these files again merely because a session starts.');
+    expect(agents).toContain(
+      "If a tool call's input is rejected, follow the returned guidance and retry with corrected arguments when possible. For other failures, explain clearly and suggest alternatives.",
+    );
     expect(agents).not.toContain('Before doing anything else:');
     expect(tools).toContain('# Tools');
   });

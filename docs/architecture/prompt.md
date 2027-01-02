@@ -2,7 +2,7 @@
 
 > Status: Current Authority
 > Authority: Current implemented prompt behavior
-> Verified: 2026-10-16
+> Verified: 2027-01-02
 > Ownership: System and User prompt composition, Context Hook prepending, and normalized media placement
 > Ownership key: prompt-and-context-hooks
 
@@ -21,6 +21,7 @@ Prompt does not own configuration precedence, canonical Tool schemas, Channel wi
 | 1 | Identity | yes | no |
 | 3 | Behavior Rules | yes | no |
 | 4 | Memory Recall | when an exact supported Memory Tool name is visible | no |
+| 4a | Tool Calling | when at least one Tool is visible | when at least one Tool is visible |
 | 5 | Project Context | when non-empty Context files exist | when non-empty Context files exist |
 | 6 | Agent Home | when `agentHome` exists | when `agentHome` exists |
 | 7 | Available Subagents | when entries are supplied | no |
@@ -37,7 +38,9 @@ files enter context only through the ordinary `skill` Tool result.
 
 Dynamic date and time are carried in the User prompt, not the System prompt.
 
-Tool names are a narrow capability projection used only for conditional prompt text. The Memory Recall section recognizes the exact names `memory_search`, `memory_get`, and the retained compatibility name `search_memory`; nearby names do not match. Tool definitions themselves travel through the Model Invocation request rather than being duplicated in the System prompt.
+Tool names are a narrow capability projection used only for conditional prompt text. The Memory Recall section recognizes the exact names `memory_search`, `memory_get`, and the retained compatibility name `search_memory`; nearby names do not match. Tool Calling is rendered once in both full and minimal prompts whenever at least one visible Tool name is supplied. It states only the shared envelope rules: required `input` carries Tool-side parameters, optional `control` carries only Host-side execution controls declared by that Tool's schema, and undeclared parameters must not be added. It names no concrete Tool, Tool-side field, Host control, or operation; those remain in Tool definitions and capability guidance. `mode: 'none'` still emits nothing even when Tools are visible.
+
+Tool definitions themselves travel through the Model Invocation request rather than being duplicated in the System prompt. The shared Tool Calling section describes how to use their envelope without repeating their schemas.
 
 Project Context omits files whose path or content is blank. Each retained file is rendered under its path, and the presence of a file named `SOUL.md` adds the persona-and-tone guidance. Prompt consumes these files but does not load or cache them.
 
